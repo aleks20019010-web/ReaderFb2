@@ -11,21 +11,20 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import coil.load
 import com.nightread.app.R
 import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.BookEntity
 import com.nightread.app.data.NoteEntity
-import com.nightread.app.data.SettingsManager
-import android.widget.ProgressBar
-import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -73,9 +72,8 @@ class BookDetailActivity : BaseActivity() {
 
         findViewById<com.nightread.app.ui.StarryNightView>(R.id.starryOverlay)?.transparentBackground = true
 
-        // Handle WindowInsets for Edge-to-Edge immersion
-        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
-        
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         val appBarLayout = findViewById<com.google.android.material.appbar.AppBarLayout>(R.id.appBarLayout)
         appBarLayout?.isLiftOnScroll = false
@@ -87,26 +85,22 @@ class BookDetailActivity : BaseActivity() {
         toolbar.setBackgroundColor(Color.TRANSPARENT)
 
         val nestedScrollView = findViewById<View>(R.id.nestedScrollView)
-        
+
         val rootView = findViewById<View>(android.R.id.content)
-        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(rootView) { view, windowInsets ->
+        ViewCompat.setOnApplyWindowInsetsListener(rootView) { _, windowInsets ->
             val insets = windowInsets.getInsets(
-                androidx.core.view.WindowInsetsCompat.Type.systemBars() or
-                androidx.core.view.WindowInsetsCompat.Type.displayCutout()
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout()
             )
-            // Bottom padding for content so it is not clipped by the navigation bar
-            view.setPadding(0, 0, 0, insets.bottom)
-            // Top padding for AppBarLayout/Toolbar to align buttons directly under status bar
+            rootView.setPadding(0, 0, 0, insets.bottom)
             appBarLayout?.setPadding(0, insets.top, 0, 0)
-            
-            // Get action bar height dynamically to ensure correct spacing
+
             val tv = TypedValue()
             var actionBarHeight = 0
             if (theme.resolveAttribute(android.R.attr.actionBarSize, tv, true)) {
                 actionBarHeight = TypedValue.complexToDimensionPixelSize(tv.data, resources.displayMetrics)
             }
-            
-            // Top padding for NestedScrollView so cover starts below the status bar and toolbar
+
             nestedScrollView?.setPadding(0, insets.top + actionBarHeight, 0, 0)
             windowInsets
         }
@@ -116,14 +110,13 @@ class BookDetailActivity : BaseActivity() {
         supportActionBar?.setDisplayShowTitleEnabled(false)
         toolbar.setNavigationOnClickListener { supportFinishAfterTransition() }
 
-        // Bind views
         tvTitle = findViewById(R.id.tvTitle)
         tvAuthor = findViewById(R.id.tvAuthor)
         tvSeries = findViewById(R.id.tvSeries)
         tvSeriesBanner = findViewById(R.id.tvSeriesBanner)
         tvAnnotation = findViewById(R.id.tvAnnotation)
         tvReadMore = findViewById(R.id.tvReadMore)
-        
+
         tvLanguage = findViewById(R.id.tvLanguage)
         tvProgress = findViewById(R.id.tvProgress)
         tvFormatSize = findViewById(R.id.tvFormatSize)
@@ -142,6 +135,9 @@ class BookDetailActivity : BaseActivity() {
         llAuthorContainer = findViewById(R.id.llAuthorContainer)
         llSeriesContainer = findViewById(R.id.llSeriesContainer)
 
+        btnReadToolbar.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#E5C07B"))
+        btnReadToolbar.setTextColor(Color.parseColor("#12141A"))
+
         bookSha1 = intent.getStringExtra("BOOK_SHA1")
         Log.d("BookDetailActivity", "onCreate: Opened BookDetailActivity with BOOK_SHA1 = $bookSha1")
 
@@ -150,7 +146,7 @@ class BookDetailActivity : BaseActivity() {
             finish()
             return
         }
-        
+
         ViewCompat.setTransitionName(ivCover, "cover_$bookSha1")
         supportPostponeEnterTransition()
 
@@ -160,8 +156,6 @@ class BookDetailActivity : BaseActivity() {
 
         setupClickListeners()
         setupNotesTab()
-
-
     }
 
     private var notesJob: kotlinx.coroutines.Job? = null
@@ -190,7 +184,7 @@ class BookDetailActivity : BaseActivity() {
         val author = currentBook?.author ?: "Неизвестный автор"
         val title = currentBook?.title ?: "Без названия"
         val shareText = "«${note.selectedText.trim()}»\nЗаметка: ${note.noteText}\n— $author, «$title»"
-        
+
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, shareText)
@@ -215,7 +209,7 @@ class BookDetailActivity : BaseActivity() {
         ivFavorite.setOnClickListener {
             toggleFavorite()
         }
-        
+
         ivWantToRead.setOnClickListener {
             toggleWantToRead()
         }
@@ -315,7 +309,7 @@ class BookDetailActivity : BaseActivity() {
     private fun shareBookFile() {
         val book = currentBook ?: return
         lifecycleScope.launch(Dispatchers.IO) {
-            val db = com.nightread.app.data.AppDatabase.getDatabase(this@BookDetailActivity)
+            val db = AppDatabase.getDatabase(this@BookDetailActivity)
             val file = com.nightread.app.data.BookFileResolver.resolveBookFile(this@BookDetailActivity, book, db)
             if (file == null || !file.exists()) {
                 withContext(Dispatchers.Main) {
@@ -325,32 +319,40 @@ class BookDetailActivity : BaseActivity() {
             }
 
             withContext(Dispatchers.Main) {
-
-        try {
-            val mimeType = when {
-                file.name.endsWith(".fb2", ignoreCase = true) || file.name.endsWith(".fb2.zip", ignoreCase = true) || file.name.endsWith(".fb3", ignoreCase = true) || file.name.endsWith(".fb3.zip", ignoreCase = true) -> "application/x-fictionbook+xml"
-                file.name.endsWith(".epub", ignoreCase = true) -> "application/epub+zip"
-                file.name.endsWith(".mobi", ignoreCase = true) || file.name.endsWith(".azw", ignoreCase = true) || file.name.endsWith(".azw3", ignoreCase = true) -> "application/x-mobipocket-ebook"
-                file.name.endsWith(".html", ignoreCase = true) || file.name.endsWith(".htm", ignoreCase = true) -> "text/html"
-                else -> "*/*"
-            }
-            val uri: Uri = FileProvider.getUriForFile(
-                this@BookDetailActivity,
-                "$packageName.fileprovider",
-                file
-            )
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = mimeType
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_SUBJECT, book.title)
-                putExtra(Intent.EXTRA_TEXT, "Книга: ${book.title}" + (if (!book.author.isNullOrEmpty()) " (${book.author})" else ""))
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            startActivity(Intent.createChooser(intent, "Поделиться книгой"))
-        } catch (e: Exception) {
-            Log.e("BookDetailActivity", "Sharing failed", e)
-            CustomToast.show(this@BookDetailActivity, "Не удалось поделиться файлом")
-        }
+                try {
+                    val mimeType = when {
+                        file.name.endsWith(".fb2", ignoreCase = true) ||
+                            file.name.endsWith(".fb2.zip", ignoreCase = true) ||
+                            file.name.endsWith(".fb3", ignoreCase = true) ||
+                            file.name.endsWith(".fb3.zip", ignoreCase = true) -> "application/x-fictionbook+xml"
+                        file.name.endsWith(".epub", ignoreCase = true) -> "application/epub+zip"
+                        file.name.endsWith(".mobi", ignoreCase = true) ||
+                            file.name.endsWith(".azw", ignoreCase = true) ||
+                            file.name.endsWith(".azw3", ignoreCase = true) -> "application/x-mobipocket-ebook"
+                        file.name.endsWith(".html", ignoreCase = true) ||
+                            file.name.endsWith(".htm", ignoreCase = true) -> "text/html"
+                        else -> "*/*"
+                    }
+                    val uri: Uri = FileProvider.getUriForFile(
+                        this@BookDetailActivity,
+                        "$packageName.fileprovider",
+                        file
+                    )
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = mimeType
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, book.title)
+                        putExtra(
+                            Intent.EXTRA_TEXT,
+                            "Книга: ${book.title}" + if (!book.author.isNullOrEmpty()) " (${book.author})" else ""
+                        )
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(intent, "Поделиться книгой"))
+                } catch (e: Exception) {
+                    Log.e("BookDetailActivity", "Sharing failed", e)
+                    CustomToast.show(this@BookDetailActivity, "Не удалось поделиться файлом")
+                }
             }
         }
     }
@@ -373,15 +375,13 @@ class BookDetailActivity : BaseActivity() {
             val db = AppDatabase.getDatabase(this@BookDetailActivity)
             withContext(Dispatchers.IO) {
                 db.bookDao().deleteBookBySha1(sha1)
-                
-                // Clean up book file if it was copied to internal filesDir
+
                 if (book?.filePath != null) {
                     val f = File(book.filePath)
                     if (f.exists() && f.absolutePath.startsWith(filesDir.absolutePath)) {
                         f.delete()
                     }
                 }
-                // Clean up cover files
                 val coverFile1 = File(filesDir, "covers/cover_$sha1.jpg")
                 if (coverFile1.exists()) coverFile1.delete()
                 val coverFile2 = File(filesDir, "covers/$sha1.jpg")
@@ -392,100 +392,21 @@ class BookDetailActivity : BaseActivity() {
     }
 
     private fun loadBookData() {
+        val sha1 = bookSha1 ?: return
         lifecycleScope.launch {
             val db = AppDatabase.getDatabase(this@BookDetailActivity)
-            
-            // Query current book details
-            val book = withContext(Dispatchers.IO) {
-                db.bookDao().getBookBySha1(bookSha1!!)
-            }
 
-            // Query all duplicates with same SHA-1
+            val book = withContext(Dispatchers.IO) {
+                db.bookDao().getBookBySha1(sha1)
+            }
             val copies = withContext(Dispatchers.IO) {
-                db.bookDao().getBooksBySha1(bookSha1!!)
+                db.bookDao().getBooksBySha1(sha1)
             }
 
             if (book != null) {
                 currentBook = book
                 tvTitle.text = book.title
 
-                // Pre-cache book content and HTML in background for instant opening
-                lifecycleScope.launch(Dispatchers.IO) {
-                    val sha1 = book.sha1
-                    val cacheHtmlFile = java.io.File(cacheDir, "$sha1.html")
-                    if (!cacheHtmlFile.exists()) {
-                        val filePath = book.filePath ?: return@launch
-                        val file = java.io.File(filePath)
-                        if (file.exists()) {
-                            try {
-                                val theme = com.nightread.app.data.SettingsManager.getReadingTheme(this@BookDetailActivity)
-                                val fontSize = com.nightread.app.data.SettingsManager.getFontSize(this@BookDetailActivity)
-                                val lineSpacing = com.nightread.app.data.SettingsManager.getLineSpacing(this@BookDetailActivity)
-                                val fontFamily = com.nightread.app.data.SettingsManager.getFontFamily(this@BookDetailActivity)
-                                val fontWeight = com.nightread.app.data.SettingsManager.getFontWeightAsInt(this@BookDetailActivity)
-
-                                val ext = file.extension.lowercase()
-                                val contentCacheFile = java.io.File(cacheDir, "$sha1.content")
-                                val rawContent = if (contentCacheFile.exists()) {
-                                    contentCacheFile.readText()
-                                } else {
-                                    val parsed = if (ext == "zip" || ext == "fbz" || file.name.endsWith(".fb2.zip", true) || file.name.endsWith(".fb3.zip", true)) {
-                                        this@BookDetailActivity.readZipContent(file)
-                                    } else {
-                                        when (ext) {
-                                            "fb3" -> com.nightread.app.service.Fb3Parser.parse(file, file.nameWithoutExtension).content
-                                            "epub" -> com.nightread.app.service.EpubParser.parse(file, file.nameWithoutExtension).content
-                                            "mobi", "azw", "azw3" -> com.nightread.app.service.MobiParser.parse(file, file.nameWithoutExtension).content
-                                            "fb2" -> this@BookDetailActivity.decodeBytesToString(file.readBytes())
-                                            else -> this@BookDetailActivity.decodeBytesToString(file.readBytes())
-                                        }
-                                    }
-                                    try { contentCacheFile.writeText(parsed) } catch (e: Exception) {}
-                                    parsed
-                                }
-
-                                val converted = if (ext == "fb2" || file.name.endsWith(".fb2.zip", true) || file.name.endsWith(".zip", true) || ext == "fbz") {
-                                    com.nightread.app.service.Fb2ToHtmlConverterAdvanced.convert(
-                                        fb2Xml = rawContent,
-                                        theme = theme,
-                                        fontSize = fontSize,
-                                        lineSpacing = lineSpacing,
-                                        fontFamily = fontFamily,
-                                        fontWeight = fontWeight,
-                                        fontAlignment = "JUSTIFY",
-                                        pageMargins = true,
-                                        paddingTop = 15,
-                                        paddingBottom = 16,
-                                        paddingLeft = 8,
-                                         paragraphIndent = com.nightread.app.data.SettingsManager.getParagraphIndent(this@BookDetailActivity),
-                                        paddingRight = 8
-                                    )
-                                } else {
-                                    com.nightread.app.service.EpubToHtmlConverter.convert(
-                                        xhtmlContent = rawContent,
-                                        theme = theme,
-                                        fontSize = fontSize,
-                                        lineSpacing = lineSpacing,
-                                        fontFamily = fontFamily,
-                                        fontWeight = fontWeight,
-                                        fontAlignment = "JUSTIFY",
-                                        pageMargins = true,
-                                        paddingTop = 15,
-                                        paddingBottom = 16,
-                                        paddingLeft = 8,
-                                         paragraphIndent = com.nightread.app.data.SettingsManager.getParagraphIndent(this@BookDetailActivity),
-                                        paddingRight = 8
-                                    )
-                                }
-                                try { cacheHtmlFile.writeText(converted) } catch (e: Exception) {}
-                            } catch (e: Exception) {
-                                e.printStackTrace()
-                            }
-                        }
-                    }
-                }
-                
-                // Author setup
                 val authorName = book.author ?: "Неизвестен"
                 tvAuthor.text = authorName
                 llAuthorContainer.setOnClickListener {
@@ -496,24 +417,13 @@ class BookDetailActivity : BaseActivity() {
                     overridePendingTransition(R.anim.fade_in_custom, R.anim.fade_out_custom)
                 }
 
-                // Series setup
+                // Скрываем дублирующий баннер, оставляя только один блок серии
+                tvSeriesBanner.visibility = View.GONE
                 if (!book.series.isNullOrEmpty()) {
                     llSeriesContainer.visibility = View.VISIBLE
                     val indexText = if (book.seriesIndex != null && book.seriesIndex > 0) " №${book.seriesIndex}" else ""
-                    val displayText = "${book.series}$indexText"
-                    tvSeries.text = displayText
+                    tvSeries.text = "${book.series}$indexText"
                     llSeriesContainer.setOnClickListener {
-                        val intent = Intent(this@BookDetailActivity, SeriesBooksActivity::class.java).apply {
-                            putExtra("SERIES_NAME", book.series)
-                        }
-                        startActivity(intent)
-                        overridePendingTransition(R.anim.fade_in_custom, R.anim.fade_out_custom)
-                    }
-
-                    // Series Banner Setup
-                    tvSeriesBanner.visibility = View.VISIBLE
-                    tvSeriesBanner.text = "Серия: $displayText"
-                    tvSeriesBanner.setOnClickListener {
                         val intent = Intent(this@BookDetailActivity, SeriesBooksActivity::class.java).apply {
                             putExtra("SERIES_NAME", book.series)
                         }
@@ -522,14 +432,11 @@ class BookDetailActivity : BaseActivity() {
                     }
                 } else {
                     llSeriesContainer.visibility = View.GONE
-                    tvSeriesBanner.visibility = View.GONE
                 }
 
-                // Annotation setup
                 setupAnnotation(book, db)
                 tvAnnotation.setOnClickListener { toggleAnnotation() }
 
-                // Language setup
                 val langCode = book.language ?: "ru"
                 val displayLanguage = when (langCode.lowercase(Locale.ROOT)) {
                     "ru", "rus", "russian" -> "Русский"
@@ -538,7 +445,6 @@ class BookDetailActivity : BaseActivity() {
                 }
                 tvLanguage.text = displayLanguage
 
-                // Progress & Date setup
                 val percent = if (book.totalCharacters > 0) {
                     val calculated = ((book.currentProgressChar.toFloat() / book.totalCharacters) * 100).toInt().coerceIn(0, 100)
                     if (calculated >= 98) 100 else calculated
@@ -553,7 +459,6 @@ class BookDetailActivity : BaseActivity() {
                     tvProgress.text = "$percent%, $formattedDate"
                 }
 
-                // Format & Size setup
                 val filePath = book.filePath
                 var formatName = "FB2"
                 var sizeBytes = book.fileSize
@@ -571,17 +476,11 @@ class BookDetailActivity : BaseActivity() {
                     "$sizeKb КБ"
                 }
                 tvFormatSize.text = "$formatName, $sizeText"
-
-                // SHA-1 setup
                 tvSha1.text = "SHA-1: ${book.sha1}"
 
-                // Favorite icon setup
                 updateFavoriteIcon(book.isFavorite)
-
-                // Want to read icon setup
                 updateWantToReadIcon(book.isWantToRead)
 
-                // Cover setup
                 val existingCoverFile = if (!book.coverPath.isNullOrEmpty()) File(book.coverPath) else null
                 if (existingCoverFile != null && existingCoverFile.exists()) {
                     ivCover.load(existingCoverFile) {
@@ -604,7 +503,7 @@ class BookDetailActivity : BaseActivity() {
                         )
                     }
                     tvCoverLetter.visibility = View.GONE
-                } else if (!book.filePath.isNullOrEmpty() && File(book.filePath).exists() && (com.nightread.app.data.BookFormatHelper.isWebViewBook(book.filePath))) {
+                } else if (!book.filePath.isNullOrEmpty() && File(book.filePath).exists() && com.nightread.app.data.BookFormatHelper.isWebViewBook(book.filePath)) {
                     ivCover.setImageDrawable(null)
                     tvCoverLetter.visibility = View.VISIBLE
                     tvCoverLetter.text = if (book.title.isNotEmpty()) book.title.take(1).uppercase(Locale.ROOT) else "?"
@@ -613,7 +512,13 @@ class BookDetailActivity : BaseActivity() {
                         val extractedCover = if (book.filePath.endsWith(".epub", ignoreCase = true)) {
                             val metadata = com.nightread.app.data.EpubIdentifierHelper.getEpubMetadata(bookFile)
                             com.nightread.app.data.EpubIdentifierHelper.extractAndSaveEpubCover(bookFile, metadata?.coverPath, book.sha1, this@BookDetailActivity)
-                        } else if (book.filePath.endsWith(".html", ignoreCase = true) || book.filePath.endsWith(".htm", ignoreCase = true) || book.filePath.endsWith(".md", ignoreCase = true) || book.filePath.endsWith(".docx", ignoreCase = true) || book.filePath.endsWith(".doc", ignoreCase = true)) {
+                        } else if (
+                            book.filePath.endsWith(".html", ignoreCase = true) ||
+                            book.filePath.endsWith(".htm", ignoreCase = true) ||
+                            book.filePath.endsWith(".md", ignoreCase = true) ||
+                            book.filePath.endsWith(".docx", ignoreCase = true) ||
+                            book.filePath.endsWith(".doc", ignoreCase = true)
+                        ) {
                             null
                         } else {
                             val parsed = com.nightread.app.service.MobiParser.parse(bookFile, book.title)
@@ -624,8 +529,12 @@ class BookDetailActivity : BaseActivity() {
                                     val coverFile = File(coversDir, "${book.sha1}.jpg")
                                     coverFile.writeBytes(parsed.coverBytes)
                                     coverFile.absolutePath
-                                } catch (e: Exception) { null }
-                            } else null
+                                } catch (_: Exception) {
+                                    null
+                                }
+                            } else {
+                                null
+                            }
                         }
                         if (!extractedCover.isNullOrEmpty() && File(extractedCover).exists()) {
                             db.bookDao().updateBook(book.copy(coverPath = extractedCover))
@@ -643,7 +552,6 @@ class BookDetailActivity : BaseActivity() {
                     supportStartPostponedEnterTransition()
                 }
 
-                // Render dynamic list of files copies
                 renderFilesList(copies)
 
                 ivCover.post {
@@ -657,8 +565,7 @@ class BookDetailActivity : BaseActivity() {
 
     private fun setupAnnotation(book: BookEntity, db: AppDatabase) {
         val dbAnnotation = book.annotation
-        
-        // If there's an annotation stored in the entity, display it
+
         if (!dbAnnotation.isNullOrEmpty() && dbAnnotation != "Аннотация отсутствует") {
             tvAnnotation.text = dbAnnotation
             checkAnnotationLength()
@@ -670,7 +577,6 @@ class BookDetailActivity : BaseActivity() {
                     if (!fileAnnotation.isNullOrEmpty()) {
                         tvAnnotation.text = fileAnnotation
                         checkAnnotationLength()
-                        // Persist it back to database
                         launch(Dispatchers.IO) {
                             db.bookDao().updateBook(book.copy(annotation = fileAnnotation))
                         }
@@ -758,8 +664,6 @@ class BookDetailActivity : BaseActivity() {
         ).toInt()
     }
 
-    // --- ASYNC ANNOTATION FB2 PARSING ENGINE ---
-
     private suspend fun readAnnotationFromFile(filePath: String): String? = withContext(Dispatchers.IO) {
         val pathLower = filePath.lowercase(Locale.ROOT)
         if (pathLower.endsWith(".epub")) {
@@ -781,7 +685,6 @@ class BookDetailActivity : BaseActivity() {
             charsetsToTry.add(detectedEncoding)
         }
 
-        // Standard fallbacks in order of likelihood for cyrillic and western texts
         val fallbacks = listOf("UTF-8", "windows-1251", "KOI8-R", "ISO-8859-1")
         for (fallback in fallbacks) {
             if (!charsetsToTry.contains(fallback)) {
@@ -919,31 +822,25 @@ class BookDetailActivity : BaseActivity() {
     }
 
     private fun applyPaletteColors(palette: androidx.palette.graphics.Palette) {
-        // 1. Extract premium colors
         val defaultAccent = androidx.core.content.ContextCompat.getColor(this, R.color.accent)
-        
-        // Choose vibrant/lightVibrant color as the accent, fallback to default accent
         val vibrantColor = palette.getVibrantColor(palette.getLightVibrantColor(palette.getDominantColor(defaultAccent)))
         currentVibrantColor = vibrantColor
         val darkMutedColor = palette.getDarkMutedColor(palette.getDarkVibrantColor(0xFF140C26.toInt()))
-        
-        // 2. Beautiful Soft background gradient bleed
+
         val coordinatorLayout = findViewById<androidx.coordinatorlayout.widget.CoordinatorLayout>(R.id.coordinatorLayout)
         if (coordinatorLayout != null) {
-            // Create a gorgeous gradient that blends with our starry sky background
             val bgGradient = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    adjustAlpha(vibrantColor, 0.28f), // Soft, warm color bleed at the top
-                    adjustAlpha(darkMutedColor, 0.12f), // Extremely subtle color transition in middle
-                    0x00000000 // Fades completely to transparent at the bottom
+                    adjustAlpha(vibrantColor, 0.28f),
+                    adjustAlpha(darkMutedColor, 0.12f),
+                    0x00000000
                 )
             )
             coordinatorLayout.background = bgGradient
         }
-        
-        // 3. Cover background glow
-        val flCoverContainer = findViewById<android.view.View>(R.id.flCoverContainer)
+
+        val flCoverContainer = findViewById<View>(R.id.flCoverContainer)
         if (flCoverContainer != null) {
             val coverGlow = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -951,8 +848,8 @@ class BookDetailActivity : BaseActivity() {
                 cornerRadius = radiusPx
                 setStroke(0, 0)
                 colors = intArrayOf(
-                    adjustAlpha(vibrantColor, 0.40f), // central glow
-                    0x00000000 // fades out
+                    adjustAlpha(vibrantColor, 0.40f),
+                    0x00000000
                 )
                 gradientType = GradientDrawable.RADIAL_GRADIENT
                 gradientRadius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 180f, resources.displayMetrics)
@@ -960,12 +857,10 @@ class BookDetailActivity : BaseActivity() {
             flCoverContainer.background = coverGlow
         }
 
-        // 4. Colorize text elements
         tvAuthor.setTextColor(vibrantColor)
         tvSeries.setTextColor(vibrantColor)
         tvReadMore.setTextColor(vibrantColor)
 
-        // 5. Read Button background tint
         btnReadToolbar.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#E5C07B"))
         btnReadToolbar.setTextColor(Color.parseColor("#12141A"))
     }
@@ -1020,7 +915,7 @@ class BookDetailActivity : BaseActivity() {
         val popup = androidx.appcompat.widget.PopupMenu(this, anchorView, android.view.Gravity.END, 0, R.style.Theme_NightRead_PopupMenu)
         popup.menu.add(0, 1, 0, "Показать сохраненное")
         popup.menu.add(0, 2, 1, "Перегенерировать через ИИ")
-        
+
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> onShow()
@@ -1032,19 +927,19 @@ class BookDetailActivity : BaseActivity() {
     }
 
     private fun copyToClipboard(label: String, text: String) {
-        val clipboard = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
         val clip = android.content.ClipData.newPlainText(label, text)
         clipboard.setPrimaryClip(clip)
         CustomToast.show(this, "Текст скопирован в буфер обмена")
     }
 
     private fun shareText(title: String, text: String) {
-        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(android.content.Intent.EXTRA_SUBJECT, title)
-            putExtra(android.content.Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, text)
         }
-        startActivity(android.content.Intent.createChooser(intent, "Поделиться через"))
+        startActivity(Intent.createChooser(intent, "Поделиться через"))
     }
 
     private fun showAiResultDialog(title: String, content: String) {
@@ -1109,7 +1004,7 @@ class BookDetailActivity : BaseActivity() {
                 }
             }
         } catch (e: Exception) {
-            android.util.Log.e("BookDetailActivity", "Error loading zip file content ${file.name}", e)
+            Log.e("BookDetailActivity", "Error loading zip file content ${file.name}", e)
         }
         return ""
     }
@@ -1118,17 +1013,15 @@ class BookDetailActivity : BaseActivity() {
         try {
             val headerSize = if (bytes.size > 1024) 1024 else bytes.size
             val header = String(bytes, 0, headerSize, java.nio.charset.StandardCharsets.ISO_8859_1)
-            val match = """encoding=["']([^"']+)["']""".toRegex(RegexOption.IGNORE_CASE).find(header)
+            val match = """<\?xml[^>]*encoding=["']([^"']+)["']""".toRegex(RegexOption.IGNORE_CASE).find(header)
             if (match != null) {
                 val encName = match.groupValues[1].trim()
                 try {
                     return String(bytes, java.nio.charset.Charset.forName(encName))
-                } catch (e: Exception) {
-                    // fall back if charset name is invalid or unsupported
+                } catch (_: Exception) {
                 }
             }
-        } catch (e: Exception) {
-            // ignore and fallback
+        } catch (_: Exception) {
         }
 
         try {
@@ -1136,29 +1029,28 @@ class BookDetailActivity : BaseActivity() {
             utf8Decoder.onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
             val charBuffer = utf8Decoder.decode(java.nio.ByteBuffer.wrap(bytes))
             return charBuffer.toString()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             try {
                 return String(bytes, java.nio.charset.Charset.forName("Windows-1251"))
-            } catch (e2: Exception) {
+            } catch (_: Exception) {
                 return String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1)
             }
         }
     }
 }
 
-// --- Custom Markdown Parser for Beautiful Rich Text Styling ---
 object MarkdownRenderer {
     fun render(context: android.content.Context, source: String, accentColor: Int): android.text.Spanned {
         val ssb = android.text.SpannableStringBuilder()
         val lines = source.split("\n")
-        
+
         for ((index, rawLine) in lines.withIndex()) {
             var line = rawLine
             val isHeader3 = line.startsWith("### ")
             val isHeader2 = line.startsWith("## ")
             val isHeader1 = line.startsWith("# ")
             val isBullet = line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ")
-            
+
             var headerLevel = 0
             if (isHeader3) {
                 line = line.substring(4)
@@ -1172,18 +1064,18 @@ object MarkdownRenderer {
             } else if (isBullet) {
                 line = line.substring(2)
             }
-            
+
             val startOfLine = ssb.length
-            
+
             if (isBullet) {
                 ssb.append("•  ")
             }
-            
+
             var currentPos = 0
             while (currentPos < line.length) {
                 val boldIdx = line.indexOf("**", currentPos)
                 val italicIdx = line.indexOf("*", currentPos)
-                
+
                 if (boldIdx != -1 && (italicIdx == -1 || boldIdx <= italicIdx)) {
                     if (boldIdx > currentPos) {
                         ssb.append(line.substring(currentPos, boldIdx))
@@ -1229,9 +1121,9 @@ object MarkdownRenderer {
                     break
                 }
             }
-            
+
             val endOfLine = ssb.length
-            
+
             if (headerLevel > 0) {
                 val sizeMultiplier = when (headerLevel) {
                     1 -> 1.35f
@@ -1257,7 +1149,7 @@ object MarkdownRenderer {
                     android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
             }
-            
+
             if (index < lines.size - 1) {
                 ssb.append("\n")
             }
