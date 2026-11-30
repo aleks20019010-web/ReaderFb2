@@ -1,19 +1,30 @@
 package com.nightread.app.ui.customlayout
 
 import android.annotation.SuppressLint
-import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.abs
+
+private fun escapeJsSingleQuoted(raw: String): String =
+    raw.replace("\\", "\\\\")
+        .replace("'", "\\'")
+        .replace("\n", "\\n")
+        .replace("\r", "")
 
 @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
 @Composable
@@ -48,16 +59,20 @@ fun ReaderWebViewComponent(
     onVerticalScroll: (Float, Float) -> Unit = { _, _ -> },
     onWebViewCreated: (WebView) -> Unit = {}
 ) {
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
     val latestOnNextPage by rememberUpdatedState(onNextPage)
     val latestOnPreviousPage by rememberUpdatedState(onPreviousPage)
+    val latestOnToggleBars by rememberUpdatedState(onToggleBars)
     val latestOnTopLeftTap by rememberUpdatedState(onTopLeftTap)
     val latestOnTopRightTap by rememberUpdatedState(onTopRightTap)
+    val latestOnVerticalScroll by rememberUpdatedState(onVerticalScroll)
+    val latestOnWordSelected by rememberUpdatedState(onWordSelected)
+    val latestOnNoteClicked by rememberUpdatedState(onNoteClicked)
+    val latestOnWebViewCreated by rememberUpdatedState(onWebViewCreated)
+
     var lastLoadedHtml by remember { mutableStateOf("") }
     var lastStyleKey by remember { mutableStateOf("") }
     var lastAnimationMode by remember { mutableStateOf(pageAnimation) }
-    var lastReportedOffset by remember { mutableIntStateOf(-1) }
-    var lastReportedPage by remember { mutableIntStateOf(-1) }
+    var lastSentTargetOffset by remember { mutableIntStateOf(Int.MIN_VALUE) }
     var lastValidOffset by remember { mutableIntStateOf(-1) }
 
     val currentTargetOffset by rememberUpdatedState(targetOffset)
@@ -105,16 +120,17 @@ fun ReaderWebViewComponent(
                         if (offset >= 0) {
                             lastValidOffset = offset
                         }
-                        lastReportedOffset = offset
-                        lastReportedPage = page
                         currentOnPositionChanged(offset, page, total)
                         post {
                             alpha = 1f
                         }
-                        currentOnTargetOffsetHandled()
+                        if (target != null) {
+                            lastSentTargetOffset = Int.MIN_VALUE
+                            currentOnTargetOffsetHandled()
+                        }
                     },
-                    onWordSelected = onWordSelected,
-                    onNoteClicked = onNoteClicked
+                    onWordSelected = { text -> latestOnWordSelected(text) },
+                    onNoteClicked = { noteId -> latestOnNoteClicked(noteId) }
                 )
                 addJavascriptInterface(bridge, "ReaderBridge")
 
@@ -129,16 +145,16 @@ fun ReaderWebViewComponent(
                         }
                         Log.d("WEBVIEW_ENGINE", "onPageFinished: offsetToScroll=$offsetToScroll, target=$target, lastValid=$lastValidOffset, page=$currentCurrentPage")
                         if (offsetToScroll != null) {
-                            view?.evaluateJavascript("window.scrollToOffset($offsetToScroll);", null)
+                            view?.evaluateJavascript("if (window.scrollToOffset) { window.scrollToOffset($offsetToScroll); }", null)
                         } else {
-                            view?.evaluateJavascript("window.scrollToPage($currentCurrentPage);", null)
+                            view?.evaluateJavascript("if (window.scrollToPage) { window.scrollToPage($currentCurrentPage); }", null)
                         }
 
                         view?.postDelayed({
-                            if (view?.alpha ?: 1f < 1f) {
-                                view?.alpha = 1f
+                            if (view.alpha < 1f) {
+                                view.alpha = 1f
                             }
-                        }, 500)
+                        }, 350L)
                     }
                 }
 
@@ -170,9 +186,9 @@ fun ReaderWebViewComponent(
                             val deltaY = currentY - downY
 
                             if (!isVerticalDrag && !isHorizontalSwipe) {
-                                if (Math.abs(deltaX) > dragThreshold && Math.abs(deltaX) >= Math.abs(deltaY)) {
+                                if (abs(deltaX) > dragThreshold && abs(deltaX) >= abs(deltaY)) {
                                     isHorizontalSwipe = true
-                                } else if (Math.abs(deltaY) > dragThreshold * 1.4f && Math.abs(deltaY) > Math.abs(deltaX) * 1.3f) {
+                                } else if (abs(deltaY) > dragThreshold * 1.4f && abs(deltaY) > abs(deltaX) * 1.3f) {
                                     isVerticalDrag = true
                                     lastY = currentY
                                 }
@@ -180,10 +196,10 @@ fun ReaderWebViewComponent(
 
                             if (isHorizontalSwipe) {
                                 val deltaCssPx = deltaX / densityPx
-                                this.evaluateJavascript("if(window.onSwipeDrag){window.onSwipeDrag($deltaCssPx);}", null)
+                                evaluateJavascript("if(window.onSwipeDrag){window.onSwipeDrag($deltaCssPx);}", null)
                             } else if (isVerticalDrag) {
                                 val stepY = currentY - lastY
-                                onVerticalScroll(downX, stepY)
+                                latestOnVerticalScroll(downX, stepY)
                                 lastY = currentY
                             }
                         }
@@ -197,21 +213,20 @@ fun ReaderWebViewComponent(
 
                             if (isHorizontalSwipe) {
                                 val swipeCommitDistance = screenWidth * 0.12f
-                                val isQuickFlick = Math.abs(deltaX) > 36f * densityPx && duration < 320
-                                if (Math.abs(deltaX) > swipeCommitDistance || isQuickFlick) {
-                                    if (deltaX > 0) {
-                                        this.evaluateJavascript("if(window.prevPage){window.prevPage();}", null)
+                                val isQuickFlick = abs(deltaX) > 36f * densityPx && duration < 320L
+                                if (abs(deltaX) > swipeCommitDistance || isQuickFlick) {
+                                    if (deltaX > 0f) {
+                                        evaluateJavascript("if(window.prevPage){window.prevPage();}", null)
                                         latestOnPreviousPage()
                                     } else {
-                                        this.evaluateJavascript("if(window.nextPage){window.nextPage();}", null)
+                                        evaluateJavascript("if(window.nextPage){window.nextPage();}", null)
                                         latestOnNextPage()
                                     }
                                 } else {
-                                    this.evaluateJavascript("if(window.snapCurrentPage){window.snapCurrentPage();}", null)
+                                    evaluateJavascript("if(window.snapCurrentPage){window.snapCurrentPage();}", null)
                                 }
                             } else if (!isVerticalDrag) {
-                                if (duration < 400 && Math.abs(deltaX) < tapSlop && Math.abs(deltaY) < tapSlop) {
-                                    // Tap zones: top-left corner toggle sepia/night, left 25% prev page, right 25% next page, center 50% toggle fullscreen
+                                if (duration < 400L && abs(deltaX) < tapSlop && abs(deltaY) < tapSlop) {
                                     val screenHeight = height.coerceAtLeast(1)
                                     when {
                                         upX < screenWidth * 0.22f && upY < screenHeight * 0.14f -> {
@@ -221,15 +236,15 @@ fun ReaderWebViewComponent(
                                             latestOnTopRightTap()
                                         }
                                         upX < screenWidth * 0.25f -> {
-                                            this.evaluateJavascript("if(window.prevPage){window.prevPage();}", null)
+                                            evaluateJavascript("if(window.prevPage){window.prevPage();}", null)
                                             latestOnPreviousPage()
                                         }
                                         upX > screenWidth * 0.75f -> {
-                                            this.evaluateJavascript("if(window.nextPage){window.nextPage();}", null)
+                                            evaluateJavascript("if(window.nextPage){window.nextPage();}", null)
                                             latestOnNextPage()
                                         }
                                         else -> {
-                                            onToggleBars()
+                                            latestOnToggleBars()
                                         }
                                     }
                                 }
@@ -239,7 +254,7 @@ fun ReaderWebViewComponent(
                         }
                         MotionEvent.ACTION_CANCEL -> {
                             if (isHorizontalSwipe) {
-                                this.evaluateJavascript("if(window.snapCurrentPage){window.snapCurrentPage();}", null)
+                                evaluateJavascript("if(window.snapCurrentPage){window.snapCurrentPage();}", null)
                             }
                             isVerticalDrag = false
                             isHorizontalSwipe = false
@@ -252,8 +267,7 @@ fun ReaderWebViewComponent(
                 lastStyleKey = "$fontFamily-$fontSize-$fontWeight-$lineHeight-$textColorHex-$bgColorHex-$isHyphenationEnabled-$topPaddingDp-$bottomPaddingDp-$leftPaddingDp-$rightPaddingDp"
                 lastAnimationMode = pageAnimation
                 loadDataWithBaseURL(null, htmlContent, "text/html", "UTF-8", null)
-                webViewRef = this
-                onWebViewCreated(this)
+                latestOnWebViewCreated(this)
             }
         },
         update = { view ->
@@ -263,23 +277,28 @@ fun ReaderWebViewComponent(
                 lastLoadedHtml = htmlContent
                 lastStyleKey = currentStyleKey
                 lastAnimationMode = pageAnimation
+                lastSentTargetOffset = Int.MIN_VALUE
                 Log.d("WEBVIEW_ENGINE", "WebView content changed, reloading HTML.")
                 view.alpha = 0f
                 view.loadDataWithBaseURL(null, htmlContent, "text/html", "UTF-8", null)
             } else {
                 if (pageAnimation != lastAnimationMode) {
                     lastAnimationMode = pageAnimation
-                    view.evaluateJavascript("if (window.setPageAnimation) { window.setPageAnimation('$pageAnimation'); }", null)
+                    val safeAnim = escapeJsSingleQuoted(pageAnimation)
+                    view.evaluateJavascript("if (window.setPageAnimation) { window.setPageAnimation('$safeAnim'); }", null)
                 }
                 if (currentStyleKey != lastStyleKey) {
                     lastStyleKey = currentStyleKey
                     Log.d("WEBVIEW_ENGINE", "Updating WebView styles seamlessly without full reload.")
-                    val jsCode = "if (window.updateStyles) { window.updateStyles('$fontFamily', $fontSize, $fontWeight, $lineHeight, '$textColorHex', '$bgColorHex', ${if (isHyphenationEnabled) "true" else "false"}, $topPaddingDp, $bottomPaddingDp, $leftPaddingDp, $rightPaddingDp); }"
+                    val safeFont = escapeJsSingleQuoted(fontFamily)
+                    val safeTextColor = escapeJsSingleQuoted(textColorHex)
+                    val safeBgColor = escapeJsSingleQuoted(bgColorHex)
+                    val jsCode = "if (window.updateStyles) { window.updateStyles('$safeFont', $fontSize,$fontWeight, $lineHeight, '$safeTextColor', '$safeBgColor',${if (isHyphenationEnabled) "true" else "false"}, $topPaddingDp,$bottomPaddingDp, $leftPaddingDp,$rightPaddingDp); }"
                     view.evaluateJavascript(jsCode, null)
-                } else if (targetOffset != null) {
+                } else if (targetOffset != null && targetOffset != lastSentTargetOffset) {
+                    lastSentTargetOffset = targetOffset
                     Log.d("WEBVIEW_ENGINE", "WebView scrolling to targetOffset: $targetOffset")
-                    view.evaluateJavascript("window.scrollToOffset($targetOffset);", null)
-                    onTargetOffsetHandled()
+                    view.evaluateJavascript("if (window.scrollToOffset) { window.scrollToOffset($targetOffset); }", null)
                 }
             }
         }

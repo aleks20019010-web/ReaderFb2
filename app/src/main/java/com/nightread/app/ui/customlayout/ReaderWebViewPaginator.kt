@@ -23,14 +23,22 @@ object ReaderWebViewPaginator {
         isHyphenationEnabled: Boolean = true,
         initialTargetOffset: Int = 0
     ): String {
-        Log.d(TAG, "Sanitizing and wrapping HTML: length=${rawText.length}, font=$fontFamily, size=$fontSize, w=$viewportWidth, h=$viewportHeight, anim=$pageAnimation, hyphens=$isHyphenationEnabled, targetOffset=$initialTargetOffset, paddingDp=t:$topPaddingDp, b:$bottomPaddingDp, l:$leftPaddingDp, r:$rightPaddingDp")
+        Log.d(
+            TAG,
+            "Sanitizing and wrapping HTML: length=${rawText.length}, font=$fontFamily, size=$fontSize, " +
+                "w=$viewportWidth, h=$viewportHeight, anim=$pageAnimation, hyphens=$isHyphenationEnabled, " +
+                "targetOffset=$initialTargetOffset, paddingDp=t:$topPaddingDp, b:$bottomPaddingDp, l:$leftPaddingDp, r:$rightPaddingDp"
+        )
 
-        // 1. Convert custom markers ([CHAPTER], [CITE], [SUP], [NOTE], etc.) and clean unsafe tags while preserving safe ones
+        val safeTopPadding = topPaddingDp.coerceAtLeast(0)
+        val safeBottomPadding = bottomPaddingDp.coerceAtLeast(0)
+        val safeLeftPadding = leftPaddingDp.coerceAtLeast(0)
+        val safeRightPadding = rightPaddingDp.coerceAtLeast(0)
+
         val processedHtml = processBookMarkupToHtml(rawText)
         val resolvedFontStack = resolveCssFontStack(fontFamily)
         val weightCss = computeFontWeightCss(fontFamily, fontWeight)
 
-        // 2. Build controlled CSS and HTML wrapper
         return """
             <!DOCTYPE html>
             <html lang="ru">
@@ -73,10 +81,10 @@ object ReaderWebViewPaginator {
                     }
                     #page-viewport {
                         position: fixed;
-                        top: ${topPaddingDp}px;
+                        top: ${safeTopPadding}px;
                         left: 0;
                         width: 100vw;
-                        height: calc(100vh - ${topPaddingDp}px - ${bottomPaddingDp}px);
+                        height: calc(100vh - ${safeTopPadding}px - ${safeBottomPadding}px);
                         overflow-x: auto;
                         overflow-y: hidden;
                         -webkit-overflow-scrolling: auto;
@@ -98,8 +106,8 @@ object ReaderWebViewPaginator {
                         -webkit-column-fill: auto;
                     }
                     p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, div {
-                        padding-left: ${leftPaddingDp}px;
-                        padding-right: ${rightPaddingDp}px;
+                        padding-left: ${safeLeftPadding}px;
+                        padding-right: ${safeRightPadding}px;
                         box-sizing: border-box;
                         margin-top: 0;
                         margin-bottom: 0;
@@ -137,40 +145,21 @@ object ReaderWebViewPaginator {
                     s, del, strike {
                         text-decoration: line-through;
                     }
-                    #content-container > *:first-child,
-                    #content-container > h1:first-child,
-                    #content-container > .chapter-title:first-child,
-                    #content-container > .prologue-title:first-child,
-                    #content-container > .annotation-title:first-child {
-                        break-before: avoid !important;
-                        -webkit-column-break-before: auto !important;
-                    }
                     h1, h2, h3, h4, h5, h6, .chapter-title, .prologue-title, .annotation-title {
                         break-inside: avoid !important;
                         break-after: avoid !important;
                         margin-top: 0 !important;
-                        padding-top: 1.1em !important;
-                        margin-bottom: 1.0em !important;
-                        font-size: 1.55em !important;
+                        padding-top: 0.9em !important;
+                        margin-bottom: 0.8em !important;
+                        font-size: 1.5em !important;
                         font-weight: 700 !important;
                         font-variation-settings: "wght" 700 !important;
                         -webkit-text-stroke: 0px transparent !important;
                         text-align: center !important;
                         text-indent: 0 !important;
                         display: block !important;
-                        padding-left: 0 !important;
-                        padding-right: 0 !important;
-                    }
-                    h1, h2, .chapter-title, .prologue-title, .annotation-title {
-                        break-before: column !important;
-                        -webkit-column-break-before: always !important;
-                    }
-                    h1 + h1, h1 + h2, h2 + h1,
-                    .chapter-title + .chapter-title,
-                    .prologue-title + .chapter-title,
-                    .annotation-title + .chapter-title {
-                        break-before: auto !important;
-                        padding-top: 0.4em !important;
+                        padding-left: ${safeLeftPadding}px !important;
+                        padding-right: ${safeRightPadding}px !important;
                     }
                     .page-break {
                         break-before: column;
@@ -190,21 +179,23 @@ object ReaderWebViewPaginator {
                         will-change: transform, opacity;
                     }
                     blockquote {
-                        margin: 0.6em 0;
-                        padding-left: 0.8em;
+                        margin: 0.5em 0;
+                        padding-left: ${safeLeftPadding + 8}px;
+                        padding-right: ${safeRightPadding}px;
                         border-left: 3px solid #888;
                         font-style: italic;
                     }
                     ul, ol {
-                        margin: 0 0 0.6em 1.2em;
-                        padding: 0;
+                        margin: 0 0 0.5em 1.2em;
+                        padding-left: ${safeLeftPadding}px;
+                        padding-right: ${safeRightPadding}px;
                     }
                     li {
                         margin-bottom: 0.2em;
                     }
                     img {
                         max-width: 100%;
-                        max-height: calc(100vh - 80px);
+                        max-height: calc(100vh - ${safeTopPadding + safeBottomPadding + 24}px);
                         height: auto;
                         display: block;
                         margin: 0.5em auto;
@@ -283,15 +274,7 @@ object ReaderWebViewPaginator {
                             container.style.webkitColumnGap = '0px';
                         }
                         if (vh > 0) {
-                            var cs = window.getComputedStyle(document.body);
-                            var lh = parseFloat(cs.lineHeight);
-                            if (!lh || isNaN(lh) || lh <= 0) {
-                                var fs = parseFloat(cs.fontSize) || 18;
-                                lh = fs * 1.4;
-                            }
-                            var linesPerPage = Math.max(1, Math.floor(vh / lh));
-                            var snappedVh = Math.floor(linesPerPage * lh);
-                            container.style.height = snappedVh + 'px';
+                            container.style.height = vh + 'px';
                         }
                     }
 
@@ -339,7 +322,8 @@ object ReaderWebViewPaginator {
 
                     function captureReadingAnchor() {
                         var vw = getPageWidth();
-                        var vh = window.innerHeight || 600;
+                        var vp = getViewport();
+                        var vh = (vp && vp.clientHeight > 0) ? vp.clientHeight : (window.innerHeight || 600);
                         var totalWidth = getTotalWidth();
                         var sx = currentLogicalPage * vw;
                         var progress = (sx + vw / 2) / totalWidth;
@@ -388,7 +372,8 @@ object ReaderWebViewPaginator {
                         try {
                             if (!window.ReaderBridge) return;
                             var vw = getPageWidth();
-                            var vh = window.innerHeight || 600;
+                            var vp = getViewport();
+                            var vh = (vp && vp.clientHeight > 0) ? vp.clientHeight : (window.innerHeight || 600);
                             var totalPages = getTotalPages();
                             var pageIndex = (overridePageIndex !== undefined && overridePageIndex !== null && overridePageIndex >= 0)
                                 ? overridePageIndex
@@ -531,7 +516,6 @@ object ReaderWebViewPaginator {
                         while (guard < 6 && isPageBlank(p)) {
                             var nextP = p + step;
                             if (nextP < 0 || nextP >= totalPages) {
-                                // Try opposite direction if we hit an edge
                                 var altP = p - step;
                                 if (altP >= 0 && altP < totalPages && !isPageBlank(altP)) {
                                     return altP;
@@ -584,11 +568,11 @@ object ReaderWebViewPaginator {
                         currentLogicalPage = pageIndex;
 
                         var vp = getViewport();
-                        var container = getContainer();
                         var fx = getFxOverlay();
                         if (!vp) return;
                         var mode = (currentAnimationMode || 'slide').toLowerCase();
-                        var targetLeft = pageIndex * vw;
+                        var maxScroll = Math.max(0, (totalPages - 1) * vw);
+                        var targetLeft = Math.max(0, Math.min(maxScroll, pageIndex * vw));
 
                         cancelActiveAnimations();
 
@@ -608,7 +592,6 @@ object ReaderWebViewPaginator {
                                 });
                             }, 115);
                         } else if (mode === 'curl') {
-                            // 3D Page Curl with spine fold shadow sweep across viewport
                             var origin = dir > 0 ? 'left center' : 'right center';
                             var tiltOut = dir > 0 ? -16 : 16;
                             var tiltIn = dir > 0 ? 10 : -10;
@@ -640,7 +623,6 @@ object ReaderWebViewPaginator {
                                 });
                             }, 125);
                         } else if (mode === 'depth') {
-                            // Depth card stack transition
                             vp.style.transformOrigin = 'center center';
                             if (dir > 0) {
                                 vp.style.transition = 'transform 0.12s ease-in, opacity 0.12s ease-in';
@@ -674,7 +656,6 @@ object ReaderWebViewPaginator {
                                 }, 115);
                             }
                         } else if (mode === 'zoom') {
-                            // Zoom-out then zoom-in transition
                             vp.style.transformOrigin = 'center center';
                             vp.style.transition = 'transform 0.12s ease-in, opacity 0.12s ease-in';
                             vp.style.transform = 'scale(0.86)';
@@ -690,7 +671,6 @@ object ReaderWebViewPaginator {
                                 });
                             }, 115);
                         } else {
-                            // Default smooth slide
                             animateScrollLeft(vp, targetLeft, 190);
                         }
                     }
@@ -788,9 +768,6 @@ object ReaderWebViewPaginator {
                         targetPage = Math.max(0, Math.min(totalPages - 1, targetPage));
                         applyPageScroll(targetPage, true);
                         reportCurrentPosition(targetPage);
-                        setTimeout(function() {
-                            reportCurrentPosition(targetPage);
-                        }, 120);
                     }
 
                     window.scrollToPage = function(pageIndex) {
@@ -832,9 +809,6 @@ object ReaderWebViewPaginator {
                         if (isVariableSansJs(fontFamily)) {
                             return 'font-weight: ' + w + ' !important; font-variation-settings: "wght" ' + w + ' !important; -webkit-text-stroke: 0px transparent !important;';
                         }
-                        // Static Serif / Monospace on Android only have 400 and 700 weights.
-                        // Keep base weight at 400 up to 699 and smoothly increase optical stroke so
-                        // 400 -> 450 -> 500 -> 550 -> 600 -> 650 transitions gradually with zero 500->550 jump!
                         if (w <= 400) {
                             return 'font-weight: 400 !important; font-variation-settings: "wght" ' + w + ' !important; -webkit-text-stroke: 0px transparent !important; paint-order: stroke fill !important;';
                         } else if (w < 700) {
@@ -887,9 +861,6 @@ object ReaderWebViewPaginator {
                             applyPageScroll(currentLogicalPage, false, 1);
                         }
                         reportCurrentPosition(currentLogicalPage);
-                        setTimeout(function() {
-                            reportCurrentPosition(currentLogicalPage);
-                        }, 300);
                     };
 
                     window.prevPage = function() {
@@ -902,9 +873,6 @@ object ReaderWebViewPaginator {
                             applyPageScroll(0, false, -1);
                         }
                         reportCurrentPosition(currentLogicalPage);
-                        setTimeout(function() {
-                            reportCurrentPosition(currentLogicalPage);
-                        }, 300);
                     };
 
                     window.addEventListener('resize', function() {
@@ -921,10 +889,6 @@ object ReaderWebViewPaginator {
                             applyPageScroll(0, true);
                             reportCurrentPosition(0);
                         }
-                        setTimeout(function() {
-                            syncViewportMetrics();
-                            reportCurrentPosition(currentLogicalPage);
-                        }, 150);
                     });
                 </script>
             </body>
@@ -1000,7 +964,7 @@ object ReaderWebViewPaginator {
 
         for (line in lines) {
             val lineStartOffset = currentOffset
-            currentOffset += line.length + 1 // +1 for newline
+            currentOffset += line.length + 1
 
             if (line.isBlank()) {
                 continue
@@ -1008,13 +972,11 @@ object ReaderWebViewPaginator {
 
             var processedLine = line.trim()
 
-            // Check for explicit form feed page break marker
             if (processedLine.contains("\u000C")) {
                 processedLine = processedLine.replace("\u000C", "")
                 if (processedLine.isBlank()) continue
             }
 
-            // 0. Handle multi-line and single-line [CHAPTER]...[/CHAPTER] / <CHAPTER>...</CHAPTER>
             val hasChapterOpen = CHAPTER_OPEN_REGEX.containsMatchIn(processedLine)
             val hasChapterClose = CHAPTER_CLOSE_REGEX.containsMatchIn(processedLine)
 
@@ -1057,12 +1019,10 @@ object ReaderWebViewPaginator {
             }
 
             if (hasChapterClose) {
-                // Stray closing [/CHAPTER] tag outside a chapter block -> strip it completely
                 processedLine = processedLine.replace(CHAPTER_CLOSE_REGEX, "").trim()
                 if (processedLine.isEmpty()) continue
             }
 
-            // 1. Handle ANNOTATION tags
             if (processedLine.contains("[ANNOTATION]", ignoreCase = true)) {
                 inAnnotation = true
                 processedLine = processedLine.replace(Regex("\\[ANNOTATION]", RegexOption.IGNORE_CASE), "")
@@ -1091,7 +1051,6 @@ object ReaderWebViewPaginator {
                 continue
             }
 
-            // 2. Handle PROLOGUE tags
             if (processedLine.contains("[PROLOGUE]", ignoreCase = true)) {
                 inPrologue = true
                 processedLine = processedLine.replace(Regex("\\[PROLOGUE]", RegexOption.IGNORE_CASE), "")
@@ -1120,7 +1079,6 @@ object ReaderWebViewPaginator {
                 continue
             }
 
-            // 3. Handle HTML heading tags <title> / <h1> / <h2>
             val isHtmlHeading = processedLine.startsWith("<title", ignoreCase = true) ||
                 processedLine.startsWith("<h1", ignoreCase = true) ||
                 processedLine.startsWith("<h2", ignoreCase = true)
@@ -1136,7 +1094,6 @@ object ReaderWebViewPaginator {
                 continue
             }
 
-            // 4. Standalone exact headings
             val lower = processedLine.lowercase()
             if (lower == "аннотация" || lower == "аннотация:" || lower == "annotation") {
                 sb.append("<h1 class=\"annotation-title\" data-offset=\"$lineStartOffset\">${escapeHtmlPreservingTags(processedLine)}</h1>\n")
@@ -1174,13 +1131,11 @@ object ReaderWebViewPaginator {
             } else {
                 processedLine = processedLine.replace(ANY_MARKUP_TAG_REGEX, "").trim()
                 if (processedLine.isEmpty()) continue
-                // Check if it's already an HTML block or regular paragraph
                 val startsWithBlockTag = Regex("^<(?:p|div|blockquote|h[1-6]|ul|ol|table|hr)\\b", RegexOption.IGNORE_CASE).containsMatchIn(processedLine)
                 if (!startsWithBlockTag) {
                     val escaped = escapeHtmlPreservingTags(processedLine)
                     processedLine = "<p data-offset=\"$lineStartOffset\">$escaped</p>"
                 } else {
-                    // Inject data-offset if tag doesn't have it
                     if (!processedLine.contains("data-offset=")) {
                         val firstSpace = processedLine.indexOf(' ')
                         if (firstSpace != -1) {
@@ -1206,8 +1161,6 @@ object ReaderWebViewPaginator {
     }
 
     private fun escapeHtmlPreservingTags(text: String): String {
-        // We want to keep tags like <b>, <i>, <img>, etc. but escape raw < or > that are not part of tags if any.
-        // For simplicity and robustness with book text containing emojis and unicode:
         return text
     }
 
@@ -1218,22 +1171,18 @@ object ReaderWebViewPaginator {
             .trim()
         if (trimmed.isEmpty() || trimmed.length > 80) return false
 
-        // 1. Exact standalone title words
         if (Regex("^(?i)(?:глава|chapter|часть|part|эпилог|epilogue|пролог|prologue|аннотация|annotation)[:.]?$").matches(trimmed)) {
             return true
         }
 
-        // 2. Chapter keyword followed by numbers or Roman numerals (e.g. "Глава 1", "Глава 1. Возвращение в Академию", "Часть II: Начало")
         if (Regex("^(?i)(?:глава|chapter|часть|part|книга|book|раздел)\\s*(?:[0-9]+|[ivxldcm]+)\\b.*").matches(trimmed)) {
             return true
         }
 
-        // 3. Chapter keyword followed by ordinal words (e.g. "Глава первая", "Часть вторая")
         if (Regex("^(?i)(?:глава|chapter|часть|part|книга|book|раздел)\\s+(?:первая|вторая|третья|четвертая|пятая|шестая|седьмая|восьмая|девятая|десятая|первый|второй|третий|четвертый|пятый|1-я|2-я|3-я|one|two|three|four|five|first|second|third)\\b.*").matches(trimmed)) {
             return true
         }
 
-        // 4. Chapter keyword immediately followed by punctuation delimiter (e.g. "Глава: ...", "Глава - ...")
         if (Regex("""^(?i)(?:глава|chapter|часть|part|книга|book|раздел)\s*[:.\-—].*""").matches(trimmed)) {
             return true
         }

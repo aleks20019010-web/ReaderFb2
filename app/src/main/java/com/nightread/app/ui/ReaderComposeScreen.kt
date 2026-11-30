@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -117,24 +118,20 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.BaselineShift
-import androidx.compose.ui.text.style.Hyphens
-import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -153,7 +150,6 @@ import com.nightread.app.data.SettingsManager
 import com.nightread.app.ui.customlayout.ReaderSearchEngine
 import com.nightread.app.ui.customlayout.ReaderSearchResult
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
@@ -257,6 +253,7 @@ fun ReaderComposeScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val window = (context as? Activity)?.window
+    val layoutDirection = LocalLayoutDirection.current
 
     var settingsVersion by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
@@ -297,7 +294,6 @@ fun ReaderComposeScreen(
         }
     }
 
-    // --- Bookmarks & Search State ---
     val bookmarkDb = remember(context) { BookmarkDatabase.getDatabase(context) }
     val bookmarkRepo = remember(bookmarkDb) { BookmarkRepository(bookmarkDb.bookmarkDao()) }
     val bookmarks by bookmarkRepo.getBookmarksForBook(sha1).collectAsState(initial = emptyList())
@@ -533,7 +529,6 @@ fun ReaderComposeScreen(
                     }
                 }
             } catch (_: Exception) {
-                // Ignore vibration errors
             }
         }
     }
@@ -546,7 +541,6 @@ fun ReaderComposeScreen(
         }
     }
 
-    // Silent Mode anti-sleep: keeps screen awake while reading and wakes with vibration after 2 min without page turns
     LaunchedEffect(isSilentModeEnabled, currentWebViewPage, pagerState.currentPage) {
         val act = context as? Activity
         if (!isSilentModeEnabled) {
@@ -637,51 +631,22 @@ fun ReaderComposeScreen(
     }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, savedTextOffset, currentWebViewPage, totalWebViewPages) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE || event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
-                val offsetToSave = savedTextOffset
-                val pageToSave = currentWebViewPage
-                val totalToSave = totalWebViewPages
-                if (sha1.isNotEmpty() && offsetToSave >= 0) {
-                    android.util.Log.d("ReadingProgress", "SAVE (lifecycle) bookId=$sha1 offset=$offsetToSave")
+    val latestSavedOffset by rememberUpdatedState(savedTextOffset)
+    val latestWebViewPage by rememberUpdatedState(currentWebViewPage)
+    val latestTotalPages by rememberUpdatedState(totalWebViewPages)
 
-                    kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                        try {
-                            progressRepository.saveProgress(
-                                com.nightread.app.data.ReadingProgress(
-                                    bookId = sha1,
-                                    sourceOffset = offsetToSave,
-                                    updatedAt = System.currentTimeMillis()
-                                )
-                            )
-                            com.nightread.app.data.SafeProgressManager.getInstance(context).saveProgressSync(
-                                bookId = sha1,
-                                pageIndex = pageToSave,
-                                totalPages = totalToSave,
-                                textOffset = offsetToSave
-                            )
-                            context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
-                                .putInt("book_char_offset_$sha1", offsetToSave)
-                                .putLong("book_last_timestamp_$sha1", System.currentTimeMillis())
-                                .commit()
-                        } catch (e: Exception) {
-                            android.util.Log.e("ReadingProgress", "Error during lifecycle save", e)
-                        }
-                    }
-                }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            val offsetToSave = savedTextOffset
-            val pageToSave = currentWebViewPage
-            val totalToSave = totalWebViewPages
+    DisposableEffect(lifecycleOwner, sha1) {
+        fun persistProgressAsync() {
+            val offsetToSave = latestSavedOffset
+            val pageToSave = latestWebViewPage
+            val totalToSave = latestTotalPages
             if (sha1.isNotEmpty() && offsetToSave >= 0) {
-                android.util.Log.d("ReadingProgress", "SAVE (dispose) bookId=$sha1 offset=$offsetToSave")
-                kotlinx.coroutines.runBlocking(Dispatchers.IO) {
-                    try {
+                context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
+                    .putInt("book_char_offset_$sha1", offsetToSave)
+                    .putLong("book_last_timestamp_$sha1", System.currentTimeMillis())
+                    .apply()
+                coroutineScope.launch(Dispatchers.IO) {
+                    runCatching {
                         progressRepository.saveProgress(
                             com.nightread.app.data.ReadingProgress(
                                 bookId = sha1,
@@ -695,15 +660,20 @@ fun ReaderComposeScreen(
                             totalPages = totalToSave,
                             textOffset = offsetToSave
                         )
-                        context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
-                            .putInt("book_char_offset_$sha1", offsetToSave)
-                            .putLong("book_last_timestamp_$sha1", System.currentTimeMillis())
-                            .commit()
-                    } catch (e: Exception) {
-                        android.util.Log.e("ReadingProgress", "Error during dispose save", e)
                     }
                 }
             }
+        }
+
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE || event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                persistProgressAsync()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            persistProgressAsync()
         }
     }
 
@@ -727,6 +697,9 @@ fun ReaderComposeScreen(
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
     }
+
+    val cutoutInsets = WindowInsets.displayCutout.asPaddingValues()
+    val safeDrawingInsets = WindowInsets.safeDrawing.asPaddingValues()
 
     Scaffold(
         containerColor = bgColor,
@@ -784,20 +757,8 @@ fun ReaderComposeScreen(
                 Box(modifier = Modifier.fillMaxSize()) {
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val density = LocalDensity.current
-                        val configuration = LocalConfiguration.current
-
-                        val widthDp = configuration.screenWidthDp
-                        val heightDp = configuration.screenHeightDp
-                        val maxWidthPx = with(density) { widthDp.dp.roundToPx() }
-                        val maxHeightPx = with(density) { heightDp.dp.roundToPx() }
-
-                        val currentReadingOffset = remember(pagerState.currentPage, readerPages, savedTextOffset) {
-                            if (readerPages.isNotEmpty() && pagerState.currentPage < readerPages.size) {
-                                readerPages[pagerState.currentPage].startOffset
-                            } else {
-                                savedTextOffset
-                            }
-                        }
+                        val maxWidthPx = constraints.maxWidth
+                        val maxHeightPx = constraints.maxHeight
 
                         val latestOffset = rememberUpdatedState(currentReadingOffset)
 
@@ -819,25 +780,9 @@ fun ReaderComposeScreen(
                                 .collect { value = it }
                         }
 
-                        var oldWidthPx by remember { mutableIntStateOf(0) }
-                        var oldHeightPx by remember { mutableIntStateOf(0) }
-
-                        LaunchedEffect(maxWidthPx, maxHeightPx) {
-                            if (oldWidthPx != 0 && oldHeightPx != 0 && (oldWidthPx != maxWidthPx || oldHeightPx != maxHeightPx)) {
-                                android.util.Log.e(
-                                    "ReaderViewport",
-                                    "ERROR: Viewport changed! This will cause repagination.\nold viewport:\nwidth=$oldWidthPx\nheight=$oldHeightPx\n\nnew viewport:\nwidth=$maxWidthPx\nheight=$maxHeightPx"
-                                )
-                            } else {
-                                android.util.Log.d("ReaderViewport", "viewport stable\nwidth=$maxWidthPx\nheight=$maxHeightPx")
-                            }
-                            oldWidthPx = maxWidthPx
-                            oldHeightPx = maxHeightPx
-                        }
-
                         LaunchedEffect(mainText, sha1, fontSize) {
                             if (mainText.isNotEmpty()) {
-                                val cacheKey = "$sha1-${fontSize}"
+                                val cacheKey = "$sha1-$fontSize"
                                 val cachedDoc = com.nightread.app.data.ReaderDocumentCache.getDocument(cacheKey)
                                 if (cachedDoc != null) {
                                     readerDocument = cachedDoc
@@ -937,20 +882,44 @@ fun ReaderComposeScreen(
                             val textColorHex = String.format("#%06X", (0xFFFFFF and textColor.toArgb()))
                             val bgColorHex = String.format("#%06X", (0xFFFFFF and bgColor.toArgb()))
                             val densityVal = density.density
-                            val widthDp = (maxWidthPx / densityVal).toInt()
-                            val heightDp = (maxHeightPx / densityVal).toInt()
-                            val displayCutoutTop = WindowInsets.displayCutout.asPaddingValues().calculateTopPadding()
-                            val topPaddingDpVal = remember(configuration.orientation) {
-                                val rawCutout = displayCutoutTop.value.toInt()
-                                if (rawCutout > 0) rawCutout + 3 else 28
-                            }
-                            val leftPaddingDpVal = 8
-                            val rightPaddingDpVal = 8
-                            val bottomPaddingDpVal = if (isStatusBarEnabled) 24 else 4
+                            val widthDp = (maxWidthPx / densityVal).toInt().coerceAtLeast(1)
+                            val heightDp = (maxHeightPx / densityVal).toInt().coerceAtLeast(1)
+
+                            // Динамически учитываем вырез камеры (cutout) и безопасные отступы сверху, снизу и по бокам
+                            val cutoutTopDp = cutoutInsets.calculateTopPadding().value.toInt()
+                            val safeTopDp = safeDrawingInsets.calculateTopPadding().value.toInt()
+                            val effectiveTopInset = maxOf(cutoutTopDp, if (!isFullScreenCleanMode) safeTopDp else 0)
+                            val topPaddingDpVal = if (effectiveTopInset > 0) effectiveTopInset + 8 else 24
+
+                            val cutoutBottomDp = cutoutInsets.calculateBottomPadding().value.toInt()
+                            val safeBottomDp = safeDrawingInsets.calculateBottomPadding().value.toInt()
+                            val effectiveBottomInset = maxOf(cutoutBottomDp, if (!isFullScreenCleanMode) safeBottomDp else 0)
+                            val bottomPaddingDpVal = effectiveBottomInset + (if (isStatusBarEnabled) 26 else 10)
+
+                            val cutoutLeftDp = cutoutInsets.calculateLeftPadding(layoutDirection).value.toInt()
+                            val cutoutRightDp = cutoutInsets.calculateRightPadding(layoutDirection).value.toInt()
+                            val leftPaddingDpVal = maxOf(10, cutoutLeftDp + 6)
+                            val rightPaddingDpVal = maxOf(10, cutoutRightDp + 6)
 
                             val currentTargetOffsetForHtml = if (savedTextOffset > 0) savedTextOffset else currentReadingOffset
 
-                            val htmlContent = remember(mainText, widthDp, heightDp, topPaddingDpVal, leftPaddingDpVal, rightPaddingDpVal, bottomPaddingDpVal) {
+                            val htmlContent = remember(
+                                mainText,
+                                widthDp,
+                                heightDp,
+                                topPaddingDpVal,
+                                leftPaddingDpVal,
+                                rightPaddingDpVal,
+                                bottomPaddingDpVal,
+                                fontFamilyStr,
+                                fontSize,
+                                mappedFontWeight.weight,
+                                lineSpacing,
+                                textColorHex,
+                                bgColorHex,
+                                pageAnimation,
+                                isHyphenationEnabled
+                            ) {
                                 com.nightread.app.ui.customlayout.ReaderWebViewEngine.prepareHtmlForBook(
                                     context = context,
                                     bookId = sha1.ifEmpty { "default" },
