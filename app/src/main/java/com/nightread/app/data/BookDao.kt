@@ -7,11 +7,6 @@ import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
-data class Sha1PathTuple(
-    val sha1: String,
-    val filePath: String?
-)
-
 @Dao
 interface BookDao {
     @Query("SELECT * FROM books ORDER BY lastReadTime DESC")
@@ -25,9 +20,6 @@ interface BookDao {
 
     @Query("SELECT sha1 FROM books")
     suspend fun getAllSha1s(): List<String>
-
-    @Query("SELECT sha1, filePath FROM books")
-    suspend fun getSha1ToPathMap(): List<Sha1PathTuple>
 
     @Query("SELECT DISTINCT filePath FROM books WHERE filePath IS NOT NULL")
     suspend fun getAllBookPaths(): List<String>
@@ -74,6 +66,13 @@ interface BookDao {
         }
     }
 
+    @androidx.room.Transaction
+    suspend fun importOrUpdateBooks(books: List<BookEntity>) {
+        for (book in books) {
+            importOrUpdateBook(book)
+        }
+    }
+
     @Query("SELECT * FROM books WHERE author = :author ORDER BY title ASC")
     fun getBooksByAuthor(author: String): Flow<List<BookEntity>>
 
@@ -113,9 +112,6 @@ interface BookDao {
     @Query("DELETE FROM books WHERE sha1 IN (:sha1s)")
     suspend fun deleteBooksBySha1s(sha1s: List<String>)
 
-    @Query("SELECT * FROM books WHERE sha1 IN (SELECT sha1 FROM books GROUP BY sha1 HAVING COUNT(sha1) > 1) ORDER BY sha1")
-    suspend fun getDuplicateBooks(): List<BookEntity>
-
     @Query("SELECT COUNT(*) FROM books")
     suspend fun getBooksCount(): Int
 
@@ -137,27 +133,15 @@ interface BookDao {
     @Query("UPDATE books SET isWantToRead = :isWantToRead WHERE sha1 = :sha1")
     suspend fun updateWantToRead(sha1: String, isWantToRead: Boolean)
 
-    @Query("UPDATE books SET lastReadTime = 0 WHERE currentProgressChar = 0 AND currentPageIndex = 0 AND lastReadTime > 0")
-    suspend fun resetUnreadBooksLastReadTime()
-
     @Query("DELETE FROM cloud_file_cache")
     suspend fun deleteAllScannedFiles()
 
     @Query("SELECT * FROM books WHERE isNew = 1 ORDER BY title ASC")
     suspend fun getNewBooks(): List<BookEntity>
 
-    @Query("SELECT * FROM books WHERE isNew = 1 ORDER BY title ASC")
-    fun getNewBooksFlow(): Flow<List<BookEntity>>
-
     @Query("UPDATE books SET isNew = 0 WHERE isNew = 1")
     suspend fun clearNewBooksFlag()
 
     @Query("SELECT * FROM books ORDER BY dateAdded DESC LIMIT 30")
-    fun getRecentlyAddedBooksFlow(): Flow<List<BookEntity>>
-
-    @Query("SELECT * FROM books ORDER BY dateAdded DESC LIMIT 30")
     suspend fun getRecentlyAddedBooks(): List<BookEntity>
-
-    @Query("SELECT * FROM books WHERE filePath IN (:paths)")
-    suspend fun getBooksByPaths(paths: List<String>): List<BookEntity>
 }

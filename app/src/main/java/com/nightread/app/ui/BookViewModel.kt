@@ -38,7 +38,8 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
     val scanState: StateFlow<ScannerState> = NewBookScanState.state
 
     val isScanning: Boolean
-        get() = NewBookScanState.state.value.isScanning
+        get() = NewBookScanState.state.value.isScanning ||
+            runCatching { LibraryScanner.getInstance(getApplication<Application>().applicationContext, bookDao).isScanning }.getOrDefault(false)
 
     val scanProgressText: String
         get() = NewBookScanState.state.value.status
@@ -412,7 +413,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startIncrementalBookScan() {
+    fun startIncrementalBookScan(silent: Boolean = false) {
         if (isScanning) {
             Log.d("BookViewModel", "Incremental scan already in progress")
             return
@@ -443,9 +444,9 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
             currentScanJob = viewModelScope.launch(Dispatchers.IO) {
                 try {
                     val scanner = LibraryScanner.getInstance(context, dao)
-                    scanner.scanBooks(force = false).join()
+                    scanner.scanBooks(force = false, silent = silent).join()
                     
-                    Log.d("BookViewModel", "Incremental book scan completed")
+                    Log.d("BookViewModel", "Incremental book scan completed (silent=$silent)")
                 } catch (e: OutOfMemoryError) {
                     Log.e("BookViewModel", "Out of memory during incremental scan", e)
                     System.gc()

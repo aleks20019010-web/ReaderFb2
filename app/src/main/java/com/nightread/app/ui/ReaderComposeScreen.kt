@@ -40,10 +40,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,10 +63,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,14 +71,10 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -97,12 +88,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -124,19 +113,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.BaselineShift
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -147,12 +127,12 @@ import com.nightread.app.data.BookmarkDatabase
 import com.nightread.app.data.BookmarkEntity
 import com.nightread.app.data.BookmarkRepository
 import com.nightread.app.data.SettingsManager
+import com.nightread.app.ui.customlayout.ReaderChapter
+import com.nightread.app.ui.customlayout.ReaderChapterExtractor
 import com.nightread.app.ui.customlayout.ReaderSearchEngine
 import com.nightread.app.ui.customlayout.ReaderSearchResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -164,15 +144,6 @@ enum class ThemeType(val displayName: String) {
     SEPIA_CONTRAST("Сепия контраст"),
     HIGH_CONTRAST("Высокая контрастность")
 }
-
-data class ReaderSettings(
-    val themeType: ThemeType = ThemeType.SEPIA,
-    val fontFamily: String = "Serif",
-    val fontSize: Float = 20f,
-    val fontWeight: Float = 0.5f,
-    val lineHeight: Float = 1.4f,
-    val isHideBars: Boolean = false
-)
 
 @Composable
 fun Volumetric3DIconButton(
@@ -244,9 +215,9 @@ fun Volumetric3DIconButton(
 @Composable
 fun ReaderComposeScreen(
     sha1: String = "",
-    bookTitle: String = "Орден Архитекторов",
-    authorAndChapter: String = "Олег Сапфир, Юрий Винокуров | Глава 11",
-    mainText: String = sampleText,
+    bookTitle: String = "",
+    authorAndChapter: String = "",
+    mainText: String = "",
     isLoading: Boolean = false,
     onBackClick: () -> Unit = {}
 ) {
@@ -417,9 +388,9 @@ fun ReaderComposeScreen(
 
     val mappedFontWeight = FontWeight(fontWeightInt.coerceIn(100, 900))
 
-    var readerDocument by remember { mutableStateOf<com.nightread.app.ui.customlayout.ReaderDocument?>(null) }
-    var readerPages by remember { mutableStateOf<List<com.nightread.app.ui.customlayout.ReaderPage>>(emptyList()) }
+    var chapters by remember { mutableStateOf<List<ReaderChapter>>(emptyList()) }
     var isRestoringProgress by remember { mutableStateOf(true) }
+    var isProgressLoaded by remember(sha1) { mutableStateOf(sha1.isEmpty()) }
     var savedTextOffset by remember { mutableIntStateOf(0) }
     var currentWebViewPage by remember { mutableIntStateOf(0) }
     var totalWebViewPages by remember { mutableIntStateOf(1) }
@@ -455,27 +426,12 @@ fun ReaderComposeScreen(
         }
     }
 
-    val pagerState = rememberPagerState(pageCount = { readerPages.size.coerceAtLeast(1) })
-
-    val currentReadingOffset = remember(pagerState.currentPage, readerPages, savedTextOffset) {
-        if (readerPages.isNotEmpty() && pagerState.currentPage < readerPages.size) {
-            readerPages[pagerState.currentPage].startOffset
-        } else {
-            savedTextOffset
-        }
-    }
-
     LaunchedEffect(settingsVersion) {
-        if (settingsVersion > 0) {
-            val target = if (savedTextOffset > 0) savedTextOffset else currentReadingOffset
-            if (target > 0) {
-                pendingTargetOffset = target
-                isRestoringProgress = true
-            }
+        if (settingsVersion > 0 && savedTextOffset > 0) {
+            pendingTargetOffset = savedTextOffset
+            isRestoringProgress = true
         }
     }
-    var isPreparingText by remember { mutableStateOf(true) }
-    val textMeasurer = rememberTextMeasurer()
 
     var webViewRef by remember { mutableStateOf<android.webkit.WebView?>(null) }
 
@@ -541,7 +497,7 @@ fun ReaderComposeScreen(
         }
     }
 
-    LaunchedEffect(isSilentModeEnabled, currentWebViewPage, pagerState.currentPage) {
+    LaunchedEffect(isSilentModeEnabled, currentWebViewPage) {
         val act = context as? Activity
         if (!isSilentModeEnabled) {
             try {
@@ -573,9 +529,8 @@ fun ReaderComposeScreen(
         }
     }
 
-    val currentChapter = remember(pagerState.currentPage, readerPages, readerDocument) {
-        val currentOffset = readerPages.getOrNull(pagerState.currentPage)?.startOffset ?: 0
-        readerDocument?.chapters?.find { it.startOffset <= currentOffset && it.endOffset > currentOffset }
+    val currentChapter = remember(savedTextOffset, chapters) {
+        chapters.find { it.startOffset <= savedTextOffset && it.endOffset > savedTextOffset }
     }
 
     val database = remember { com.nightread.app.data.DatabaseProvider.getInstance(context) }
@@ -583,13 +538,36 @@ fun ReaderComposeScreen(
 
     LaunchedEffect(sha1) {
         if (sha1.isNotEmpty()) {
+            val bookEntity = database.bookDao().getBookBySha1(sha1)
             val progress = progressRepository.getProgress(sha1)
-            val spOffset = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).getInt("book_char_offset_$sha1", 0)
+            val readerPrefs = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
+            val spOffset = readerPrefs.getInt("book_char_offset_$sha1", 0)
+            val spPage = readerPrefs.getInt("book_page_$sha1", 0)
+            val spTimestamp = readerPrefs.getLong("book_last_timestamp_$sha1", 0L)
             val safeRecord = com.nightread.app.data.SafeProgressManager.getInstance(context).loadProgressRecord(sha1)
-            val restoredOffset = maxOf(progress?.sourceOffset ?: 0, spOffset, safeRecord.textOffset)
 
+            val roomOffset = progress?.sourceOffset ?: 0
+            val roomPage = bookEntity?.currentPageIndex ?: 0
+            val roomTimestamp = progress?.updatedAt ?: 0L
+
+            class ProgressCandidate(val offset: Int, val page: Int, val timestamp: Long)
+            val candidates = listOf(
+                ProgressCandidate(roomOffset, roomPage, roomTimestamp),
+                ProgressCandidate(spOffset, spPage, spTimestamp),
+                ProgressCandidate(safeRecord.textOffset, safeRecord.pageIndex, safeRecord.timestamp)
+            )
+            val nonZeroTimed = candidates.filter { it.timestamp > 0L && (it.offset > 0 || it.page > 0) }
+            val best = if (nonZeroTimed.isNotEmpty()) {
+                nonZeroTimed.maxByOrNull { it.timestamp }!!
+            } else {
+                candidates.maxByOrNull { it.offset }!!
+            }
+
+            val restoredOffset = best.offset
             savedTextOffset = restoredOffset
-            if (safeRecord.pageIndex >= 0) {
+            if (best.page > 0) {
+                currentWebViewPage = best.page
+            } else if (safeRecord.pageIndex >= 0) {
                 currentWebViewPage = safeRecord.pageIndex
             }
             if (safeRecord.totalPages > 0) {
@@ -601,7 +579,8 @@ fun ReaderComposeScreen(
             } else {
                 isRestoringProgress = false
             }
-            android.util.Log.d("ReadingProgress", "RESTORE bookId=$sha1 offset=$restoredOffset page=${safeRecord.pageIndex}/${safeRecord.totalPages}")
+            isProgressLoaded = true
+            android.util.Log.d("ReadingProgress", "RESTORE bookId=$sha1 offset=$restoredOffset page=$currentWebViewPage/$totalWebViewPages ts=${best.timestamp}")
         }
     }
 
@@ -609,23 +588,31 @@ fun ReaderComposeScreen(
         if (!isRestoringProgress && sha1.isNotEmpty() && savedTextOffset >= 0) {
             delay(400)
 
-            android.util.Log.d("ReadingProgress", "SAVE (debounce) bookId=$sha1 offset=$savedTextOffset page=$currentWebViewPage/$totalWebViewPages")
-            progressRepository.saveProgress(
-                com.nightread.app.data.ReadingProgress(
-                    bookId = sha1,
-                    sourceOffset = savedTextOffset,
-                    updatedAt = System.currentTimeMillis()
-                )
+            val now = System.currentTimeMillis()
+            val totalChars = if (mainText.isNotEmpty()) {
+                mainText.length
+            } else {
+                database.bookDao().getBookBySha1(sha1)?.totalCharacters ?: 0
+            }
+            android.util.Log.d("ReadingProgress", "SAVE (debounce) bookId=$sha1 offset=$savedTextOffset page=$currentWebViewPage/$totalWebViewPages totalChars=$totalChars")
+            database.bookDao().updateProgressAndPage(
+                sha1 = sha1,
+                charOffset = savedTextOffset,
+                pageIndex = currentWebViewPage,
+                totalChars = totalChars,
+                timestamp = now
             )
-            com.nightread.app.data.SafeProgressManager.getInstance(context).saveProgressSync(
+            com.nightread.app.data.SafeProgressManager.getInstance(context).saveProgressWithTimestamp(
                 bookId = sha1,
                 pageIndex = currentWebViewPage,
                 totalPages = totalWebViewPages,
-                textOffset = savedTextOffset
+                textOffset = savedTextOffset,
+                timestamp = now
             )
             context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
+                .putInt("book_page_$sha1", currentWebViewPage)
                 .putInt("book_char_offset_$sha1", savedTextOffset)
-                .putLong("book_last_timestamp_$sha1", System.currentTimeMillis())
+                .putLong("book_last_timestamp_$sha1", now)
                 .apply()
         }
     }
@@ -634,32 +621,49 @@ fun ReaderComposeScreen(
     val latestSavedOffset by rememberUpdatedState(savedTextOffset)
     val latestWebViewPage by rememberUpdatedState(currentWebViewPage)
     val latestTotalPages by rememberUpdatedState(totalWebViewPages)
+    val latestMainTextLength by rememberUpdatedState(mainText.length)
 
     DisposableEffect(lifecycleOwner, sha1) {
         fun persistProgressAsync() {
             val offsetToSave = latestSavedOffset
             val pageToSave = latestWebViewPage
             val totalToSave = latestTotalPages
+            val textLengthSnapshot = latestMainTextLength
             if (sha1.isNotEmpty() && offsetToSave >= 0) {
+                val now = System.currentTimeMillis()
                 context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
+                    .putInt("book_page_$sha1", pageToSave)
                     .putInt("book_char_offset_$sha1", offsetToSave)
-                    .putLong("book_last_timestamp_$sha1", System.currentTimeMillis())
+                    .putLong("book_last_timestamp_$sha1", now)
                     .apply()
                 coroutineScope.launch(Dispatchers.IO) {
                     runCatching {
-                        progressRepository.saveProgress(
-                            com.nightread.app.data.ReadingProgress(
-                                bookId = sha1,
-                                sourceOffset = offsetToSave,
-                                updatedAt = System.currentTimeMillis()
-                            )
+                        val totalChars = if (textLengthSnapshot > 0) {
+                            textLengthSnapshot
+                        } else {
+                            database.bookDao().getBookBySha1(sha1)?.totalCharacters ?: 0
+                        }
+                        database.bookDao().updateProgressAndPage(
+                            sha1 = sha1,
+                            charOffset = offsetToSave,
+                            pageIndex = pageToSave,
+                            totalChars = totalChars,
+                            timestamp = now
                         )
-                        com.nightread.app.data.SafeProgressManager.getInstance(context).saveProgressSync(
+                        com.nightread.app.data.SafeProgressManager.getInstance(context).saveProgressWithTimestamp(
                             bookId = sha1,
                             pageIndex = pageToSave,
                             totalPages = totalToSave,
-                            textOffset = offsetToSave
+                            textOffset = offsetToSave,
+                            timestamp = now
                         )
+                        if (offsetToSave > 0 && com.nightread.app.data.YandexDiskManager.isAuthorized(context)) {
+                            com.nightread.app.service.ProgressSyncWorker.scheduleProgressSync(
+                                context.applicationContext,
+                                sha1,
+                                offsetToSave
+                            )
+                        }
                     }
                 }
             }
@@ -760,123 +764,32 @@ fun ReaderComposeScreen(
                         val maxWidthPx = constraints.maxWidth
                         val maxHeightPx = constraints.maxHeight
 
-                        val latestOffset = rememberUpdatedState(currentReadingOffset)
-
-                        val debouncedConfig by produceState<com.nightread.app.ui.customlayout.ReaderConfiguration?>(
-                            initialValue = null,
-                            fontSize, lineSpacing, font, mappedFontWeight, maxWidthPx, maxHeightPx
-                        ) {
-                            snapshotFlow {
-                                if (maxWidthPx <= 0 || maxHeightPx <= 0) null
-                                else com.nightread.app.ui.customlayout.ReaderConfiguration(
-                                    fontSize = fontSize.sp,
-                                    fontFamily = font,
-                                    fontWeight = mappedFontWeight,
-                                    lineSpacing = lineSpacing,
-                                    maxWidthPx = maxWidthPx,
-                                    maxHeightPx = maxHeightPx
-                                )
-                            }.debounce(if (value == null) 0L else 400L)
-                                .collect { value = it }
-                        }
-
-                        LaunchedEffect(mainText, sha1, fontSize) {
+                        LaunchedEffect(mainText, sha1) {
                             if (mainText.isNotEmpty()) {
-                                val cacheKey = "$sha1-$fontSize"
-                                val cachedDoc = com.nightread.app.data.ReaderDocumentCache.getDocument(cacheKey)
-                                if (cachedDoc != null) {
-                                    readerDocument = cachedDoc
+                                val cachedChapters = com.nightread.app.data.ReaderDocumentCache.getChapters(sha1)
+                                if (cachedChapters != null) {
+                                    chapters = cachedChapters
                                 } else {
-                                    val doc = com.nightread.app.ui.customlayout.ReaderLayoutEngine.parseDocument(
-                                        bookId = sha1.ifEmpty { "default" },
-                                        mainText = mainText,
-                                        baseFontSize = fontSize.sp
-                                    )
-                                    com.nightread.app.data.ReaderDocumentCache.putDocument(cacheKey, doc)
-                                    readerDocument = doc
+                                    val parsed = ReaderChapterExtractor.parseChapters(mainText)
+                                    if (sha1.isNotEmpty()) {
+                                        com.nightread.app.data.ReaderDocumentCache.putChapters(sha1, parsed)
+                                    }
+                                    chapters = parsed
                                 }
+                            } else {
+                                chapters = emptyList()
                             }
                         }
 
-                        LaunchedEffect(readerDocument, debouncedConfig) {
-                            val doc = readerDocument
-                            val config = debouncedConfig
-                            if (doc != null && config != null) {
-                                isPreparingText = true
-                                val targetOffset = latestOffset.value
-
-                                val viewport = com.nightread.app.ui.customlayout.ReaderViewport(
-                                    widthPx = config.maxWidthPx,
-                                    heightPx = config.maxHeightPx,
-                                    density = density
-                                )
-
-                                val pager = com.nightread.app.ui.customlayout.ReaderLayoutEngine.createPager(
-                                    context = context,
-                                    document = doc,
-                                    config = config,
-                                    viewport = viewport,
-                                    textMeasurer = textMeasurer,
-                                    scope = this,
-                                    initialTargetOffset = targetOffset
-                                )
-
-                                launch {
-                                    snapshotFlow { pendingTargetOffset }.collectLatest { target ->
-                                        if (target != null) {
-                                            pager.goToOffset(target)
-                                        }
-                                    }
-                                }
-
-                                launch {
-                                    snapshotFlow { pagerState.currentPage }.collectLatest { currentPage ->
-                                        if (readerPages.isNotEmpty() && currentPage < readerPages.size) {
-                                            pager.notifyPageChanged(readerPages[currentPage].startOffset)
-                                        }
-                                    }
-                                }
-
-                                pager.pages.collect { updatedPages ->
-                                    if (updatedPages.isNotEmpty()) {
-                                        readerPages = updatedPages
-
-                                        val targetToRestore = pendingTargetOffset ?: targetOffset
-                                        if (targetToRestore > 0) {
-                                            val targetPage = findPageForOffset(updatedPages.map { it.startOffset }, targetToRestore)
-                                            if (targetPage != -1) {
-                                                pagerState.scrollToPage(targetPage)
-                                            }
-                                        }
-
-                                        isPreparingText = false
-                                    }
-                                }
-                            }
-                        }
-
-                        if (isPreparingText && readerPages.isEmpty()) {
+                        if (!isProgressLoaded || maxWidthPx <= 0 || maxHeightPx <= 0) {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    CircularProgressIndicator(
-                                        color = textColor,
-                                        modifier = Modifier.size(48.dp)
-                                    )
-                                    Spacer(modifier = Modifier.height(24.dp))
-                                    Text(
-                                        text = "Подготовка текста...",
-                                        color = textColor.copy(alpha = alpha),
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = font
-                                    )
-                                }
+                                CircularProgressIndicator(
+                                    color = textColor,
+                                    modifier = Modifier.size(48.dp)
+                                )
                             }
                         } else {
                             val textColorHex = String.format("#%06X", (0xFFFFFF and textColor.toArgb()))
@@ -901,7 +814,7 @@ fun ReaderComposeScreen(
                             val leftPaddingDpVal = maxOf(10, cutoutLeftDp + 6)
                             val rightPaddingDpVal = maxOf(10, cutoutRightDp + 6)
 
-                            val currentTargetOffsetForHtml = if (savedTextOffset > 0) savedTextOffset else currentReadingOffset
+                            val currentTargetOffsetForHtml = savedTextOffset
 
                             val htmlContent = remember(
                                 mainText,
@@ -1041,7 +954,7 @@ fun ReaderComposeScreen(
                                         showGestureIndicatorTime = System.currentTimeMillis()
                                     },
                                     onTopRightTap = {
-                                        val offsetNow = if (savedTextOffset > 0) savedTextOffset else currentReadingOffset
+                                        val offsetNow = savedTextOffset
                                         val existing = bookmarks.any { kotlin.math.abs(it.charOffset - offsetNow) < 50 }
                                         coroutineScope.launch {
                                             if (existing) {
@@ -1361,7 +1274,7 @@ fun ReaderComposeScreen(
                     border = glassBorder,
                     shadowElevation = 12.dp
                 ) {
-                    val currentOffset = if (savedTextOffset > 0) savedTextOffset else currentReadingOffset
+                    val currentOffset = savedTextOffset
                     val isBookmarked = bookmarks.any { kotlin.math.abs(it.charOffset - currentOffset) < 50 }
 
                     Box(modifier = Modifier.fillMaxWidth()) {
@@ -1530,9 +1443,9 @@ fun ReaderComposeScreen(
                 }
                 val currentSliderVal = if (isDraggingSlider) sliderPageValue else currentPercent
                 val draggedOffset = ((sliderPageValue / 100f) * totalChars).toInt().coerceIn(0, totalChars)
-                val draggedChapterTitle = remember(isDraggingSlider, draggedOffset, readerDocument) {
+                val draggedChapterTitle = remember(isDraggingSlider, draggedOffset, chapters) {
                     if (!isDraggingSlider) ""
-                    else readerDocument?.chapters.orEmpty()
+                    else chapters
                         .lastOrNull { it.startOffset <= draggedOffset }
                         ?.title
                         ?.trim()
@@ -1635,7 +1548,7 @@ fun ReaderComposeScreen(
                                         val fraction = ((sliderState.value - sliderState.valueRange.start) /
                                             (sliderState.valueRange.endInclusive - sliderState.valueRange.start).coerceAtLeast(0.001f))
                                             .coerceIn(0f, 1f)
-                                        val chapters = readerDocument?.chapters.orEmpty()
+                                        val chapterMarks = chapters
                                         Canvas(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1661,10 +1574,10 @@ fun ReaderComposeScreen(
                                                     cap = StrokeCap.Round
                                                 )
                                             }
-                                            if (chapters.size > 1) {
+                                            if (chapterMarks.size > 1) {
                                                 val tickW = 1.dp.toPx()
                                                 val tickHalf = 3.5.dp.toPx()
-                                                chapters.forEach { ch ->
+                                                chapterMarks.forEach { ch ->
                                                     val frac = (ch.startOffset.toFloat() / totalChars.toFloat()).coerceIn(0f, 1f)
                                                     if (frac > 0.01f && frac < 0.99f) {
                                                         val x = size.width * frac
@@ -1719,7 +1632,7 @@ fun ReaderComposeScreen(
                                         coroutineScope.launch {
                                             searchResults = searchEngine.search(query)
                                             if (searchResults.isNotEmpty()) {
-                                                val currentOffset = readerPages.getOrNull(pagerState.currentPage)?.startOffset ?: 0
+                                                val currentOffset = savedTextOffset
                                                 var nearestIndex = 0
                                                 for (i in searchResults.indices) {
                                                     if (searchResults[i].sourceStartOffset >= currentOffset) {
@@ -1814,7 +1727,7 @@ fun ReaderComposeScreen(
         }
 
         // --- Table of Contents Bottom Sheet ---
-        if (showTocSheet && readerDocument != null) {
+        if (showTocSheet && chapters.isNotEmpty()) {
             ModalBottomSheet(
                 onDismissRequest = { showTocSheet = false },
                 sheetState = sheetState,
@@ -1840,7 +1753,7 @@ fun ReaderComposeScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 32.dp)
                     ) {
-                        items(readerDocument!!.chapters) { chapter ->
+                        items(chapters) { chapter ->
                             val isCurrent = chapter == currentChapter
                             ListItem(
                                 headlineContent = {
@@ -1871,326 +1784,4 @@ fun ReaderComposeScreen(
             }
         }
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SettingsContent(
-    settings: ReaderSettings,
-    onSettingsChange: (ReaderSettings) -> Unit
-) {
-    val secondaryTextColor = Color.Gray
-    val accentColor = Color(0xFF7A9B6A)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = "НАСТРОЙКИ ЧТЕНИЯ",
-            color = Color(0xFF5C7A4E),
-            fontSize = 12.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
-
-        val themes = ThemeType.entries.map { it.displayName }
-        SettingsDropdown(
-            label = "ЦВЕТОВАЯ СХЕМА",
-            selectedValue = settings.themeType.displayName,
-            options = themes,
-            onOptionSelected = { selected: String ->
-                val type = ThemeType.entries.first { it.displayName == selected }
-                onSettingsChange(settings.copy(themeType = type))
-            }
-        )
-
-        val fonts = listOf("Default", "Merriweather", "Roboto", "Serif")
-        SettingsDropdown(
-            label = "ШРИФТ",
-            selectedValue = settings.fontFamily,
-            options = fonts,
-            onOptionSelected = { selected: String ->
-                onSettingsChange(settings.copy(fontFamily = selected))
-            }
-        )
-
-        SettingsStepper(
-            label = "РАЗМЕР ШРИФТА",
-            value = Math.round(settings.fontSize).toString(),
-            onDecrease = {
-                if (settings.fontSize > 14f) onSettingsChange(settings.copy(fontSize = settings.fontSize - 1f))
-            },
-            onIncrease = {
-                if (settings.fontSize < 40f) onSettingsChange(settings.copy(fontSize = settings.fontSize + 1f))
-            }
-        )
-
-        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-            Text("ЖИРНОСТЬ ШРИФТА", color = secondaryTextColor, fontSize = 12.sp)
-            Slider(
-                value = settings.fontWeight,
-                onValueChange = { onSettingsChange(settings.copy(fontWeight = it)) },
-                valueRange = 0f..1f,
-                colors = SliderDefaults.colors(
-                    thumbColor = accentColor,
-                    activeTrackColor = accentColor,
-                    inactiveTrackColor = Color.DarkGray
-                )
-            )
-        }
-
-        SettingsStepper(
-            label = "МЕЖСТРОЧНЫЙ ИНТЕРВАЛ",
-            value = String.format("%.1f", settings.lineHeight),
-            onDecrease = {
-                if (settings.lineHeight > 1.0f) onSettingsChange(settings.copy(lineHeight = settings.lineHeight - 0.1f))
-            },
-            onIncrease = {
-                if (settings.lineHeight < 2.0f) onSettingsChange(settings.copy(lineHeight = settings.lineHeight + 0.1f))
-            }
-        )
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text("Скрыть статус-бар и навигацию", color = Color(0xFF2A3A22), fontSize = 14.sp)
-            Switch(
-                checked = settings.isHideBars,
-                onCheckedChange = { onSettingsChange(settings.copy(isHideBars = it)) },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color(0xFF7A9B6A),
-                    checkedTrackColor = Color(0xFF7A9B6A).copy(alpha = 0.5f),
-                    uncheckedThumbColor = Color.Gray,
-                    uncheckedTrackColor = Color.DarkGray
-                )
-            )
-        }
-
-        Spacer(modifier = Modifier.height(32.dp))
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SettingsDropdown(
-    label: String,
-    selectedValue: String,
-    options: List<String>,
-    onOptionSelected: (String) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Text(label, color = Color.Gray, fontSize = 12.sp)
-        ExposedDropdownMenuBox(
-            expanded = expanded,
-            onExpandedChange = { expanded = !expanded }
-        ) {
-            OutlinedTextField(
-                value = selectedValue,
-                onValueChange = {},
-                readOnly = true,
-                singleLine = true,
-                maxLines = 1,
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-                modifier = Modifier
-                    .menuAnchor()
-                    .fillMaxWidth(),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color.Transparent,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedTextColor = Color(0xFF2A3A22),
-                    unfocusedTextColor = Color(0xFF2A3A22),
-                    focusedContainerColor = Color.DarkGray.copy(alpha = 0.3f),
-                    unfocusedContainerColor = Color.DarkGray.copy(alpha = 0.3f)
-                )
-            )
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-                modifier = Modifier
-                    .background(Color(0xFFC8D4BA))
-                    .widthIn(min = 200.dp, max = 320.dp)
-            ) {
-                options.forEach { option ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = option,
-                                color = Color(0xFF2A3A22),
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        onClick = {
-                            onOptionSelected(option)
-                            expanded = false
-                        }
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun SettingsStepper(
-    label: String,
-    value: String,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-        Text(label, color = Color.Gray, fontSize = 12.sp)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(Color(0xFFC8D4BA), shape = CircleShape)
-                    .clickable { onDecrease() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("–", color = Color(0xFF2A3A22), fontSize = 24.sp)
-            }
-            Text(value, color = Color(0xFF2A3A22), fontSize = 16.sp)
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .background(Color(0xFFC8D4BA), shape = CircleShape)
-                    .clickable { onIncrease() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("+", color = Color(0xFF2A3A22), fontSize = 24.sp)
-            }
-        }
-    }
-}
-
-val sampleText = """
-для примера, я слышал истории, что были перерожденцы, которые имели Дар, что зависел от солнца. Вот только в том мире, где они переродились, оно появлялось всего раза два в год или три. Оттого человека записали в сумасшедшие, когда он всем рассказал, как он правил и насколько могущественным был, и давай толкать свою идеи. А потому первое правило перерожденца — это молчать об этом. Ты можешь быть бесконечно могущественным в прошлом мире, но в этом тебе просто могут не дать дойти до этого.
-
-Сейчас я заметил, что часто думаю еще от лица прошлого себя, а нужно перестраиваться. Тяжело воспринимать проблемы с деньгами, когда в прошлом мире за один заказ тебе могли заплатить несколько тонн золотых, и это еще со скидкой. Как воспринимать всерьез мелкие банды, когда я сражался с Архимагами и видел их слезы и боль, которую приносил им именно я.
-
-Целые тысячелетние Ордены падали от наших рук, а здесь меня пытаются прижать родители, которые являются аристократами не самого высокого пошиба.
-
-Вот и выходит, что вроде я прожил хорошую жизнь в прошлом, а ошибок в этой допускаю много, и можно было все сделать по другому. Но разве у меня есть карта моей жизни в голове, чтобы следовать по ней? Каждый их допускает и, наверное, не стоит больше об этом думать, хоть и досадно местами.
-
-— Приехали! — сообщил мне водитель.
-— Благодарю, — протягиваю ему несколько купюр и выхожу из машины.
-
-Такс... А теперь посмотрим, куда это меня занесло. Я и раньше обследовал все по карте, но как показывает опыт, то карты очень и очень...
-""".trimIndent()
-
-private data class OpenTagInfo(val tagName: String, val startIndex: Int)
-
-fun parseFormattedTextToAnnotatedString(
-    text: String,
-    baseFontSize: TextUnit
-): AnnotatedString {
-    return buildAnnotatedString {
-        val tagRegex = Regex("""</?(strong|b|emphasis|i|em|strikethrough|s|strike|del|sup|sub|code|CHAPTER|title|h1|h2)[^>]*>""", RegexOption.IGNORE_CASE)
-        val openTags = mutableListOf<OpenTagInfo>()
-        var currentIndex = 0
-
-        val matches = tagRegex.findAll(text)
-        for (match in matches) {
-            if (match.range.first > currentIndex) {
-                append(text.substring(currentIndex, match.range.first))
-            }
-
-            val fullTag = match.value
-            val isClosing = fullTag.startsWith("</")
-            val rawTagName = match.groupValues[1].lowercase()
-
-            val tagName = when (rawTagName) {
-                "b" -> "strong"
-                "i", "em" -> "emphasis"
-                "s", "strike", "del" -> "strikethrough"
-                "title", "h1", "h2" -> "chapter"
-                else -> rawTagName
-            }
-
-            if (!isClosing) {
-                openTags.add(OpenTagInfo(tagName, length))
-            } else {
-                val openTagIndex = openTags.indexOfLast { it.tagName == tagName }
-                if (openTagIndex != -1) {
-                    val openTag = openTags.removeAt(openTagIndex)
-                    val start = openTag.startIndex
-                    val end = length
-                    if (end > start) {
-                        applyTagStyle(tagName, start, end, baseFontSize)
-                    }
-                }
-            }
-            currentIndex = match.range.last + 1
-        }
-
-        if (currentIndex < text.length) {
-            append(text.substring(currentIndex))
-        }
-
-        for (openTag in openTags) {
-            val start = openTag.startIndex
-            val end = length
-            if (end > start) {
-                applyTagStyle(openTag.tagName, start, end, baseFontSize)
-            }
-        }
-    }
-}
-
-private fun AnnotatedString.Builder.applyTagStyle(
-    tagName: String,
-    start: Int,
-    end: Int,
-    baseFontSize: TextUnit
-) {
-    val style = when (tagName) {
-        "strong" -> SpanStyle(fontWeight = FontWeight.Bold)
-        "emphasis" -> SpanStyle(fontStyle = FontStyle.Italic)
-        "strikethrough" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
-        "sup" -> SpanStyle(baselineShift = BaselineShift.Superscript, fontSize = baseFontSize * 0.75f)
-        "sub" -> SpanStyle(baselineShift = BaselineShift.Subscript, fontSize = baseFontSize * 0.75f)
-        "code" -> SpanStyle(fontFamily = FontFamily.Monospace, background = Color(0x22888888))
-        "chapter" -> SpanStyle(fontWeight = FontWeight.Bold, fontSize = baseFontSize * 1.5f)
-        else -> null
-    }
-    if (style != null) {
-        addStyle(style, start, end)
-    }
-}
-
-fun AnnotatedString.trimTrailingWhitespace(): AnnotatedString {
-    var end = length
-    while (end > 0 && text[end - 1].isWhitespace()) {
-        end--
-    }
-    return if (end == length) this else subSequence(0, end)
-}
-
-fun findPageForOffset(offsets: List<Int>, targetOffset: Int): Int {
-    if (offsets.isEmpty()) return 0
-    var bestPage = 0
-    for (i in offsets.indices) {
-        if (offsets[i] <= targetOffset) {
-            bestPage = i
-        } else {
-            break
-        }
-    }
-    return bestPage.coerceIn(0, (offsets.size - 1).coerceAtLeast(0))
 }

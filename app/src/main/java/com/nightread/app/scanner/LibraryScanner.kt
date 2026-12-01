@@ -23,14 +23,16 @@ class LibraryScanner(
 ) {
     companion object {
         private const val TAG = "LibraryScanner"
-        private const val BATCH_SIZE = 10
+        private const val BATCH_SIZE = 24
         private const val MAX_ZIP_SIZE_MB = 25
         private const val TIMEOUT_PER_BOOK_MS = 15_000L
         private const val MAX_FILES_TO_SCAN = 10000
-        private const val SCAN_COOLDOWN_MS = 5000L
+        private const val SCAN_COOLDOWN_MS = 3000L
         private const val CACHE_CLEANUP_INTERVAL = 7 * 24 * 60 * 60 * 1000L // 7 дней
         private const val MAX_SCAN_DEPTH = 5
         private const val MAX_FILE_SIZE_BYTES = 100L * 1024 * 1024 // 100 MB
+        private val PARALLEL_WORKERS: Int
+            get() = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
 
         @Volatile
         private var INSTANCE: LibraryScanner? = null
@@ -79,14 +81,59 @@ class LibraryScanner(
         "alarms", "audiobooks", "backup", "backups"
     )
 
-    suspend fun checkForNewBooks(): Job {
-        return scanBooks(force = false)
+    suspend fun checkForNewBooks(silent: Boolean = true): Job {
+        return scanBooks(force = false, silent = silent)
     }
 
     /**
-     * Запуск сканирования с проверкой дубликатов
+     * Быстрый импорт одного нового файла без сканирования всей библиотеки.
+     * Возвращает true, если книга была успешно добавлена.
      */
-    suspend fun scanBooks(force: Boolean = false): Job {
+    suspend fun importSingleFile(file: File): Boolean = withContext(Dispatchers.IO) {
+        try {
+            if (!file.exists() || !file.isFile || !file.canRead()) return@withContext false
+            if (!hasSupportedBookExtension(file.name)) return@withContext false
+
+            val normalizedPath = normalizePathFast(file.absolutePath)
+            val existingPaths = try {
+                bookDao.getAllBookPaths().map { normalizePathFast(it) }.toHashSet()
+            } catch (_: Throwable) {
+                emptySet()
+            }
+            if (normalizedPath in existingPaths || file.absolutePath in existingPaths) {
+                return@withContext false
+            }
+
+            if (file.name.lowercase().endsWith(".zip") &&
+                !file.name.lowercase().endsWith(".fb2.zip") &&
+                !file.name.lowercase().endsWith(".fb3.zip")
+            ) {
+                if (!ZipProcessor.hasSupportedBookInside(file)) return@withContext false
+            }
+
+            val result = withTimeoutOrNull(TIMEOUT_PER_BOOK_MS) { processBook(file) }
+            if (result is ProcessResult.Success) {
+                bookDao.importOrUpdateBook(result.entity)
+                updateCache(listOf(result), listOf(file))
+                Log.d(TAG, "Fast single-file import succeeded: ${result.entity.title}")
+                return@withContext true
+            }
+            false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Log.e(TAG, "Error in importSingleFile for ${file.name}", e)
+            false
+        }
+    }
+
+    /**
+     * Запуск сканирования:
+     * - force = false: быстрое инкрементальное сканирование (только новые книги через MediaStore + целевые папки)
+     * - force = true: полное сканирование (включая корень хранилища, очистку и дозагрузку отсутствующих обложек)
+     * - silent = true: фоновый режим без показа баннера прогресса, пока не найдены новые книги
+     */
+    suspend fun scanBooks(force: Boolean = false, silent: Boolean = false): Job {
         if (_isScanning.get()) {
             Log.d(TAG, "Scan already in progress")
             return scanJob ?: CompletableDeferred(Unit)
@@ -98,17 +145,6 @@ class LibraryScanner(
                 Log.d(TAG, "Recent scan, skipping")
                 return CompletableDeferred(Unit)
             }
-
-            try {
-                val currentHash = scanPrefs.calculateMediaStoreHash()
-                if (!scanPrefs.isLibraryChanged(currentHash)) {
-                    Log.d(TAG, "Library unchanged, skipping scan")
-                    return CompletableDeferred(Unit)
-                }
-                scanPrefs.saveLibraryHash(currentHash)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error checking library hash", e)
-            }
         }
 
         _isScanning.set(true)
@@ -116,61 +152,70 @@ class LibraryScanner(
 
         scanJob = scannerScope.launch {
             try {
-                performScan()
+                performScan(force = force, silent = silent)
                 lastScanTime = System.currentTimeMillis()
+                scanPrefs.saveLastScanTime(lastScanTime)
             } catch (e: CancellationException) {
                 Log.d(TAG, "Scan cancelled")
-                progressManager.forceUpdate {
-                    it.copy(phase = ScanPhase.CANCELLED, overallProgress = 100)
+                if (!silent) {
+                    progressManager.forceUpdate {
+                        it.copy(phase = ScanPhase.CANCELLED, overallProgress = 100)
+                    }
                 }
             } catch (e: OutOfMemoryError) {
                 Log.e(TAG, "Out of memory during scan", e)
                 System.gc()
-                try {
-                    withContext(Dispatchers.Main) {
-                        android.widget.Toast.makeText(
-                            context,
-                            "Недостаточно памяти для сканирования",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
+                if (!silent) {
+                    try {
+                        withContext(Dispatchers.Main) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "Недостаточно памяти для сканирования",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    } catch (toastError: Exception) {
+                        Log.e(TAG, "Cannot show toast", toastError)
                     }
-                } catch (toastError: Exception) {
-                    Log.e(TAG, "Cannot show toast", toastError)
-                }
-                progressManager.forceUpdate {
-                    it.copy(
-                        phase = ScanPhase.ERROR,
-                        overallProgress = 100,
-                        currentFile = "Ошибка памяти"
-                    )
+                    progressManager.forceUpdate {
+                        it.copy(
+                            phase = ScanPhase.ERROR,
+                            overallProgress = 100,
+                            currentFile = "Ошибка памяти"
+                        )
+                    }
                 }
             } catch (e: Throwable) {
                 Log.e(TAG, "Scan error", e)
-                try {
-                    withContext(Dispatchers.Main) {
-                        android.widget.Toast.makeText(
-                            context,
-                            "Ошибка сканирования: ${e.message}",
-                            android.widget.Toast.LENGTH_LONG
-                        ).show()
+                if (!silent) {
+                    try {
+                        withContext(Dispatchers.Main) {
+                            android.widget.Toast.makeText(
+                                context,
+                                "Ошибка сканирования: ${e.message}",
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    } catch (toastError: Exception) {
+                        Log.e(TAG, "Cannot show toast", toastError)
                     }
-                } catch (toastError: Exception) {
-                    Log.e(TAG, "Cannot show toast", toastError)
-                }
-                progressManager.forceUpdate {
-                    it.copy(
-                        phase = ScanPhase.ERROR,
-                        overallProgress = 100,
-                        currentFile = "Ошибка: ${e.message}"
-                    )
+                    progressManager.forceUpdate {
+                        it.copy(
+                            phase = ScanPhase.ERROR,
+                            overallProgress = 100,
+                            currentFile = "Ошибка: ${e.message}"
+                        )
+                    }
                 }
             } finally {
                 _isScanning.set(false)
                 scanJob = null
-                try {
-                    cleanupCache()
-                } catch (e: Throwable) {
-                    Log.e(TAG, "Error cleaning cache", e)
+                if (force) {
+                    try {
+                        cleanupCache()
+                    } catch (e: Throwable) {
+                        Log.e(TAG, "Error cleaning cache", e)
+                    }
                 }
             }
         }
@@ -178,72 +223,70 @@ class LibraryScanner(
         return scanJob ?: kotlinx.coroutines.CompletableDeferred(Unit)
     }
 
-    private suspend fun performScan() {
+    private suspend fun performScan(force: Boolean, silent: Boolean) {
         val startTime = System.currentTimeMillis()
 
-        Log.d(TAG, "Starting scan")
+        Log.d(TAG, "Starting scan (force=$force, silent=$silent)")
 
-        progressManager.forceUpdate {
-            it.copy(
-                phase = ScanPhase.INITIALIZING,
-                overallProgress = 0,
-                currentFile = "Инициализация базы данных..."
-            )
-        }
-
-        try {
-            val count = withContext(Dispatchers.IO) {
-                bookDao.getBooksCount()
-            }
-            Log.d(TAG, "DB OK. Books in DB: $count")
-        } catch (e: Throwable) {
-            Log.e(TAG, "DB check failed", e)
-        }
-
-        val bookFiles = scanFilesWithProgress()
-        Log.d(TAG, "Found ${bookFiles.size} book files")
-
-        if (bookFiles.isEmpty()) {
-            cleanupInvalidEntriesAndBackfillCovers()
+        if (!silent) {
             progressManager.forceUpdate {
                 it.copy(
-                    phase = ScanPhase.COMPLETED,
-                    overallProgress = 100,
-                    booksFound = 0,
-                    booksAdded = 0,
-                    eta = "Книги не найдены на устройстве"
+                    phase = ScanPhase.INITIALIZING,
+                    overallProgress = 0,
+                    currentFile = if (force) "Подготовка полного сканирования..." else "Поиск новых книг..."
                 )
             }
-            return
         }
 
-        progressManager.forceUpdate {
-            it.copy(
-                phase = ScanPhase.ANALYZING_CACHE,
-                overallProgress = 20,
-                booksFound = bookFiles.size,
-                currentFile = "Анализ найденных файлов (${bookFiles.size})..."
-            )
+        val existingPaths = withContext(Dispatchers.IO) {
+            try {
+                val raw = bookDao.getAllBookPaths()
+                val set = HashSet<String>(raw.size * 2)
+                for (p in raw) {
+                    set.add(p)
+                    set.add(normalizePathFast(p))
+                }
+                set
+            } catch (e: Throwable) {
+                Log.e(TAG, "Error getting existing book paths", e)
+                HashSet<String>()
+            }
         }
 
-        val booksToProcess = analyzeCache(bookFiles)
+        val discoveredFiles = scanFilesWithProgress(
+            fullScan = force,
+            silent = silent,
+            existingPaths = existingPaths
+        )
+        Log.d(TAG, "Discovered ${discoveredFiles.size} candidate files (existing DB paths: ${existingPaths.size / 2})")
+
+        val booksToProcess = discoveredFiles.filter { file ->
+            val path = file.absolutePath
+            val norm = normalizePathFast(path)
+            path !in existingPaths && norm !in existingPaths
+        }
 
         if (booksToProcess.isEmpty()) {
-            val repairedCovers = cleanupInvalidEntriesAndBackfillCovers()
-            val statusText = if (repairedCovers > 0) {
-                "Обновлено обложек: $repairedCovers"
-            } else {
-                "Все книги уже добавлены (${bookFiles.size})"
-            }
-            progressManager.forceUpdate {
-                it.copy(
-                    phase = ScanPhase.COMPLETED,
-                    overallProgress = 100,
-                    booksFound = bookFiles.size,
-                    booksAdded = 0,
-                    booksSkipped = bookFiles.size,
-                    eta = statusText
-                )
+            val repairedCovers = if (force) cleanupInvalidEntriesAndBackfillCovers() else 0
+            val durationMs = System.currentTimeMillis() - startTime
+            Log.d(TAG, "No new books found in ${durationMs}ms (force=$force, repairedCovers=$repairedCovers)")
+
+            if (!silent) {
+                val statusText = when {
+                    repairedCovers > 0 -> "Обновлено обложек: $repairedCovers"
+                    discoveredFiles.isEmpty() -> "Книги не найдены на устройстве"
+                    else -> "Новых книг нет (всего: ${discoveredFiles.size})"
+                }
+                progressManager.forceUpdate {
+                    it.copy(
+                        phase = ScanPhase.COMPLETED,
+                        overallProgress = 100,
+                        booksFound = discoveredFiles.size,
+                        booksAdded = 0,
+                        booksSkipped = discoveredFiles.size,
+                        eta = statusText
+                    )
+                }
             }
             try {
                 scanPrefs.saveLastScanCount(0)
@@ -253,21 +296,22 @@ class LibraryScanner(
             return
         }
 
+        // Even in silent mode, if new books ARE found, show clean progress while importing them
         progressManager.forceUpdate {
             it.copy(
                 phase = ScanPhase.PROCESSING_BOOKS,
-                overallProgress = 30,
+                overallProgress = 25,
                 booksFound = booksToProcess.size,
                 booksProcessed = 0,
                 booksAdded = 0,
-                currentFile = "Подготовка к обработке ${booksToProcess.size} книг..."
+                currentFile = "Добавление новых книг: ${booksToProcess.size}..."
             )
         }
 
         val addedCount = processBooksInBatches(booksToProcess)
-        val repairedCovers = cleanupInvalidEntriesAndBackfillCovers()
+        val repairedCovers = if (force) cleanupInvalidEntriesAndBackfillCovers() else 0
 
-        val duration = (System.currentTimeMillis() - startTime) / 1000
+        val duration = ((System.currentTimeMillis() - startTime) / 1000).coerceAtLeast(0)
 
         try {
             scanPrefs.saveLastScanCount(addedCount)
@@ -277,7 +321,12 @@ class LibraryScanner(
         }
 
         val summaryEta = buildString {
-            append("Завершено за ${duration}с")
+            if (addedCount > 0) {
+                append("Добавлено книг: $addedCount")
+                if (duration > 0) append(" (${duration}с)")
+            } else {
+                append("Завершено за ${duration}с")
+            }
             if (repairedCovers > 0) append(" • обложек: +$repairedCovers")
         }
 
@@ -366,13 +415,14 @@ class LibraryScanner(
      * and backfills missing or purged covers for existing books using the improved extractors.
      */
     private suspend fun cleanupInvalidEntriesAndBackfillCovers(): Int {
-        var repairedCovers = 0
+        val repairedCovers = java.util.concurrent.atomic.AtomicInteger(0)
         try {
             val allBooks = withContext(Dispatchers.IO) {
                 try { bookDao.getAllBooksSync() } catch (_: Throwable) { emptyList() }
             }
             if (allBooks.isEmpty()) return 0
 
+            val checkedNoCover = scanPrefs.getCheckedNoCoverSha1s()
             val invalidSha1s = mutableListOf<String>()
             val booksNeedingCovers = mutableListOf<BookEntity>()
 
@@ -385,7 +435,11 @@ class LibraryScanner(
                     continue
                 }
 
-                // Check if cover is missing, deleted, or sitting in volatile cacheDir
+                // Skip books already verified to have no embedded cover so they aren't re-parsed on every scan
+                if (book.coverPath.isNullOrBlank() && book.sha1 in checkedNoCover) {
+                    continue
+                }
+
                 val existingCover = book.coverPath
                 val needsCover = existingCover.isNullOrBlank() ||
                     existingCover.contains("/cache/") ||
@@ -416,39 +470,55 @@ class LibraryScanner(
 
             if (booksNeedingCovers.isNotEmpty()) {
                 val totalToFix = booksNeedingCovers.size
-                booksNeedingCovers.forEachIndexed { index, book ->
-                    if (!_isScanning.get()) return repairedCovers
-                    currentCoroutineContext().ensureActive()
+                val processedCovers = java.util.concurrent.atomic.AtomicInteger(0)
+                val newlyConfirmedNoCover = java.util.Collections.synchronizedList(mutableListOf<String>())
+                val coverSemaphore = kotlinx.coroutines.sync.Semaphore(PARALLEL_WORKERS.coerceAtMost(4))
 
-                    if (index % 5 == 0) {
-                        progressManager.update {
-                            it.copy(
-                                phase = ScanPhase.PROCESSING_BOOKS,
-                                overallProgress = 90 + ((index.toFloat() / totalToFix) * 9).toInt().coerceAtMost(9),
-                                currentFile = "Поиск обложек: ${index + 1}/$totalToFix"
-                            )
-                        }
-                    }
-
-                    val path = book.filePath ?: return@forEachIndexed
-                    val file = File(path)
-                    if (!file.exists() || !file.canRead()) return@forEachIndexed
-
-                    val newCoverPath = withTimeoutOrNull(8_000L) {
-                        withContext(Dispatchers.IO) {
-                            BookCoverBackfillHelper.extractCoverForFile(file, book.sha1, context)
-                        }
-                    }
-                    if (!newCoverPath.isNullOrBlank()) {
-                        withContext(Dispatchers.IO) {
+                coroutineScope {
+                    booksNeedingCovers.map { book ->
+                        async(Dispatchers.IO) {
+                            coverSemaphore.acquire()
                             try {
-                                bookDao.updateCoverPath(book.sha1, newCoverPath)
-                                repairedCovers++
-                            } catch (e: Throwable) {
-                                Log.w(TAG, "Failed updating coverPath for ${book.sha1}", e)
+                                if (!_isScanning.get()) return@async
+                                currentCoroutineContext().ensureActive()
+
+                                val path = book.filePath ?: return@async
+                                val file = File(path)
+                                if (!file.exists() || !file.canRead()) return@async
+
+                                val newCoverPath = withTimeoutOrNull(8_000L) {
+                                    BookCoverBackfillHelper.extractCoverForFile(file, book.sha1, context)
+                                }
+                                if (!newCoverPath.isNullOrBlank()) {
+                                    try {
+                                        bookDao.updateCoverPath(book.sha1, newCoverPath)
+                                        repairedCovers.incrementAndGet()
+                                    } catch (e: Throwable) {
+                                        Log.w(TAG, "Failed updating coverPath for ${book.sha1}", e)
+                                    }
+                                } else {
+                                    newlyConfirmedNoCover.add(book.sha1)
+                                }
+
+                                val done = processedCovers.incrementAndGet()
+                                if (done % 5 == 0 || done == totalToFix) {
+                                    progressManager.update {
+                                        it.copy(
+                                            phase = ScanPhase.PROCESSING_BOOKS,
+                                            overallProgress = 90 + ((done.toFloat() / totalToFix) * 9).toInt().coerceAtMost(9),
+                                            currentFile = "Поиск обложек: $done/$totalToFix"
+                                        )
+                                    }
+                                }
+                            } finally {
+                                coverSemaphore.release()
                             }
                         }
-                    }
+                    }.awaitAll()
+                }
+
+                if (newlyConfirmedNoCover.isNotEmpty()) {
+                    scanPrefs.markCheckedNoCover(newlyConfirmedNoCover)
                 }
             }
         } catch (e: CancellationException) {
@@ -456,43 +526,97 @@ class LibraryScanner(
         } catch (e: Throwable) {
             Log.e(TAG, "Error during cleanup/cover backfill", e)
         }
-        return repairedCovers
+        return repairedCovers.get()
     }
 
-    private suspend fun scanFilesWithProgress(): List<File> {
-        val bookFiles = mutableListOf<File>()
+    private fun normalizePathFast(path: String): String {
+        return if (path.startsWith("/sdcard/")) {
+            "/storage/emulated/0/" + path.removePrefix("/sdcard/")
+        } else {
+            path
+        }
+    }
 
-        progressManager.forceUpdate {
-            it.copy(phase = ScanPhase.SCANNING_FILES, overallProgress = 5)
+    private fun hasSupportedBookExtension(fileName: String): Boolean {
+        val dotIdx = fileName.lastIndexOf('.')
+        if (dotIdx <= 0 || dotIdx == fileName.length - 1) return false
+        val ext = fileName.substring(dotIdx + 1).lowercase()
+        return ext == "fb2" || ext == "epub" || ext == "fb3" ||
+            ext == "mobi" || ext == "azw" || ext == "azw3" ||
+            ext == "fbz" || ext == "zip"
+    }
+
+    private suspend fun scanFilesWithProgress(
+        fullScan: Boolean,
+        silent: Boolean,
+        existingPaths: Set<String>
+    ): List<File> {
+        val foundByPath = LinkedHashMap<String, File>()
+        val nonBookZipCache = scanPrefs.getNonBookZipCache()
+        var nonBookZipCacheDirty = false
+
+        if (!silent) {
+            progressManager.forceUpdate {
+                it.copy(phase = ScanPhase.SCANNING_FILES, overallProgress = 5, currentFile = "Быстрый поиск книг...")
+            }
         }
 
-        val rootDirs = getDefaultScanDirectories()
-        Log.d(TAG, "Found ${rootDirs.size} scan directories")
+        // Step 1: Ultra-fast MediaStore query across entire device (~50-150ms)
+        val mediaStoreCandidates = queryMediaStoreBookFiles()
+        for (file in mediaStoreCandidates) {
+            if (!_isScanning.get()) throw CancellationException()
+            if (foundByPath.size >= MAX_FILES_TO_SCAN) break
+            val normPath = normalizePathFast(file.absolutePath)
+            if (foundByPath.containsKey(normPath)) continue
 
-        val visitedPaths = mutableSetOf<String>()
+            // Already indexed in DB: include in total count without any stat/zip checks
+            if (normPath in existingPaths || file.absolutePath in existingPaths) {
+                foundByPath[normPath] = file
+                continue
+            }
+
+            if (isValidBookCandidate(file, nonBookZipCache) { nonBookZipCacheDirty = true }) {
+                foundByPath[normPath] = file
+            }
+        }
+
+        // Step 2: Fast targeted directory scan (catches newly downloaded files not yet indexed by MediaStore,
+        // app-internal folders, Telegram, custom Yandex download folder, and root on fullScan)
+        val rootDirs = getScanDirectories(includeRootStorage = fullScan)
+        Log.d(TAG, "MediaStore found ${foundByPath.size} files; scanning ${rootDirs.size} directories (fullScan=$fullScan)")
+
+        val visitedDirs = HashSet<String>()
         for ((index, rootDir) in rootDirs.withIndex()) {
-            if (bookFiles.size >= MAX_FILES_TO_SCAN) {
+            if (!_isScanning.get()) throw CancellationException()
+            if (foundByPath.size >= MAX_FILES_TO_SCAN) {
                 Log.w(TAG, "Reached max files limit: $MAX_FILES_TO_SCAN")
                 break
             }
 
-            if (!rootDir.exists() || !rootDir.canRead()) {
-                Log.d(TAG, "Cannot access directory: ${rootDir.absolutePath}")
-                continue
-            }
+            if (!rootDir.exists() || !rootDir.canRead()) continue
 
-            val scanProgress = 5 + ((index.toFloat() / rootDirs.size) * 10).toInt()
-            progressManager.update {
-                it.copy(
-                    phaseProgress = scanProgress,
-                    currentFile = "Поиск: ${rootDir.name} (найдено: ${bookFiles.size})"
-                )
+            if (!silent) {
+                val scanProgress = 5 + ((index.toFloat() / rootDirs.size.coerceAtLeast(1)) * 15).toInt()
+                progressManager.update {
+                    it.copy(
+                        phaseProgress = scanProgress,
+                        currentFile = "Поиск: ${rootDir.name} (найдено: ${foundByPath.size})"
+                    )
+                }
             }
-
-            Log.d(TAG, "Scanning directory: ${rootDir.absolutePath}")
 
             try {
-                scanDirectory(rootDir, bookFiles, 0, visitedPaths)
+                scanDirectory(
+                    directory = rootDir,
+                    foundByPath = foundByPath,
+                    existingPaths = existingPaths,
+                    nonBookZipCache = nonBookZipCache,
+                    onZipCacheDirty = { nonBookZipCacheDirty = true },
+                    depth = 0,
+                    visitedPaths = visitedDirs
+                )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: SecurityException) {
                 Log.e(TAG, "Security exception scanning: ${rootDir.absolutePath}", e)
             } catch (e: Throwable) {
@@ -500,38 +624,72 @@ class LibraryScanner(
             }
         }
 
-        val uniqueFiles = bookFiles.distinctBy {
-            try {
-                it.canonicalPath
-            } catch (e: Throwable) {
-                it.absolutePath
-            }
+        if (nonBookZipCacheDirty) {
+            scanPrefs.saveNonBookZipCache(nonBookZipCache)
         }
 
+        val uniqueFiles = foundByPath.values.toList()
         Log.d(TAG, "Found ${uniqueFiles.size} unique book files")
 
-        progressManager.forceUpdate {
-            it.copy(
-                phase = ScanPhase.SCANNING_FILES,
-                phaseProgress = 100,
-                overallProgress = 15,
-                booksFound = uniqueFiles.size,
-                currentFile = "Найдено книг: ${uniqueFiles.size}",
-                memoryUsed = memoryMonitor.getMemoryStatus()
-            )
+        if (!silent) {
+            progressManager.forceUpdate {
+                it.copy(
+                    phase = ScanPhase.SCANNING_FILES,
+                    phaseProgress = 100,
+                    overallProgress = 20,
+                    booksFound = uniqueFiles.size,
+                    currentFile = "Найдено книг: ${uniqueFiles.size}",
+                    memoryUsed = memoryMonitor.getMemoryStatus()
+                )
+            }
         }
 
         return uniqueFiles
     }
 
+    private fun queryMediaStoreBookFiles(): List<File> {
+        val results = ArrayList<File>()
+        try {
+            val uri = android.provider.MediaStore.Files.getContentUri("external")
+            val projection = arrayOf(android.provider.MediaStore.Files.FileColumns.DATA)
+            val col = android.provider.MediaStore.Files.FileColumns.DATA
+            val selection = "$col LIKE '%.fb2' OR $col LIKE '%.epub' OR $col LIKE '%.fb3' OR " +
+                "$col LIKE '%.mobi' OR $col LIKE '%.azw' OR $col LIKE '%.azw3' OR " +
+                "$col LIKE '%.fbz' OR $col LIKE '%.zip'"
+            context.contentResolver.query(uri, projection, selection, null, null)?.use { cursor ->
+                val dataIdx = cursor.getColumnIndex(col)
+                if (dataIdx >= 0) {
+                    while (cursor.moveToNext() && results.size < MAX_FILES_TO_SCAN) {
+                        val path = cursor.getString(dataIdx) ?: continue
+                        if (path.isBlank()) continue
+                        val lower = path.lowercase()
+                        if (lower.contains("/android/data/") || lower.contains("/android/obb/") || lower.contains("/.thumbnails/")) {
+                            continue
+                        }
+                        if (!hasSupportedBookExtension(path)) continue
+                        val file = File(path)
+                        if (file.exists()) {
+                            results.add(file)
+                        }
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "MediaStore query failed, falling back to directory scan: ${e.message}")
+        }
+        return results
+    }
+
     private fun scanDirectory(
         directory: File,
-        result: MutableList<File>,
+        foundByPath: LinkedHashMap<String, File>,
+        existingPaths: Set<String>,
+        nonBookZipCache: MutableSet<String>,
+        onZipCacheDirty: () -> Unit,
         depth: Int = 0,
         visitedPaths: MutableSet<String> = mutableSetOf()
     ) {
-        if (result.size >= MAX_FILES_TO_SCAN) return
-        if (depth > MAX_SCAN_DEPTH) return
+        if (!_isScanning.get() || foundByPath.size >= MAX_FILES_TO_SCAN || depth > MAX_SCAN_DEPTH) return
 
         try {
             val canonicalPath = try {
@@ -540,54 +698,52 @@ class LibraryScanner(
                 directory.absolutePath
             }
 
-            if (!visitedPaths.add(canonicalPath)) {
-                return
-            }
-
-            if (!directory.exists() || !directory.isDirectory || !directory.canRead()) {
-                return
-            }
+            if (!visitedPaths.add(canonicalPath)) return
+            if (!directory.exists() || !directory.isDirectory || !directory.canRead()) return
 
             val entries = try {
                 directory.listFiles()
-            } catch (e: SecurityException) {
-                Log.e(TAG, "Security exception listing: ${directory.absolutePath}", e)
+            } catch (_: Throwable) {
                 null
-            } catch (e: Throwable) {
-                Log.e(TAG, "Error listing: ${directory.absolutePath}", e)
-                null
-            }
-
-            if (entries == null || entries.isEmpty()) return
+            } ?: return
 
             for (entry in entries) {
-                if (result.size >= MAX_FILES_TO_SCAN) break
+                if (!_isScanning.get() || foundByPath.size >= MAX_FILES_TO_SCAN) break
 
                 try {
-                    val isFile = try { entry.isFile } catch (e: Throwable) { false }
-                    if (isFile) {
-                        if (isBookFile(entry) && entry.canRead()) {
-                            result.add(entry)
-                        }
-                    } else {
-                        val isDirectory = try { entry.isDirectory } catch (e: Throwable) { false }
-                        if (isDirectory) {
-                            val dirName = try {
-                                entry.name.lowercase()
-                            } catch (e: Throwable) {
-                                ""
-                            }
+                    val name = entry.name
+                    if (name.startsWith(".")) continue
 
-                            if (!dirName.startsWith(".") && !excludePaths.contains(dirName)) {
-                                scanDirectory(entry, result, depth + 1, visitedPaths)
+                    // Fast string extension check BEFORE expensive FUSE isFile/length/canRead syscalls
+                    if (hasSupportedBookExtension(name)) {
+                        val normPath = normalizePathFast(entry.absolutePath)
+                        if (!foundByPath.containsKey(normPath)) {
+                            if (normPath in existingPaths || entry.absolutePath in existingPaths) {
+                                foundByPath[normPath] = entry
+                            } else if (isValidBookCandidate(entry, nonBookZipCache, onZipCacheDirty)) {
+                                foundByPath[normPath] = entry
                             }
+                        }
+                        continue
+                    }
+
+                    // Skip obvious non-directory files (names with common non-book extensions) without FUSE stat
+                    val dotIdx = name.lastIndexOf('.')
+                    if (dotIdx > 0 && dotIdx < name.length - 1) {
+                        val ext = name.substring(dotIdx + 1).lowercase()
+                        if (ext in SKIP_FILE_EXTENSIONS) continue
+                    }
+
+                    if (entry.isDirectory) {
+                        val dirLower = name.lowercase()
+                        if (!excludePaths.contains(dirLower)) {
+                            scanDirectory(entry, foundByPath, existingPaths, nonBookZipCache, onZipCacheDirty, depth + 1, visitedPaths)
                         }
                     }
-                } catch (e: Throwable) {
+                } catch (_: Throwable) {
                     // skip problematic entries
                 }
             }
-
         } catch (e: SecurityException) {
             Log.e(TAG, "Security exception: ${directory.absolutePath}", e)
         } catch (e: StackOverflowError) {
@@ -597,67 +753,111 @@ class LibraryScanner(
         }
     }
 
-    private fun isBookFile(file: File): Boolean {
-        return try {
-            if (!file.isFile || !file.canRead()) return false
-            if (file.length() <= 0L || file.length() > MAX_FILE_SIZE_BYTES) return false
+    private val SKIP_FILE_EXTENSIONS = setOf(
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "svg",
+        "mp4", "mkv", "avi", "mov", "webm", "3gp",
+        "mp3", "m4a", "wav", "ogg", "flac", "aac", "opus",
+        "apk", "xapk", "obb", "so", "dex", "odex",
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+        "txt", "log", "json", "xml", "html", "htm", "css", "js", "db", "db-wal", "db-shm",
+        "nomedia", "tmp", "bak", "part", "crdownload"
+    )
 
+    private fun isValidBookCandidate(
+        file: File,
+        nonBookZipCache: MutableSet<String>,
+        onZipCacheDirty: () -> Unit
+    ): Boolean {
+        return try {
             val name = file.name.lowercase()
-            val extension = file.extension.lowercase()
+            val dotIdx = name.lastIndexOf('.')
+            if (dotIdx <= 0 || dotIdx == name.length - 1) return false
+            val extension = name.substring(dotIdx + 1)
 
             when (extension) {
-                "fb2", "epub", "fb3", "mobi", "azw", "azw3", "fbz" -> true
+                "fb2", "epub", "fb3", "mobi", "azw", "azw3", "fbz" -> {
+                    if (!file.isFile || !file.canRead()) return false
+                    val len = file.length()
+                    len > 0L && len <= MAX_FILE_SIZE_BYTES
+                }
                 "zip" -> {
-                    // Explicitly verify archive contains an actual e-book (fast ZipFile central-directory check)
-                    name.endsWith(".fb2.zip") || name.endsWith(".fb3.zip") || ZipProcessor.hasSupportedBookInside(file)
+                    if (!file.isFile || !file.canRead()) return false
+                    val len = file.length()
+                    if (len <= 0L || len > MAX_FILE_SIZE_BYTES) return false
+                    if (name.endsWith(".fb2.zip") || name.endsWith(".fb3.zip")) return true
+
+                    val cacheKey = "${file.absolutePath}|$len|${file.lastModified()}"
+                    if (cacheKey in nonBookZipCache) return false
+
+                    val hasBook = ZipProcessor.hasSupportedBookInside(file)
+                    if (!hasBook) {
+                        nonBookZipCache.add(cacheKey)
+                        onZipCacheDirty()
+                    }
+                    hasBook
                 }
                 else -> false
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
 
-    private fun getDefaultScanDirectories(): List<File> {
+    private fun getScanDirectories(includeRootStorage: Boolean): List<File> {
         val dirs = mutableListOf<File>()
         val seenPaths = mutableSetOf<String>()
 
         fun addDirectory(dir: File) {
             try {
+                if (!dir.exists() || !dir.isDirectory) return
                 val canonicalPath = dir.canonicalPath
                 if (seenPaths.add(canonicalPath)) {
                     val isAccessible = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        dir.exists() && dir.canRead() &&
-                                !dir.absolutePath.contains("/Android/data") &&
-                                !dir.absolutePath.contains("/Android/obb")
+                        dir.canRead() &&
+                            !dir.absolutePath.contains("/Android/data") &&
+                            !dir.absolutePath.contains("/Android/obb")
                     } else {
-                        dir.exists() && dir.canRead()
+                        dir.canRead()
                     }
-
                     if (isAccessible) {
                         dirs.add(dir)
                     }
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // skip
             }
         }
 
         try {
             val externalStorage = Environment.getExternalStorageDirectory()
-            addDirectory(externalStorage)
 
+            // Priority book/download folders first (scanned in both incremental & full scans)
             val bookDirs = listOf(
                 "Books", "books", "Книги", "книги",
                 "Download", "Downloads", "Загрузки",
                 "Documents", "Документы",
                 "Ebooks", "eBooks", "Library", "library",
                 "FB2", "EPUB", "MOBI", "FictionBook",
-                "Read", "Reading", "Чтение"
+                "Read", "Reading", "Чтение",
+                "Telegram", "Telegram/Telegram Documents",
+                "Download/Telegram"
             )
-
             for (dirName in bookDirs) {
                 addDirectory(File(externalStorage, dirName))
+            }
+
+            // Custom sync download folder if configured
+            try {
+                val customUriStr = com.nightread.app.data.SyncSettingsManager.getDownloadFolderUri(context)
+                if (customUriStr != null) {
+                    val resolved = com.nightread.app.data.SyncSettingsManager.resolveUriToPath(context, Uri.parse(customUriStr))
+                    if (resolved != null) addDirectory(File(resolved))
+                }
+            } catch (_: Throwable) {}
+
+            // Only walk the entire storage root during explicit full scans
+            if (includeRootStorage) {
+                addDirectory(externalStorage)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error getting external storage", e)
@@ -670,7 +870,6 @@ class LibraryScanner(
             }
 
             if (context.filesDir != null) {
-                addDirectory(context.filesDir)
                 addDirectory(File(context.filesDir, "books"))
             }
         } catch (e: Exception) {
@@ -678,28 +877,6 @@ class LibraryScanner(
         }
 
         return dirs
-    }
-
-    private suspend fun analyzeCache(bookFiles: List<File>): List<File> {
-        return try {
-            val existingPaths = withContext(Dispatchers.IO) {
-                try {
-                    bookDao.getAllBookPaths().toSet()
-                } catch (e: Throwable) {
-                    Log.e(TAG, "Error getting book paths from DB", e)
-                    emptySet()
-                }
-            }
-
-            bookFiles.filter { file ->
-                val path = file.absolutePath
-                val canonicalPath = try { file.canonicalPath } catch (e: Throwable) { path }
-                path !in existingPaths && canonicalPath !in existingPaths
-            }
-        } catch (e: Throwable) {
-            Log.e(TAG, "Error in analyzeCache", e)
-            bookFiles
-        }
     }
 
     private suspend fun processBooksInBatches(books: List<File>): Int {
@@ -724,15 +901,19 @@ class LibraryScanner(
 
             val entities = batchResults.mapNotNull { it.entity }
             if (entities.isNotEmpty()) {
-                for (entity in entities) {
-                    try {
-                        bookDao.importOrUpdateBook(entity)
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "importOrUpdateBook failed for ${entity.title}: ${e.message}")
+                try {
+                    bookDao.importOrUpdateBooks(entities)
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Batch importOrUpdateBooks failed, falling back per book: ${e.message}")
+                    for (entity in entities) {
                         try {
-                            bookDao.insertBookSafely(entity)
+                            bookDao.importOrUpdateBook(entity)
                         } catch (e2: Throwable) {
-                            Log.e(TAG, "Failed to insert: ${entity.title}", e2)
+                            try {
+                                bookDao.insertBookSafely(entity)
+                            } catch (e3: Throwable) {
+                                Log.e(TAG, "Failed to insert: ${entity.title}", e3)
+                            }
                         }
                     }
                 }
@@ -746,7 +927,7 @@ class LibraryScanner(
 
             processedCount += batch.size
 
-            val overallProgress = 30 + ((processedCount.toFloat() / totalBooks) * 65).toInt()
+            val overallProgress = 25 + ((processedCount.toFloat() / totalBooks) * 70).toInt()
 
             progressManager.update { current ->
                 current.copy(
@@ -764,7 +945,7 @@ class LibraryScanner(
             }
 
             if (memoryMonitor.isMemoryLow()) {
-                delay(500)
+                delay(300)
                 System.gc()
             }
         }
@@ -773,26 +954,28 @@ class LibraryScanner(
     }
 
     private suspend fun processBookBatch(batch: List<File>): List<ProcessResult> {
-        return withContext(Dispatchers.IO) {
-            batch.mapNotNull { file ->
-                if (!_isScanning.get()) {
-                    return@mapNotNull null
-                }
-                currentCoroutineContext().ensureActive()
-                yield()
-
-                try {
-                    val result = withTimeoutOrNull(TIMEOUT_PER_BOOK_MS) {
-                        processBook(file)
+        return coroutineScope {
+            val semaphore = kotlinx.coroutines.sync.Semaphore(PARALLEL_WORKERS)
+            batch.map { file ->
+                async(Dispatchers.IO) {
+                    semaphore.acquire()
+                    try {
+                        if (!_isScanning.get()) return@async ProcessResult.Skipped
+                        currentCoroutineContext().ensureActive()
+                        val result = withTimeoutOrNull(TIMEOUT_PER_BOOK_MS) {
+                            processBook(file)
+                        }
+                        result ?: ProcessResult.Skipped
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Log.e(TAG, "Error processing ${file.name}", e)
+                        ProcessResult.Error(null, Exception(e))
+                    } finally {
+                        semaphore.release()
                     }
-                    result ?: ProcessResult.Skipped
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    Log.e(TAG, "Error processing ${file.name}", e)
-                    ProcessResult.Error(null, Exception(e))
                 }
-            }
+            }.awaitAll()
         }
     }
 

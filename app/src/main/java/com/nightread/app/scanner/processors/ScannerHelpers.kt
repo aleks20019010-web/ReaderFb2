@@ -34,6 +34,9 @@ fun openBookInputStream(book: BookSource, context: Context): java.io.InputStream
 }
 
 suspend fun computeBookSha1(book: BookSource, context: Context): String {
+    if (!book.precomputedSha1.isNullOrBlank()) {
+        return book.precomputedSha1
+    }
     return withContext(Dispatchers.IO) {
         try {
             if (!book.realPath.isNullOrBlank()) {

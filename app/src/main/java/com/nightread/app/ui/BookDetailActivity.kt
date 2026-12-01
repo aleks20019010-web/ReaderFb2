@@ -11,7 +11,6 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.Toolbar
@@ -24,7 +23,6 @@ import coil.load
 import com.nightread.app.R
 import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.BookEntity
-import com.nightread.app.data.NoteEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,7 +60,6 @@ class BookDetailActivity : BaseActivity() {
     private var bookSha1: String? = null
     private var currentBook: BookEntity? = null
     private var isAnnotationExpanded = false
-    private var currentVibrantColor: Int? = null
     private var hasAnimatedCover = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -155,41 +152,6 @@ class BookDetailActivity : BaseActivity() {
         }
 
         setupClickListeners()
-        setupNotesTab()
-    }
-
-    private var notesJob: kotlinx.coroutines.Job? = null
-
-    private fun setupNotesTab() {}
-
-    private fun loadNotes(adapter: NoteAdapter, tvNoNotes: TextView, rvNotes: androidx.recyclerview.widget.RecyclerView) {
-        val sha1 = bookSha1 ?: return
-        notesJob?.cancel()
-        notesJob = lifecycleScope.launch {
-            val db = AppDatabase.getDatabase(this@BookDetailActivity)
-            db.noteDao().getNotesForBook(sha1).collect { notes ->
-                adapter.submitList(notes)
-                if (notes.isEmpty()) {
-                    tvNoNotes.visibility = View.VISIBLE
-                    rvNotes.visibility = View.GONE
-                } else {
-                    tvNoNotes.visibility = View.GONE
-                    rvNotes.visibility = View.VISIBLE
-                }
-            }
-        }
-    }
-
-    private fun shareNote(note: NoteEntity) {
-        val author = currentBook?.author ?: "Неизвестный автор"
-        val title = currentBook?.title ?: "Без названия"
-        val shareText = "«${note.selectedText.trim()}»\nЗаметка: ${note.noteText}\n— $author, «$title»"
-
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, shareText)
-        }
-        startActivity(Intent.createChooser(intent, "Поделиться заметкой"))
     }
 
     override fun onResume() {
@@ -824,7 +786,6 @@ class BookDetailActivity : BaseActivity() {
     private fun applyPaletteColors(palette: androidx.palette.graphics.Palette) {
         val defaultAccent = androidx.core.content.ContextCompat.getColor(this, R.color.accent)
         val vibrantColor = palette.getVibrantColor(palette.getLightVibrantColor(palette.getDominantColor(defaultAccent)))
-        currentVibrantColor = vibrantColor
         val darkMutedColor = palette.getDarkMutedColor(palette.getDarkVibrantColor(0xFF140C26.toInt()))
 
         val coordinatorLayout = findViewById<androidx.coordinatorlayout.widget.CoordinatorLayout>(R.id.coordinatorLayout)
@@ -871,289 +832,5 @@ class BookDetailActivity : BaseActivity() {
         val green = Color.green(color)
         val blue = Color.blue(color)
         return Color.argb(alpha, red, green, blue)
-    }
-
-    private var progressDialog: AlertDialog? = null
-
-    private fun showProgressDialog(message: String) {
-        val padding = dpToPx(24)
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(padding, padding, padding, padding)
-        }
-        val progressBar = ProgressBar(this).apply {
-            isIndeterminate = true
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                rightMargin = dpToPx(16)
-            }
-        }
-        val textView = TextView(this).apply {
-            text = message
-            textSize = 16f
-            setTextColor(Color.WHITE)
-        }
-        container.addView(progressBar)
-        container.addView(textView)
-
-        progressDialog = AlertDialog.Builder(this, R.style.Theme_NightRead_Dialog)
-            .setView(container)
-            .setCancelable(false)
-            .create()
-        progressDialog?.show()
-    }
-
-    private fun dismissProgressDialog() {
-        progressDialog?.dismiss()
-        progressDialog = null
-    }
-
-    private fun showActionMenu(anchorView: View, onShow: () -> Unit, onRegenerate: () -> Unit) {
-        val popup = androidx.appcompat.widget.PopupMenu(this, anchorView, android.view.Gravity.END, 0, R.style.Theme_NightRead_PopupMenu)
-        popup.menu.add(0, 1, 0, "Показать сохраненное")
-        popup.menu.add(0, 2, 1, "Перегенерировать через ИИ")
-
-        popup.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                1 -> onShow()
-                2 -> onRegenerate()
-            }
-            true
-        }
-        popup.show()
-    }
-
-    private fun copyToClipboard(label: String, text: String) {
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        val clip = android.content.ClipData.newPlainText(label, text)
-        clipboard.setPrimaryClip(clip)
-        CustomToast.show(this, "Текст скопирован в буфер обмена")
-    }
-
-    private fun shareText(title: String, text: String) {
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, title)
-            putExtra(Intent.EXTRA_TEXT, text)
-        }
-        startActivity(Intent.createChooser(intent, "Поделиться через"))
-    }
-
-    private fun showAiResultDialog(title: String, content: String) {
-        val scrollView = android.widget.ScrollView(this).apply {
-            val padding = dpToPx(20)
-            setPadding(padding, padding, padding, padding)
-        }
-        val textView = TextView(this).apply {
-            val accentColor = currentVibrantColor ?: Color.parseColor("#FFE3A8")
-            text = MarkdownRenderer.render(this@BookDetailActivity, content, accentColor)
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            setTextIsSelectable(true)
-            setLineSpacing(0f, 1.2f)
-        }
-        scrollView.addView(textView)
-
-        val dialog = AlertDialog.Builder(this, R.style.Theme_NightRead_Dialog)
-            .setTitle(title)
-            .setView(scrollView)
-            .setPositiveButton("ОК", null)
-            .setNegativeButton("Копировать") { _, _ ->
-                copyToClipboard(title, content)
-            }
-            .setNeutralButton("Поделиться") { _, _ ->
-                shareText(title, content)
-            }
-            .create()
-
-        dialog.setOnShowListener {
-            val accentStr = "#FFE3A8"
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(Color.parseColor(accentStr))
-            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(Color.parseColor(accentStr))
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(Color.parseColor(accentStr))
-        }
-        dialog.show()
-    }
-
-    private fun readZipContent(file: File): String {
-        try {
-            if (com.nightread.app.service.Fb3Parser.isFb3(file)) {
-                return com.nightread.app.service.Fb3Parser.parseFb3(file, file.nameWithoutExtension).content
-            }
-            java.io.FileInputStream(file).use { fis ->
-                java.util.zip.ZipInputStream(fis).use { zis ->
-                    var entry = zis.nextEntry
-                    while (entry != null) {
-                        val entryName = entry.name.lowercase()
-                        if (!entry.isDirectory && !entryName.startsWith("__macosx") && !entryName.contains(".ds_store")) {
-                            if (entryName.endsWith(".fb3")) {
-                                val bytes = zis.readBytes()
-                                return com.nightread.app.service.Fb3Parser.parseBytes(bytes, entryName.removeSuffix(".fb3")).content
-                            } else if (entryName.endsWith(".fb2")) {
-                                val parsed = com.nightread.app.service.Fb2Parser.parseFullFb2Stream(zis, entryName.removeSuffix(".fb2"))
-                                if (parsed.content.isNotBlank()) return parsed.content
-                            } else if (entryName.endsWith(".xml") || entryName.endsWith(".html") || entryName.endsWith(".htm")) {
-                                return decodeBytesToString(zis.readBytes())
-                            }
-                        }
-                        entry = zis.nextEntry
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.e("BookDetailActivity", "Error loading zip file content ${file.name}", e)
-        }
-        return ""
-    }
-
-    private fun decodeBytesToString(bytes: ByteArray): String {
-        try {
-            val headerSize = if (bytes.size > 1024) 1024 else bytes.size
-            val header = String(bytes, 0, headerSize, java.nio.charset.StandardCharsets.ISO_8859_1)
-            val match = """<\?xml[^>]*encoding=["']([^"']+)["']""".toRegex(RegexOption.IGNORE_CASE).find(header)
-            if (match != null) {
-                val encName = match.groupValues[1].trim()
-                try {
-                    return String(bytes, java.nio.charset.Charset.forName(encName))
-                } catch (_: Exception) {
-                }
-            }
-        } catch (_: Exception) {
-        }
-
-        try {
-            val utf8Decoder = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
-            utf8Decoder.onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-            val charBuffer = utf8Decoder.decode(java.nio.ByteBuffer.wrap(bytes))
-            return charBuffer.toString()
-        } catch (_: Exception) {
-            try {
-                return String(bytes, java.nio.charset.Charset.forName("Windows-1251"))
-            } catch (_: Exception) {
-                return String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1)
-            }
-        }
-    }
-}
-
-object MarkdownRenderer {
-    fun render(context: android.content.Context, source: String, accentColor: Int): android.text.Spanned {
-        val ssb = android.text.SpannableStringBuilder()
-        val lines = source.split("\n")
-
-        for ((index, rawLine) in lines.withIndex()) {
-            var line = rawLine
-            val isHeader3 = line.startsWith("### ")
-            val isHeader2 = line.startsWith("## ")
-            val isHeader1 = line.startsWith("# ")
-            val isBullet = line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ")
-
-            var headerLevel = 0
-            if (isHeader3) {
-                line = line.substring(4)
-                headerLevel = 3
-            } else if (isHeader2) {
-                line = line.substring(3)
-                headerLevel = 2
-            } else if (isHeader1) {
-                line = line.substring(2)
-                headerLevel = 1
-            } else if (isBullet) {
-                line = line.substring(2)
-            }
-
-            val startOfLine = ssb.length
-
-            if (isBullet) {
-                ssb.append("•  ")
-            }
-
-            var currentPos = 0
-            while (currentPos < line.length) {
-                val boldIdx = line.indexOf("**", currentPos)
-                val italicIdx = line.indexOf("*", currentPos)
-
-                if (boldIdx != -1 && (italicIdx == -1 || boldIdx <= italicIdx)) {
-                    if (boldIdx > currentPos) {
-                        ssb.append(line.substring(currentPos, boldIdx))
-                    }
-                    val boldEnd = line.indexOf("**", boldIdx + 2)
-                    if (boldEnd != -1) {
-                        val startSpan = ssb.length
-                        ssb.append(line.substring(boldIdx + 2, boldEnd))
-                        val endSpan = ssb.length
-                        ssb.setSpan(
-                            android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
-                            startSpan,
-                            endSpan,
-                            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
-                        currentPos = boldEnd + 2
-                    } else {
-                        ssb.append("**")
-                        currentPos = boldIdx + 2
-                    }
-                } else if (italicIdx != -1) {
-                    if (italicIdx > currentPos) {
-                        ssb.append(line.substring(currentPos, italicIdx))
-                    }
-                    val italicEnd = line.indexOf("*", italicIdx + 1)
-                    if (italicEnd != -1) {
-                        val startSpan = ssb.length
-                        ssb.append(line.substring(italicIdx + 1, italicEnd))
-                        val endSpan = ssb.length
-                        ssb.setSpan(
-                            android.text.style.StyleSpan(android.graphics.Typeface.ITALIC),
-                            startSpan,
-                            endSpan,
-                            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                        )
-                        currentPos = italicEnd + 1
-                    } else {
-                        ssb.append("*")
-                        currentPos = italicIdx + 1
-                    }
-                } else {
-                    ssb.append(line.substring(currentPos))
-                    break
-                }
-            }
-
-            val endOfLine = ssb.length
-
-            if (headerLevel > 0) {
-                val sizeMultiplier = when (headerLevel) {
-                    1 -> 1.35f
-                    2 -> 1.25f
-                    else -> 1.15f
-                }
-                ssb.setSpan(
-                    android.text.style.RelativeSizeSpan(sizeMultiplier),
-                    startOfLine,
-                    endOfLine,
-                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-                ssb.setSpan(
-                    android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
-                    startOfLine,
-                    endOfLine,
-                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-                ssb.setSpan(
-                    android.text.style.ForegroundColorSpan(accentColor),
-                    startOfLine,
-                    endOfLine,
-                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-            }
-
-            if (index < lines.size - 1) {
-                ssb.append("\n")
-            }
-        }
-        return ssb
     }
 }

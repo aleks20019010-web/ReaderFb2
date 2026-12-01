@@ -228,11 +228,12 @@ class YandexSyncFragment : Fragment() {
         val workManager = androidx.work.WorkManager.getInstance(context)
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                // Verify if the background sync job is actually active in WorkManager
-                val workInfos = withContext(Dispatchers.IO) {
-                    workManager.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
+                // Verify if any background sync job (manual or auto) is actually active in WorkManager
+                val isWorkerActive = withContext(Dispatchers.IO) {
+                    val manualInfos = workManager.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
+                    val autoInfos = workManager.getWorkInfosForUniqueWork("YandexAutoSyncWork").get()
+                    manualInfos.any { !it.state.isFinished } || autoInfos.any { !it.state.isFinished }
                 }
-                val isWorkerActive = workInfos.any { !it.state.isFinished }
                 if (!isWorkerActive) {
                     if (com.nightread.app.data.SyncSettingsManager.isSyncing(context) || com.nightread.app.data.YandexSyncState.state.value.isRunning) {
                         Log.w("SYNC_FRAGMENT_ERROR", "Sync state mismatch detected on screen load: isSyncing is true but background Worker is inactive. Resetting stale state.")
@@ -464,7 +465,10 @@ class YandexSyncFragment : Fragment() {
      */
     private fun cancelForegroundSync() {
         val context = requireContext()
-        androidx.work.WorkManager.getInstance(context).cancelUniqueWork("YandexSyncUniqueWork")
+        com.nightread.app.data.SyncCancellationManager.setCancelled(true)
+        val wm = androidx.work.WorkManager.getInstance(context)
+        wm.cancelUniqueWork("YandexSyncUniqueWork")
+        wm.cancelUniqueWork("YandexAutoSyncWork")
         CustomToast.show(context, "Запрос на отмену отправлен")
     }
 

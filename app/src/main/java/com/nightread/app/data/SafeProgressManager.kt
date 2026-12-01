@@ -225,6 +225,46 @@ class SafeProgressManager private constructor(context: Context) {
         }
     }
 
+    /**
+     * Обновляет все уровни кэша прогрессом, полученным из облака, сохраняя точную временную метку облака.
+     */
+    fun saveProgressWithTimestamp(
+        bookId: String,
+        pageIndex: Int,
+        totalPages: Int = 0,
+        textOffset: Int = 0,
+        timestamp: Long
+    ) {
+        if (bookId.isBlank()) return
+
+        val record = ReadingProgressRecord(
+            bookId = bookId,
+            pageIndex = pageIndex,
+            totalPages = totalPages,
+            timestamp = timestamp,
+            sourceName = "CloudSync",
+            textOffset = textOffset
+        )
+
+        memoryCache[bookId] = record
+        saveToPreferencesSync(record)
+        saveCheckpointFile(record)
+
+        try {
+            progressDao?.saveProgressSync(
+                ReadingProgressEntity(
+                    bookId = bookId,
+                    pageIndex = pageIndex,
+                    totalPages = totalPages,
+                    timestamp = timestamp,
+                    textOffset = textOffset
+                )
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Ошибка сохранения облачного прогресса в Room: ${e.message}")
+        }
+    }
+
     // =========================================================================
     // 2. ВОССТАНОВЛЕНИЕ ПРОГРЕССА (С ПРИОРИТЕТАМИ И СРАВНЕНИЕМ СВЕЖЕСТИ)
     // =========================================================================

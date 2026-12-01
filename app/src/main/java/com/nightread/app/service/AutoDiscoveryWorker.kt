@@ -1,13 +1,20 @@
 package com.nightread.app.service
 
 import android.content.Context
+import android.os.Build
+import android.provider.MediaStore
 import android.util.Log
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.nightread.app.data.AppDatabase
+import com.nightread.app.util.StoragePermissionHelper
 import java.util.concurrent.TimeUnit
 
 class AutoDiscoveryWorker(
@@ -16,71 +23,107 @@ class AutoDiscoveryWorker(
 ) : CoroutineWorker(context, workerParams) {
 
     override suspend fun doWork(): Result {
-        Log.d("AutoDiscoveryWorker", "Starting auto-discovery scan")
+        val isContentTrigger = inputData.getBoolean(KEY_RESCHEDULE_CONTENT_TRIGGER, false)
+        Log.d(TAG, "Starting background auto-discovery scan (contentTrigger=$isContentTrigger)")
         try {
+            if (!StoragePermissionHelper.hasStoragePermission(context)) {
+                Log.d(TAG, "Storage permission not granted, skipping background discovery")
+                return Result.success()
+            }
+
             val bookDao = AppDatabase.getDatabase(context).bookDao()
             val scanner = com.nightread.app.scanner.LibraryScanner.getInstance(context, bookDao)
             if (scanner.isScanning) {
-                Log.d("AutoDiscoveryWorker", "Scan already in progress, skipping periodic worker run")
+                Log.d(TAG, "Scan already in progress, skipping background worker run")
                 return Result.success()
             }
-            
-            val initialCount = try { bookDao.getBooksCount() } catch (e: Throwable) { 0 }
-            scanner.scanBooks().join()
-            val newCount = try { bookDao.getBooksCount() } catch (e: Throwable) { initialCount }
-            
+
+            val initialCount = try { bookDao.getBooksCount() } catch (_: Throwable) { 0 }
+            scanner.scanBooks(force = false, silent = true).join()
+            val newCount = try { bookDao.getBooksCount() } catch (_: Throwable) { initialCount }
+
             val added = newCount - initialCount
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                try {
-                    val msg = if (added > 0) {
-                        "Найдено новых книг: $added"
-                    } else {
-                        "Новых книг не найдено"
-                    }
-                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                } catch (e: Throwable) {}
-            }
-            
-            Log.d("AutoDiscoveryWorker", "Finished auto-discovery scan")
+            Log.d(TAG, "Finished background auto-discovery scan (added=$added)")
             return Result.success()
         } catch (e: Throwable) {
-            Log.e("AutoDiscoveryWorker", "Error in auto-discovery scan", e)
-            return Result.failure()
+            Log.e(TAG, "Error in auto-discovery scan", e)
+            return Result.retry()
+        } finally {
+            if (isContentTrigger) {
+                scheduleContentTriggered(context)
+            }
         }
-    }
-
-    private fun showNewBooksNotification(addedCount: Int) {
-        // Disabled as requested
     }
 
     companion object {
+        private const val TAG = "AutoDiscoveryWorker"
         private const val WORK_NAME = "AutoDiscoveryWorker"
+        private const val CONTENT_TRIGGER_WORK_NAME = "AutoDiscoveryContentTrigger"
+        private const val KEY_RESCHEDULE_CONTENT_TRIGGER = "reschedule_content_trigger"
 
+        /**
+         * Periodic background incremental scan every 1 hour (only imports new books).
+         */
         fun schedule(context: Context) {
-            val workRequest = PeriodicWorkRequestBuilder<AutoDiscoveryWorker>(
-                6, TimeUnit.HOURS
-            ).build()
+            try {
+                val workRequest = PeriodicWorkRequestBuilder<AutoDiscoveryWorker>(
+                    1, TimeUnit.HOURS
+                ).build()
 
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
-                workRequest
-            )
+                WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+                    WORK_NAME,
+                    ExistingPeriodicWorkPolicy.KEEP,
+                    workRequest
+                )
+            } catch (e: Throwable) {
+                Log.e(TAG, "Failed to schedule periodic auto-discovery", e)
+            }
+        }
+
+        /**
+         * Zero-battery Android MediaStore watcher: wakes up automatically in the background
+         * shortly after any new file is added to external storage (browser, Telegram, etc.).
+         */
+        fun scheduleContentTriggered(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+            try {
+                val constraints = Constraints.Builder()
+                    .addContentUriTrigger(MediaStore.Files.getContentUri("external"), true)
+                    .setTriggerContentUpdateDelay(4, TimeUnit.SECONDS)
+                    .setTriggerContentMaxDelay(15, TimeUnit.SECONDS)
+                    .build()
+
+                val workRequest = OneTimeWorkRequestBuilder<AutoDiscoveryWorker>()
+                    .setConstraints(constraints)
+                    .setInputData(workDataOf(KEY_RESCHEDULE_CONTENT_TRIGGER to true))
+                    .addTag(CONTENT_TRIGGER_WORK_NAME)
+                    .build()
+
+                WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                    CONTENT_TRIGGER_WORK_NAME,
+                    ExistingWorkPolicy.REPLACE,
+                    workRequest
+                )
+            } catch (e: Throwable) {
+                Log.e(TAG, "Failed to schedule content-triggered auto-discovery", e)
+            }
         }
 
         fun runOnce(context: Context) {
-            val workRequest = androidx.work.OneTimeWorkRequestBuilder<AutoDiscoveryWorker>()
+            val workRequest = OneTimeWorkRequestBuilder<AutoDiscoveryWorker>()
                 .addTag("AutoDiscoveryOnce")
                 .build()
-            WorkManager.getInstance(context).enqueueUniqueWork(
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
                 "AutoDiscoveryOnce",
-                androidx.work.ExistingWorkPolicy.REPLACE,
+                ExistingWorkPolicy.KEEP,
                 workRequest
             )
         }
 
         fun cancel(context: Context) {
-            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+            val wm = WorkManager.getInstance(context.applicationContext)
+            wm.cancelUniqueWork(WORK_NAME)
+            wm.cancelUniqueWork(CONTENT_TRIGGER_WORK_NAME)
         }
     }
 }

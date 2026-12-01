@@ -453,8 +453,13 @@ object YandexDiskManager {
                 }
             }
 
-            api.uploadFile(linkResponse.href, progressBody)
-            
+            val uploadResp = api.uploadFile(linkResponse.href, progressBody)
+            if (!uploadResp.isSuccessful) {
+                if (uploadResp.code() == 401) clearToken(context)
+                Log.e(TAG, "Error uploading book $cleanPath: HTTP ${uploadResp.code()}")
+                return@withContext false
+            }
+
             // Получаем метаданные загруженного файла для получения даты модификации
             val metaResponse = api.getResource(authHeader, cleanPath, limit = 1)
             val modified = metaResponse.modified ?: ""
@@ -516,10 +521,15 @@ object YandexDiskManager {
                 initDirectories(authHeader, syncFolder)
                 api.getUploadLink(authHeader, cleanPath)
             }
-            api.uploadFile(link.href, json.toByteArray(StandardCharsets.UTF_8).toRequestBody("application/json".toMediaType()))
+            val uploadResp = api.uploadFile(link.href, json.toByteArray(StandardCharsets.UTF_8).toRequestBody("application/json".toMediaType()))
+            if (!uploadResp.isSuccessful) {
+                if (uploadResp.code() == 401) clearToken(context)
+                throw java.io.IOException("Failed uploading progress for $sha1: HTTP ${uploadResp.code()}")
+            }
             Log.d(TAG, "Direct push progress for book $sha1 (key: $syncKey) successful.")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to push single progress to cloud", e)
+            throw e
         }
     }
 
@@ -558,14 +568,22 @@ object YandexDiskManager {
                                             sha1 = localBook.sha1,
                                             charOffset = cloudProgress.charOffset,
                                             pageIndex = cloudProgress.page,
-                                            totalChars = cloudProgress.totalChars,
+                                            totalChars = if (cloudProgress.totalChars > 0) cloudProgress.totalChars else localBook.totalCharacters,
                                             timestamp = cloudProgress.lastReadTime
                                         )
-                                        context.getSharedPreferences("book_prefs_${localBook.sha1}", Context.MODE_PRIVATE)
+                                        context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
                                             .edit()
                                             .putInt("book_page_${localBook.sha1}", cloudProgress.page)
                                             .putInt("book_char_offset_${localBook.sha1}", cloudProgress.charOffset)
+                                            .putLong("book_last_timestamp_${localBook.sha1}", cloudProgress.lastReadTime)
                                             .apply()
+                                        SafeProgressManager.getInstance(context).saveProgressWithTimestamp(
+                                            bookId = localBook.sha1,
+                                            pageIndex = cloudProgress.page,
+                                            totalPages = 0,
+                                            textOffset = cloudProgress.charOffset,
+                                            timestamp = cloudProgress.lastReadTime
+                                        )
                                         Log.d(TAG, "Downloaded cloud progress for ${localBook.title}: page=${cloudProgress.page}, offset=${cloudProgress.charOffset}")
                                     }
                                 }
@@ -581,19 +599,24 @@ object YandexDiskManager {
         }
     }
 
-    suspend fun pushSyncManifestToCloud(context: Context): Boolean = withContext(Dispatchers.IO) {
+    suspend fun pushSyncManifestToCloud(
+        context: Context,
+        existingCloudProgress: Map<String, BookProgressPayload> = emptyMap()
+    ): Boolean = withContext(Dispatchers.IO) {
         val syncFolder = getSyncFolder(context)
         val token = getToken(context) ?: return@withContext false
         val authHeader = "OAuth $token"
         try {
             val database = AppDatabase.getDatabase(context)
             val books = database.bookDao().getAllBooksSync()
-            val items = books.map { book ->
+            val mergedMap = LinkedHashMap<String, BookProgressPayload>(existingCloudProgress)
+            for (book in books) {
                 val fileName = book.filePath?.let { File(it).name } ?: "${book.title}.fb2"
                 val syncKey = SyncKeyHelper.getSyncKey(fileName, book.sha1)
+                if (syncKey.isEmpty()) continue
                 val totalChars = book.totalCharacters
                 val progress = if (totalChars > 0) (book.currentProgressChar.toLong() * 100 / totalChars).toInt().coerceIn(0, 100) else 0
-                BookProgressPayload(
+                val localPayload = BookProgressPayload(
                     sha1 = syncKey,
                     page = book.currentPageIndex,
                     charOffset = book.currentProgressChar,
@@ -601,7 +624,12 @@ object YandexDiskManager {
                     lastReadTime = book.lastReadTime,
                     totalChars = totalChars
                 )
+                val existing = mergedMap[syncKey]
+                if (existing == null || localPayload.lastReadTime >= existing.lastReadTime) {
+                    mergedMap[syncKey] = localPayload
+                }
             }
+            val items = mergedMap.values.toList()
             val manifest = SyncManifestPayload(version = 1, lastUpdated = System.currentTimeMillis(), items = items)
             val adapter = moshi.adapter(SyncManifestPayload::class.java)
             val json = adapter.toJson(manifest)
@@ -612,7 +640,12 @@ object YandexDiskManager {
                 initDirectories(authHeader, syncFolder)
                 api.getUploadLink(authHeader, cleanPath)
             }
-            api.uploadFile(link.href, json.toByteArray(StandardCharsets.UTF_8).toRequestBody("application/json".toMediaType()))
+            val uploadResp = api.uploadFile(link.href, json.toByteArray(StandardCharsets.UTF_8).toRequestBody("application/json".toMediaType()))
+            if (!uploadResp.isSuccessful) {
+                if (uploadResp.code() == 401) clearToken(context)
+                Log.e(TAG, "Failed to push sync manifest: HTTP ${uploadResp.code()}")
+                return@withContext false
+            }
             Log.d(TAG, "Sync manifest successfully pushed to cloud (${items.size} books).")
             true
         } catch (e: Exception) {

@@ -15,14 +15,10 @@ object SettingsManager {
     const val KEY_FONT_FAMILY = "font_family"
     const val KEY_FONT_WEIGHT = "font_weight"
     const val KEY_HYPHENATION_ENABLED = "hyphenation_enabled"
-    const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
     const val KEY_LINE_SPACING = "line_spacing"
     const val KEY_BRIGHTNESS = "brightness"
     const val KEY_PAGE_ANIMATION = "page_animation"
     const val KEY_READING_THEME = "reading_theme"
-
-
-    const val KEY_AUTO_DISCOVERY = "auto_discovery"
     const val KEY_APP_AUTO_THEME = "app_auto_theme"
     const val KEY_READER_AUTO_THEME = "reader_auto_theme"
     const val KEY_AUTO_THEME = "auto_theme"
@@ -37,17 +33,10 @@ object SettingsManager {
     const val KEY_SHAKE_TO_EXTEND_ENABLED = "shake_to_extend_enabled"
     const val KEY_LAST_READ_BOOK_SHA1 = "last_read_book_sha1"
     const val KEY_IS_READING = "is_currently_reading"
-    const val KEY_AI_ENABLED = "ai_enabled"
-    const val KEY_AI_MODEL_PATH = "ai_model_path"
-    const val KEY_AI_MODEL_ID = "ai_model_id"
-    const val KEY_AI_AUTO_LOAD = "ai_auto_load"
     const val KEY_SHOW_ALL_FORMATS = "show_all_formats"
     const val KEY_AUTO_SYNC = "auto_sync"
     const val KEY_AUTO_SYNC_INTERVAL_DAYS = "auto_sync_interval_days"
     const val KEY_AUTO_SYNC_START_TIME = "auto_sync_start_time"
-    const val KEY_AMBIENT_GLOW_ENABLED = "ambient_glow_enabled"
-    const val KEY_AMBIENT_GLOW_INTENSITY = "ambient_glow_intensity"
-    const val KEY_AMBIENT_GLOW_COLOR = "ambient_glow_color"
     const val KEY_HAPTIC_FEEDBACK_ENABLED = "haptic_feedback_enabled"
     const val KEY_LETTER_SPACING = "letter_spacing"
     const val KEY_WORD_SPACING = "word_spacing"
@@ -56,9 +45,6 @@ object SettingsManager {
     const val KEY_STATUS_BAR_ENABLED = "status_bar_enabled"
     const val KEY_DISTRACTION_FREE_MODE = "distraction_free_mode"
     const val KEY_SORT_OPTION = "library_sort_option"
-    const val KEY_TTS_SPEED = "tts_speed"
-    const val KEY_TTS_PITCH = "tts_pitch"
-    const val KEY_TTS_VOICE = "tts_voice_name"
 
     const val SORT_TITLE_ASC = "TITLE_ASC"
     const val SORT_TITLE_DESC = "TITLE_DESC"
@@ -88,8 +74,6 @@ object SettingsManager {
     private var cachedUserPreferredDayTheme: String? = null
     private var cachedUserPreferredNightTheme: String? = null
 
-    private var cachedOnboardingCompleted: Boolean? = null 
-    private var cachedAutoDiscovery: Boolean? = null
     private var cachedAppAutoTheme: Boolean? = null
     private var cachedReaderAutoTheme: Boolean? = null
     private var cachedAutoTheme: Boolean? = null
@@ -103,9 +87,6 @@ object SettingsManager {
     private var cachedSleepTimerDuration: Int? = null
     private var cachedShakeToExtendEnabled: Boolean? = null
     private var cachedShowAllFormats: Boolean? = null
-    private var cachedAmbientGlowEnabled: Boolean? = null
-    private var cachedAmbientGlowIntensity: Int? = null
-    private var cachedAmbientGlowColor: String? = null
     private var cachedHapticFeedbackEnabled: Boolean? = null
     private var cachedLetterSpacing: Float? = null
     private var cachedWordSpacing: Float? = null
@@ -123,20 +104,6 @@ object SettingsManager {
 
     fun notifyChanged() {
         _settingsChanged.tryEmit(Unit)
-    }
-
-    fun isAutoDiscoveryEnabled(context: Context): Boolean {
-        if (cachedAutoDiscovery == null) {
-            cachedAutoDiscovery = getPrefs(context).getBoolean(KEY_AUTO_DISCOVERY, true)
-        }
-        return cachedAutoDiscovery!!
-    }
-
-    fun setAutoDiscoveryEnabled(context: Context, enabled: Boolean) {
-        if (cachedAutoDiscovery == enabled) return
-        cachedAutoDiscovery = enabled
-        getPrefs(context).edit().putBoolean(KEY_AUTO_DISCOVERY, enabled).apply()
-        notifyChanged()
     }
 
     fun isAppAutoThemeEnabled(context: Context): Boolean {
@@ -421,54 +388,6 @@ object SettingsManager {
         notifyChanged()
     }
 
-    fun isOnboardingCompleted(context: Context): Boolean {
-        if (cachedOnboardingCompleted == null) {
-            cachedOnboardingCompleted = getPrefs(context).getBoolean(KEY_ONBOARDING_COMPLETED, false)
-        }
-        return cachedOnboardingCompleted!!
-    }
-
-    fun setOnboardingCompleted(context: Context, completed: Boolean) {
-        if (cachedOnboardingCompleted == completed) return
-        cachedOnboardingCompleted = completed
-        getPrefs(context).edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
-        notifyChanged()
-    }
-
-    fun isAiEnabled(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_AI_ENABLED, false)
-    }
-
-    fun setAiEnabled(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_AI_ENABLED, enabled).apply()
-        notifyChanged()
-    }
-
-    fun isAiAutoLoad(context: Context): Boolean {
-        return getPrefs(context).getBoolean(KEY_AI_AUTO_LOAD, true)
-    }
-
-    fun setAiAutoLoad(context: Context, enabled: Boolean) {
-        getPrefs(context).edit().putBoolean(KEY_AI_AUTO_LOAD, enabled).apply()
-        notifyChanged()
-    }
-
-    fun getAiModelPath(context: Context): String? {
-        return getPrefs(context).getString(KEY_AI_MODEL_PATH, null)
-    }
-
-    fun setAiModelPath(context: Context, path: String?) {
-        getPrefs(context).edit().putString(KEY_AI_MODEL_PATH, path).apply()
-    }
-
-    fun getAiModelId(context: Context): String? {
-        return getPrefs(context).getString(KEY_AI_MODEL_ID, null)
-    }
-
-    fun setAiModelId(context: Context, id: String?) {
-        getPrefs(context).edit().putString(KEY_AI_MODEL_ID, id).apply()
-    }
-
     fun getLastReadBookSha1(context: Context): String? {
         return getPrefs(context).getString(KEY_LAST_READ_BOOK_SHA1, null)
     }
@@ -610,48 +529,6 @@ object SettingsManager {
         }
     }
 
-    fun isAmbientGlowEnabled(context: Context): Boolean {
-        if (cachedAmbientGlowEnabled == null) {
-            cachedAmbientGlowEnabled = getPrefs(context).getBoolean(KEY_AMBIENT_GLOW_ENABLED, false)
-        }
-        return cachedAmbientGlowEnabled!!
-    }
-
-    fun setAmbientGlowEnabled(context: Context, enabled: Boolean) {
-        if (cachedAmbientGlowEnabled == enabled) return
-        cachedAmbientGlowEnabled = enabled
-        getPrefs(context).edit().putBoolean(KEY_AMBIENT_GLOW_ENABLED, enabled).apply()
-        notifyChanged()
-    }
-
-    fun getAmbientGlowIntensity(context: Context): Int {
-        if (cachedAmbientGlowIntensity == null) {
-            cachedAmbientGlowIntensity = getPrefs(context).getInt(KEY_AMBIENT_GLOW_INTENSITY, 40)
-        }
-        return cachedAmbientGlowIntensity!!
-    }
-
-    fun setAmbientGlowIntensity(context: Context, intensity: Int) {
-        if (cachedAmbientGlowIntensity == intensity) return
-        cachedAmbientGlowIntensity = intensity
-        getPrefs(context).edit().putInt(KEY_AMBIENT_GLOW_INTENSITY, intensity).apply()
-        notifyChanged()
-    }
-
-    fun getAmbientGlowColor(context: Context): String {
-        if (cachedAmbientGlowColor == null) {
-            cachedAmbientGlowColor = getPrefs(context).getString(KEY_AMBIENT_GLOW_COLOR, "amber") ?: "amber"
-        }
-        return cachedAmbientGlowColor!!
-    }
-
-    fun setAmbientGlowColor(context: Context, color: String) {
-        if (cachedAmbientGlowColor == color) return
-        cachedAmbientGlowColor = color
-        getPrefs(context).edit().putString(KEY_AMBIENT_GLOW_COLOR, color).apply()
-        notifyChanged()
-    }
-
     fun isHapticFeedbackEnabled(context: Context): Boolean {
         if (cachedHapticFeedbackEnabled == null) {
             cachedHapticFeedbackEnabled = getPrefs(context).getBoolean(KEY_HAPTIC_FEEDBACK_ENABLED, true)
@@ -776,33 +653,6 @@ object SettingsManager {
 
     fun setSortOption(context: Context, option: String) {
         getPrefs(context).edit().putString(KEY_SORT_OPTION, option).apply()
-        notifyChanged()
-    }
-
-    fun getTtsSpeed(context: Context): Float {
-        return getPrefs(context).getFloat(KEY_TTS_SPEED, 1.0f)
-    }
-
-    fun setTtsSpeed(context: Context, speed: Float) {
-        getPrefs(context).edit().putFloat(KEY_TTS_SPEED, speed).apply()
-        notifyChanged()
-    }
-
-    fun getTtsPitch(context: Context): Float {
-        return getPrefs(context).getFloat(KEY_TTS_PITCH, 1.0f)
-    }
-
-    fun setTtsPitch(context: Context, pitch: Float) {
-        getPrefs(context).edit().putFloat(KEY_TTS_PITCH, pitch).apply()
-        notifyChanged()
-    }
-
-    fun getTtsVoice(context: Context): String? {
-        return getPrefs(context).getString(KEY_TTS_VOICE, null)
-    }
-
-    fun setTtsVoice(context: Context, voiceName: String?) {
-        getPrefs(context).edit().putString(KEY_TTS_VOICE, voiceName).apply()
         notifyChanged()
     }
 

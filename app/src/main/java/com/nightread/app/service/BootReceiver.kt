@@ -11,6 +11,8 @@ class BootReceiver : BroadcastReceiver() {
             if (SettingsManager.isAutoSyncEnabled(context)) {
                 AutoSyncScheduler.scheduleAutoSync(context, forceReplace = false)
             }
+            AutoDiscoveryWorker.schedule(context)
+            AutoDiscoveryWorker.scheduleContentTriggered(context)
         }
     }
 }

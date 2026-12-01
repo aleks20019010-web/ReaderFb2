@@ -17,7 +17,6 @@
 -keep class com.nightread.app.data.**Entity { *; }
 -keep class com.nightread.app.data.**Dto { *; }
 -keep class com.nightread.app.data.**Dao { *; }
--keep class com.nightread.app.syncprogress.** { *; }
 -keep class * implements java.io.Serializable { *; }
 
 # =========================================================================
@@ -105,19 +104,5 @@
     public static final android.os.Parcelable$Creator *;
 }
 -keep class kotlin.Metadata { *; }
-
-# =========================================================================
-# LLAMA.CPP / AI LOCAL LLM RULES
-# =========================================================================
--keep class io.github.ljcamargo.** { *; }
--keep interface io.github.ljcamargo.** { *; }
-
-# Do not warn about missing references in the llama.cpp library
--dontwarn io.github.ljcamargo.**
-
-# Keep all native methods and their class definitions intact for JNI linking
--keepclasseswithmembernames class * {
-    native <methods>;
-}
 
 

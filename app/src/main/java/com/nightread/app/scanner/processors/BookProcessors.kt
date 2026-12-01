@@ -22,7 +22,8 @@ data class BookSource(
     val size: Long,
     val modified: Long,
     val mimeType: String? = null,
-    val realPath: String? = null
+    val realPath: String? = null,
+    val precomputedSha1: String? = null
 )
 
 interface BookProcessor {
@@ -129,23 +130,34 @@ class EpubProcessor : BookProcessor {
         return try {
             val sha1 = computeBookSha1(book, context)
             
-            val meta = withContext(Dispatchers.Default) {
+            val realFile = book.realPath?.let { File(it) }?.takeIf { it.exists() && it.canRead() }
+            val meta = withContext(Dispatchers.IO) {
                 try {
-                    EpubIdentifierHelper.getEpubMetadata { openBookInputStream(book, context) }
+                    if (realFile != null) {
+                        EpubIdentifierHelper.getEpubMetadata(realFile)
+                    } else {
+                        EpubIdentifierHelper.getEpubMetadata { openBookInputStream(book, context) }
+                    }
                 } catch (e: Throwable) {
                     null
                 }
             } ?: return null
             
-            val savedCover = try {
-                EpubIdentifierHelper.extractAndSaveEpubCover(
-                    { openBookInputStream(book, context) },
-                    meta.coverPath,
-                    sha1,
-                    context
-                )
-            } catch (e: Throwable) {
-                null
+            val savedCover = withContext(Dispatchers.IO) {
+                try {
+                    if (realFile != null) {
+                        EpubIdentifierHelper.extractAndSaveEpubCover(realFile, meta.coverPath, sha1, context)
+                    } else {
+                        EpubIdentifierHelper.extractAndSaveEpubCover(
+                            { openBookInputStream(book, context) },
+                            meta.coverPath,
+                            sha1,
+                            context
+                        )
+                    }
+                } catch (e: Throwable) {
+                    null
+                }
             }
             
             BookEntity(
@@ -320,12 +332,11 @@ class ZipProcessor : BookProcessor {
     override suspend fun process(book: BookSource, context: Context): BookEntity? {
         var tempFile: File? = null
         return try {
-            val sha1 = computeBookSha1(book, context)
-
             var innerName: String? = null
             var innerExt: String? = null
             var isDirectEpub = false
             var isDirectFb3 = false
+            var streamedInnerSha1: String? = null
 
             withContext(Dispatchers.IO) {
                 try {
@@ -344,15 +355,23 @@ class ZipProcessor : BookProcessor {
                                         innerExt = norm.substringAfterLast('.', "")
                                         val tFile = File.createTempFile("inner_book_", ".$innerExt", context.cacheDir)
                                         tempFile = tFile
+                                        val digest = java.security.MessageDigest.getInstance("SHA-1")
+                                        var hitLimit = false
                                         tFile.outputStream().buffered().use { fos ->
                                             val buffer = ByteArray(16384)
                                             var count = zis.read(buffer)
                                             var written = 0L
                                             while (count != -1 && written < MAX_INNER_EXTRACT_BYTES) {
                                                 fos.write(buffer, 0, count)
+                                                digest.update(buffer, 0, count)
                                                 written += count
                                                 count = zis.read(buffer)
                                             }
+                                            if (count != -1) hitLimit = true
+                                        }
+                                        // Only use streamed SHA-1 for FB2/FB3 (matches Sha1Helper.computeSha1FromContent)
+                                        if (!hitLimit && (innerExt == "fb2" || innerExt == "fb3")) {
+                                            streamedInnerSha1 = digest.digest().joinToString("") { "%02x".format(it) }
                                         }
                                         break
                                     }
@@ -380,12 +399,15 @@ class ZipProcessor : BookProcessor {
                 return null
             }
 
+            val sha1 = streamedInnerSha1 ?: computeBookSha1(book, context)
+
             val innerBookSource = BookSource(
                 uri = Uri.fromFile(validTempFile),
                 name = innerName!!,
                 size = validTempFile.length(),
                 modified = book.modified,
-                realPath = validTempFile.absolutePath
+                realPath = validTempFile.absolutePath,
+                precomputedSha1 = sha1
             )
 
             val processor = when (innerExt) {

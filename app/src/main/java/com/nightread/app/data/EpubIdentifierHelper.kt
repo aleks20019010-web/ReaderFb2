@@ -80,7 +80,68 @@ object EpubIdentifierHelper {
     }
 
     fun getEpubMetadata(file: File): EpubMetadata? {
-        return getEpubMetadataImpl({ file.inputStream() })
+        if (!file.exists() || !file.isFile || !file.canRead()) return null
+        val fastResult = try {
+            getEpubMetadataFromZipFile(file)
+        } catch (_: Throwable) {
+            null
+        }
+        return fastResult ?: getEpubMetadataImpl({ file.inputStream() })
+    }
+
+    private fun readZipEntryBounded(input: InputStream, maxBytes: Int): ByteArray {
+        val buffer = ByteArrayOutputStream()
+        val data = ByteArray(8192)
+        var nRead: Int
+        var totalRead = 0
+        while (input.read(data, 0, data.size).also { nRead = it } != -1 && totalRead < maxBytes) {
+            buffer.write(data, 0, nRead)
+            totalRead += nRead
+        }
+        return buffer.toByteArray()
+    }
+
+    private fun getEpubMetadataFromZipFile(file: File): EpubMetadata? {
+        java.util.zip.ZipFile(file).use { zf ->
+            var opfPath: String? = null
+            var opfEntry: java.util.zip.ZipEntry? = null
+            val entries = zf.entries()
+            val entryByCleanName = HashMap<String, java.util.zip.ZipEntry>()
+            var fallbackOpfEntry: java.util.zip.ZipEntry? = null
+
+            while (entries.hasMoreElements()) {
+                val e = entries.nextElement()
+                if (e.isDirectory) continue
+                val norm = cleanZipPath(e.name)
+                entryByCleanName[norm] = e
+                if (fallbackOpfEntry == null && norm.endsWith(".opf")) {
+                    fallbackOpfEntry = e
+                }
+            }
+
+            val containerEntry = entryByCleanName["meta-inf/container.xml"]
+            if (containerEntry != null) {
+                val content = zf.getInputStream(containerEntry).use { readZipEntryBounded(it, 64 * 1024) }
+                val strContent = content.toString(Charsets.UTF_8)
+                val match = Regex("<rootfile\\s+[^>]*full-path\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(strContent)
+                opfPath = match?.groupValues?.get(1)
+            }
+
+            if (opfPath != null) {
+                val decodedOpf = try { java.net.URLDecoder.decode(opfPath, "UTF-8") } catch (_: Exception) { opfPath }
+                opfEntry = entryByCleanName[cleanZipPath(decodedOpf)] ?: entryByCleanName[cleanZipPath(opfPath)]
+            }
+            if (opfEntry == null) {
+                opfEntry = fallbackOpfEntry
+                opfPath = opfEntry?.name
+            }
+            if (opfEntry == null || opfPath == null) return null
+
+            val opfBytes = zf.getInputStream(opfEntry).use { readZipEntryBounded(it, 512 * 1024) }
+            val normalizedOpfPath = cleanZipPath(try { java.net.URLDecoder.decode(opfPath, "UTF-8") } catch (_: Exception) { opfPath })
+            val opfDir = if (normalizedOpfPath.contains("/")) normalizedOpfPath.substringBeforeLast("/") else ""
+            return parseOpfContent(opfBytes.toString(Charsets.UTF_8), opfDir)
+        }
     }
 
     private fun getEpubMetadataImpl(createInputStream: () -> InputStream?): EpubMetadata? {
@@ -88,7 +149,6 @@ object EpubIdentifierHelper {
             var opfPath: String? = null
             var opfContent: String? = null
             val zipFiles = mutableMapOf<String, ByteArray>()
-            var coverPath: String? = null
 
             val inStream = try { createInputStream()?.buffered() } catch (e: Throwable) { null } ?: return null
             ZipInputStream(inStream).use { zip ->
@@ -96,17 +156,8 @@ object EpubIdentifierHelper {
                 while (entry != null) {
                     val normalizedName = cleanZipPath(entry.name)
                     val ext = normalizedName.substringAfterLast(".", "").lowercase()
-                    if (ext == "opf" || ext == "xml" || normalizedName.contains("meta-inf") ||
-                        normalizedName.contains("annotation") || normalizedName.contains("description")) {
-                        val buffer = ByteArrayOutputStream()
-                        val data = ByteArray(8192)
-                        var nRead: Int
-                        var totalRead = 0
-                        while (zip.read(data, 0, data.size).also { nRead = it } != -1 && totalRead < 512 * 1024) {
-                            buffer.write(data, 0, nRead)
-                            totalRead += nRead
-                        }
-                        val content = buffer.toByteArray()
+                    if (ext == "opf" || normalizedName == "meta-inf/container.xml") {
+                        val content = readZipEntryBounded(zip, 512 * 1024)
                         if (normalizedName == "meta-inf/container.xml") {
                             val strContent = content.toString(Charsets.UTF_8)
                             val match = Regex("<rootfile\\s+[^>]*full-path\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(strContent)
@@ -131,6 +182,18 @@ object EpubIdentifierHelper {
                     ?: zipFiles.values.firstOrNull { it.isNotEmpty() && (it.size > 50) && String(it.take(100).toByteArray()).contains("<package", ignoreCase = true) }?.toString(Charsets.UTF_8)
 
                 if (opfContent != null) {
+                    return parseOpfContent(opfContent, opfDir)
+                }
+            }
+            null
+        } catch (e: Throwable) {
+            Log.e(TAG, "Error getting EPUB metadata", e)
+            null
+        }
+    }
+
+    private fun parseOpfContent(opfContent: String, opfDir: String): EpubMetadata {
+        var coverPath: String? = null
                     val idMatch = Regex("<(?:\\w+:)?identifier[^>]*>([^<]+)</(?:\\w+:)?identifier>", RegexOption.IGNORE_CASE).find(opfContent)
                     val titleMatch = Regex("<(?:\\w+:)?title[^>]*>([^<]+)</(?:\\w+:)?title>", RegexOption.IGNORE_CASE).find(opfContent)
                     val authorMatch = Regex("<(?:\\w+:)?creator[^>]*>([^<]+)</(?:\\w+:)?creator>", RegexOption.IGNORE_CASE).find(opfContent)
@@ -254,22 +317,15 @@ object EpubIdentifierHelper {
 
                     val identifier = idMatch?.groupValues?.get(1)?.trim() ?: UUID.randomUUID().toString()
 
-                    return EpubMetadata(
-                        identifier = identifier,
-                        title = titleText,
-                        author = authorText,
-                        content = "",
-                        coverPath = coverPath,
-                        description = descriptionText,
-                        opfDir = opfDir
-                    )
-                }
-            }
-            null
-        } catch (e: Throwable) {
-            Log.e(TAG, "Error getting EPUB metadata", e)
-            null
-        }
+        return EpubMetadata(
+            identifier = identifier,
+            title = titleText,
+            author = authorText,
+            content = "",
+            coverPath = coverPath,
+            description = descriptionText,
+            opfDir = opfDir
+        )
     }
 
     fun unzip(zipFile: File, targetDirectory: File) {
@@ -317,6 +373,6 @@ object EpubIdentifierHelper {
     }
 
     fun extractAndSaveEpubCover(file: File, coverPath: String?, sha1: String, context: Context): String? {
-        return EpubCoverExtractor.extractAndSaveEpubCover({ file.inputStream() }, coverPath, sha1, context)
+        return EpubCoverExtractor.extractAndSaveEpubCover(file, coverPath, sha1, context)
     }
 }

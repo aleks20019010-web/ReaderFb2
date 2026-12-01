@@ -2,14 +2,6 @@ package com.nightread.app.ui.customlayout
 
 import android.content.Context
 import android.util.Log
-import androidx.compose.ui.text.AnnotatedString
-
-data class ReaderWebViewPage(
-    val pageIndex: Int,
-    val startOffset: Int,
-    val endOffset: Int,
-    val htmlContent: String
-)
 
 object ReaderWebViewEngine {
     private const val TAG = "ReaderWebViewEngine"
@@ -53,19 +45,5 @@ object ReaderWebViewEngine {
             isHyphenationEnabled = isHyphenationEnabled,
             initialTargetOffset = initialTargetOffset
         )
-    }
-
-    fun findOffsetForPage(pages: List<ReaderWebViewPage>, pageIndex: Int): Int {
-        return if (pageIndex in pages.indices) pages[pageIndex].startOffset else 0
-    }
-
-    fun findPageForOffset(pages: List<ReaderWebViewPage>, targetOffset: Int): Int {
-        for (i in pages.indices) {
-            val page = pages[i]
-            if (targetOffset >= page.startOffset && targetOffset <= page.endOffset) {
-                return i
-            }
-        }
-        return 0
     }
 }

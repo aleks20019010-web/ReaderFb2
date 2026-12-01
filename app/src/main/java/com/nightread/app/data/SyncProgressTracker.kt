@@ -125,9 +125,8 @@ class SyncProgressTracker(private val context: Context) {
 
     private fun updateYandexSyncState(stageName: String, total: Int, completed: Int, msg: String) {
         val uiStage = when (stageName) {
-            "Получение списка файлов" -> YandexSyncState.Stage.SCANNING
+            "Получение списка файлов", "Анализ файлов", "Вычисление SHA-1" -> YandexSyncState.Stage.SCANNING
             "Загрузка временных файлов" -> YandexSyncState.Stage.DOWNLOADING
-            "Вычисление SHA-1" -> YandexSyncState.Stage.SCANNING
             "Сравнение с библиотекой" -> YandexSyncState.Stage.PREPARING
             "Загрузка на диск" -> YandexSyncState.Stage.UPLOADING
             "Скачивание с диска" -> YandexSyncState.Stage.DOWNLOADING
