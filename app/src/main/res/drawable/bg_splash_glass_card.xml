@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Deep dark glassmorphism gradient -->
+    <gradient
+        android:angle="135"
+        android:startColor="#B3111827"
+        android:centerColor="#990B101E"
+        android:endColor="#CC030712"
+        android:type="linear" />
+    
+    <!-- Smooth elegant rounded corners -->
+    <corners android:radius="24dp" />
+</shape>

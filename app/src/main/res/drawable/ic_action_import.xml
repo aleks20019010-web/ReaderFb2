@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+
+    <!-- Shadow -->
+    <path
+        android:pathData="M3,27 L29,27 C29.5,27 30,27.5 30,28.5 C30,29.5 29.5,30 29,30 L3,30 C2.5,30 2,29.5 2,28.5 C2,27.5 2.5,27 3,27 Z"
+        android:fillColor="#25000000" />
+
+    <!-- 3D Folder Tray (Indigo / Blue Gradient) -->
+    <path
+        android:pathData="M4,17 L4,24 C4,25.7 5.3,27 7,27 L25,27 C26.7,27 28,25.7 28,24 L28,17 L24,17 L22,20 L10,20 L8,17 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="4" android:startY="17" android:endX="28" android:endY="27">
+                <item android:offset="0.0" android:color="#FF3F51B5" />
+                <item android:offset="1.0" android:color="#FF1A237E" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Tray Front Lip Bevel -->
+    <path
+        android:pathData="M8,17 L10,20 L22,20 L24,17 Z"
+        android:fillColor="#30FFFFFF" />
+
+    <!-- Volumetric Downward Arrow (Emerald Green 3D Gradient) -->
+    <path
+        android:pathData="M13,3 L19,3 L19,13 L23,13 L16,21 L9,13 L13,13 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="9" android:startY="3" android:endX="23" android:endY="21">
+                <item android:offset="0.0" android:color="#FF66BB6A" />
+                <item android:offset="1.0" android:color="#FF1B5E20" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Arrow Highlight -->
+    <path
+        android:pathData="M13,3 L16,3 L16,21 L9,13 L13,13 Z"
+        android:fillColor="#30FFFFFF" />
+</vector>

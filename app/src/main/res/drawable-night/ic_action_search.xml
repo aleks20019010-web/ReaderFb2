@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="28dp"
+    android:height="28dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+
+    <!-- Glow -->
+    <path
+        android:pathData="M18,28 L28,28 C28.5,28 29,28.5 29,29 C29,29.5 28.5,30 28,30 L18,30 C17.5,30 17,29.5 17,29 C17,28.5 17.5,28 18,28 Z"
+        android:fillColor="#5018FFFF" />
+
+    <!-- Handle (Neon Magenta Cylinder) -->
+    <path
+        android:pathData="M17.5,17.5 L27,27 L25,29 L15.5,19.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="15" android:startY="17" android:endX="27" android:endY="29">
+                <item android:offset="0.0" android:color="#FFFF4081" />
+                <item android:offset="1.0" android:color="#FFC2185B" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Outer Rim (Neon Purple / Cyan Electric Ring) -->
+    <path
+        android:pathData="M13,3 C18.5,3 23,7.5 23,13 C23,18.5 18.5,23 13,23 C7.5,23 3,18.5 3,13 C3,7.5 7.5,3 13,3 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="3" android:startY="3" android:endX="23" android:endY="23">
+                <item android:offset="0.0" android:color="#FF7C4DFF" />
+                <item android:offset="1.0" android:color="#FF304FFE" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Translucent Lens Inner (Neon Cyan Glow) -->
+    <path
+        android:pathData="M13,6 C16.9,6 20,9.1 20,13 C20,16.9 16.9,20 13,20 C9.1,20 6,16.9 6,13 C6,9.1 9.1,6 13,6 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="6" android:startY="6" android:endX="20" android:endY="20">
+                <item android:offset="0.0" android:color="#FF84FFFF" />
+                <item android:offset="1.0" android:color="#FF00B0FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Reflection Arc -->
+    <path
+        android:pathData="M8,9 C10,7 13,6.5 15,7 C12,7 9,8.5 8,9 Z"
+        android:fillColor="#FFFFFFFF" />
+</vector>

@@ -1,0 +1,734 @@
+package com.nightread.app.data
+
+import android.content.Context
+import android.util.Log
+import com.nightread.app.service.NewCoverExtractor
+import com.nightread.app.service.Fb2Parser
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import okio.buffer
+import retrofit2.Retrofit
+import retrofit2.converter.moshi.MoshiConverterFactory
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.util.concurrent.TimeUnit
+
+object YandexDiskManager {
+
+
+    suspend fun getFolders(context: Context, path: String = "/"): List<ResourceItem> {
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val token = getToken(context) ?: return@withContext emptyList()
+            val authHeader = "OAuth $token"
+            val cleanPath = normalizePath(path)
+            Log.d(TAG, "getFolders: Requesting path='$cleanPath'. Prefix 'disk:' removed.")
+            
+            val maskedToken = if (token.length > 8) "${token.take(4)}...${token.takeLast(4)}" else "***"
+            Log.d(TAG, "getFolders Auth Header: 'OAuth $maskedToken' (Length: ${token.length})")
+
+            try {
+                val response = api.getResource(authHeader, cleanPath, limit = 500)
+                Log.d(TAG, "getFolders API Response: Code 200 (Success) for path='$cleanPath'")
+                response.embedded?.items?.filter { it.type == "dir" } ?: emptyList()
+            } catch (e: retrofit2.HttpException) {
+                val code = e.code()
+                val errorBody = e.response()?.errorBody()?.string()
+                Log.e(TAG, "getFolders API Error: Code $code, Message: ${e.message()}, Body: $errorBody")
+                if (code == 401) {
+                    Log.e(TAG, "Token expired/invalid. Clearing token.")
+                    clearToken(context)
+                }
+                emptyList()
+            } catch (e: Exception) {
+                Log.e(TAG, "getFolders Connection/Parsing Error: ${e.message}", e)
+                emptyList()
+            }
+        }
+    }
+
+    fun normalizePath(path: String): String {
+        var p = path.trim()
+        if (p.startsWith("disk:")) {
+            p = p.substringAfter("disk:")
+        }
+        if (p.isEmpty()) return "/"
+        if (!p.startsWith("/")) {
+            p = "/$p"
+        }
+        while (p.endsWith("/") && p != "/") {
+            p = p.substring(0, p.length - 1)
+        }
+        Log.d(TAG, "normalizePath: input='$path' -> normalized='$p'")
+        return p
+    }
+
+    fun getSyncFolder(context: Context): String {
+        val syncPrefs = com.nightread.app.core.preferences.SyncPreferences(context)
+        return normalizePath(syncPrefs.syncFolder)
+    }
+
+    fun setSyncFolder(context: Context, folder: String) {
+        val syncPrefs = com.nightread.app.core.preferences.SyncPreferences(context)
+        syncPrefs.syncFolder = normalizePath(folder)
+    }
+
+    private const val TAG = "YandexDiskManager"
+    private const val PREFS_NAME = "yandex_prefs"
+    private const val KEY_TOKEN = "oauth_token"
+    private const val BASE_URL = "https://cloud-api.yandex.net/"
+
+    // Placeholder Client ID for Yandex OAuth. Users can replace this with their own.
+    const val CLIENT_ID = "bfdea73d1e6242ba826f15d9d0374005"
+
+    val moshi = Moshi.Builder()
+        .add(KotlinJsonAdapterFactory())
+        .build()
+
+    private val okHttpClient = OkHttpClient.Builder()
+        .connectionPool(okhttp3.ConnectionPool(10, 5, TimeUnit.MINUTES))
+        .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    val api: YandexDiskApi by lazy {
+        Retrofit.Builder()
+            .baseUrl(BASE_URL)
+            .client(okHttpClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(YandexDiskApi::class.java)
+    }
+
+    /**
+     * Helper to compute SHA-1 of the FB2 content (unzipped if necessary)
+     */
+    fun computeSha1FromContent(file: File): String? {
+        return Sha1Helper.computeSha1FromContent(file)
+    }
+
+    /**
+     * Checks if user has authorized Yandex Disk
+     */
+    fun isAuthorized(context: Context): Boolean {
+        return !getToken(context).isNullOrBlank()
+    }
+
+    /**
+     * Gets the stored OAuth Token
+     */
+    fun getToken(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_TOKEN, null)
+    }
+
+    /**
+     * Saves the Yandex Disk OAuth Token
+     */
+    fun saveToken(context: Context, token: String) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_TOKEN, token).apply()
+        Log.d(TAG, "Yandex Disk OAuth Token saved successfully.")
+    }
+
+    /**
+     * Clears Yandex Disk authorization
+     */
+    fun clearToken(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().remove(KEY_TOKEN).apply()
+        Log.d(TAG, "Yandex Disk OAuth Token cleared.")
+    }
+
+    /**
+     * Fetches general disk info from Yandex Disk API
+     */
+    suspend fun getDiskInfo(context: Context): DiskInfoResponse = withContext(Dispatchers.IO) {
+        val token = getToken(context) ?: throw IllegalStateException("Not authorized")
+        try {
+            api.getDiskInfo("OAuth $token")
+        } catch (e: retrofit2.HttpException) {
+            if (e.code() == 401) {
+                Log.e("AUTH_ERROR", "getDiskInfo: Token is invalid/expired. Clearing token.")
+                clearToken(context)
+            }
+            throw e
+        } catch (e: Exception) {
+            Log.e("AUTH_ERROR", "getDiskInfo: API call failed.", e)
+            throw e
+        }
+    }
+
+    /**
+     * Проверяет токен перед сохранением, запрашивая информацию о диске.
+     * Возвращает true, если токен валидный и подключение успешно.
+     * При ошибке логирует её и возвращает false.
+     */
+    suspend fun connect(context: Context, token: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val authHeader = "OAuth $token"
+            Log.d("AUTH_ERROR", "connect: Validating received token...")
+            api.getDiskInfo(authHeader)
+            saveToken(context, token)
+            Log.d("AUTH_ERROR", "connect: Token successfully validated and saved.")
+            true
+        } catch (e: Exception) {
+            Log.e("AUTH_ERROR", "connect: Validation failed for token. Token NOT saved.", e)
+            false
+        }
+    }
+
+    /**
+     * Creates folders on Yandex Disk if they don't already exist
+     */
+    private suspend fun initDirectories(authHeader: String, syncFolder: String) {
+        val progressFolder = "$syncFolder/Progress"
+        val paths = listOf(syncFolder, progressFolder)
+        for (path in paths) {
+            try {
+                api.createDirectory(authHeader, path)
+                Log.d(TAG, "Directory created or verified: $path")
+            } catch (e: Exception) {
+                Log.d(TAG, "Directory already exists or could not be created: $path. Error: ${e.message}")
+            }
+        }
+    }
+
+    suspend fun resolveCaseInsensitivePath(context: Context, path: String): String {
+        val token = getToken(context) ?: return path
+        val authHeader = "OAuth $token"
+        
+        val cleanPath = normalizePath(path)
+        Log.d(TAG, "resolveCaseInsensitivePath: input='$path' -> cleanPath='$cleanPath'")
+        if (checkPathExists(authHeader, cleanPath)) {
+            Log.d(TAG, "resolveCaseInsensitivePath: Path '$cleanPath' exists as-is.")
+            return cleanPath
+        }
+        
+        Log.d(TAG, "resolveCaseInsensitivePath: Path '$cleanPath' does not exist as-is. Resolving case-insensitively.")
+        val parts = cleanPath.split("/").filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return "/"
+        
+        var currentPath = "/"
+        for (part in parts) {
+            try {
+                Log.d(TAG, "resolveCaseInsensitivePath: Resolving part '$part' in currentPath='$currentPath'")
+                val response = api.getResource(
+                    token = authHeader,
+                    path = currentPath,
+                    limit = 500,
+                    fields = "_embedded.items.name,_embedded.items.type,_embedded.items.path"
+                )
+                Log.d(TAG, "resolveCaseInsensitivePath API Response: Code 200 (OK)")
+                val dirs = response.embedded?.items?.filter { it.type == "dir" } ?: emptyList()
+                val matchingDir = dirs.find { it.name.equals(part, ignoreCase = true) }
+                if (matchingDir != null) {
+                    val rawMatchingPath = matchingDir.path ?: "$currentPath/${matchingDir.name}"
+                    currentPath = normalizePath(rawMatchingPath)
+                } else {
+                    currentPath = if (currentPath == "/") "/$part" else "$currentPath/$part"
+                }
+            } catch (e: retrofit2.HttpException) {
+                Log.e(TAG, "resolveCaseInsensitivePath API Error: Code ${e.code()}, Body: ${e.response()?.errorBody()?.string()}")
+                if (e.code() == 401) {
+                    clearToken(context)
+                }
+                currentPath = if (currentPath == "/") "/$part" else "$currentPath/$part"
+            } catch (e: Exception) {
+                Log.e(TAG, "resolveCaseInsensitivePath Error resolving path part: $part in $currentPath", e)
+                currentPath = if (currentPath == "/") "/$part" else "$currentPath/$part"
+            }
+        }
+        val finalPath = normalizePath(currentPath)
+        Log.d(TAG, "resolveCaseInsensitivePath: Resolved path from '$path' to '$finalPath'")
+        return finalPath
+    }
+
+    private suspend fun checkPathExists(authHeader: String, path: String): Boolean {
+        val cleanPath = normalizePath(path)
+        return try {
+            Log.d(TAG, "checkPathExists: Checking cleanPath='$cleanPath'")
+            api.getResource(authHeader, cleanPath, limit = 1, fields = "type")
+            Log.d(TAG, "checkPathExists: Path '$cleanPath' exists (Code 200)")
+            true
+        } catch (e: Exception) {
+            Log.d(TAG, "checkPathExists: Path '$cleanPath' does not exist or failed: ${e.message}")
+            false
+        }
+    }
+
+    private suspend fun <T> retryWithDelay(
+        maxAttempts: Int = 3,
+        initialDelayMs: Long = 1000,
+        backoffFactor: Double = 2.0,
+        block: suspend () -> T
+    ): T {
+        var currentDelay = initialDelayMs
+        var lastException: Throwable? = null
+        for (attempt in 1..maxAttempts) {
+            try {
+                return block()
+            } catch (e: Exception) {
+                lastException = e
+                Log.w(TAG, "Attempt $attempt failed: ${e.message}. Retrying in ${currentDelay}ms...")
+                if (attempt < maxAttempts) {
+                    kotlinx.coroutines.delay(currentDelay)
+                    currentDelay = (currentDelay * backoffFactor).toLong()
+                }
+            }
+        }
+        throw lastException ?: Exception("Unknown error in retry")
+    }
+
+    suspend fun getAllFilesFromFolder(
+        context: Context?,
+        authHeader: String,
+        path: String,
+        onProgress: ((String) -> Unit)? = null
+    ): List<ResourceItem> {
+        val items = mutableListOf<ResourceItem>()
+        var nextUrl: String? = null
+        var offset = 0
+        val limit = 100 // Safe, standard limit that Yandex definitely supports
+        var hasMore = true
+        var page = 1
+
+        val cleanPath = normalizePath(path)
+        Log.d(TAG, "getAllFilesFromFolder: Starting listing for path='$cleanPath'. Prefix 'disk:' removed.")
+
+        while (hasMore) {
+            val response: ResourceResponse? = try {
+                retryWithDelay(maxAttempts = 3, initialDelayMs = 1500) {
+                    if (!nextUrl.isNullOrBlank()) {
+                        Log.d(TAG, "getAllFilesFromFolder: Fetching page $page via _links.next: $nextUrl")
+                        api.getResourcesByUrl(authHeader, nextUrl!!)
+                    } else {
+                        Log.d(TAG, "getAllFilesFromFolder: Fetching page $page via path: $cleanPath, limit=$limit, offset=$offset")
+                        api.getResource(authHeader, cleanPath, limit = limit, offset = offset)
+                    }
+                }
+            } catch (e: retrofit2.HttpException) {
+                val code = e.code()
+                val errorBody = e.response()?.errorBody()?.string()
+                Log.e(TAG, "getAllFilesFromFolder HTTP Error: Code $code, Body: $errorBody", e)
+                if (code == 401 && context != null) {
+                    Log.e(TAG, "getAllFilesFromFolder: Token expired/invalid. Clearing token.")
+                    clearToken(context)
+                }
+                null
+            } catch (e: Exception) {
+                Log.e(TAG, "getAllFilesFromFolder Error: ${e.message}", e)
+                null
+            }
+
+            if (response == null) {
+                Log.e(TAG, "getAllFilesFromFolder: Failed to load page $page after retries. Stopping pagination.")
+                hasMore = false
+                break
+            }
+
+            val embedded = response.embedded
+            val pageItems = embedded?.items ?: emptyList()
+            Log.d(TAG, "getAllFilesFromFolder: Page $page fetched, received ${pageItems.size} items from API (before filtering).")
+
+            if (pageItems.isEmpty()) {
+                Log.d(TAG, "getAllFilesFromFolder: Page $page is empty. Stopping pagination.")
+                hasMore = false
+            } else {
+                val fileItems = pageItems.filter { it.type == "file" }
+                items.addAll(fileItems)
+                
+                val total = embedded?.total ?: 0
+                Log.d(TAG, "getAllFilesFromFolder: Added ${fileItems.size} files. Total gathered so far: ${items.size}. Total files in folder: $total")
+
+                if (total > 0) {
+                    onProgress?.invoke("Загрузка файлов из облака: получено ${items.size} из $total...")
+                } else {
+                    onProgress?.invoke("Загрузка файлов из облака: получено ${items.size}...")
+                }
+
+                // Retrieve _links.next link if available
+                val nextLinkObj = response.links?.get("next") ?: embedded?.links?.get("next")
+                val oldNextUrl = nextUrl
+                nextUrl = nextLinkObj?.href
+
+                if (!nextUrl.isNullOrBlank() && nextUrl != oldNextUrl) {
+                    page++
+                    hasMore = true
+                } else {
+                    // Fallback pagination when _links.next is missing or unchanged
+                    val returnedLimit = embedded?.limit ?: limit
+                    offset += pageItems.size
+                    if (total > 0) {
+                        hasMore = offset < total
+                    } else {
+                        hasMore = pageItems.size >= returnedLimit
+                    }
+                    if (hasMore) {
+                        page++
+                    }
+                }
+            }
+        }
+        
+        Log.d(TAG, "getAllFilesFromFolder: Completed. Total files found: ${items.size}.")
+        return items
+    }
+
+    suspend fun downloadFileToTemp(context: Context, path: String, tempFile: File): Boolean = withContext(Dispatchers.IO) {
+        val token = getToken(context) ?: return@withContext false
+        val authHeader = "OAuth $token"
+        val cleanPath = normalizePath(path)
+        try {
+            Log.d(TAG, "downloadFileToTemp: Downloading cleanPath='$cleanPath'")
+            val linkResponse = api.getDownloadLink(authHeader, cleanPath)
+            val responseBody = api.downloadFile(linkResponse.href)
+            tempFile.outputStream().use { output ->
+                responseBody.byteStream().use { input ->
+                    input.copyTo(output)
+                }
+            }
+            Log.d(TAG, "downloadFileToTemp successful for: $cleanPath")
+            true
+        } catch (e: retrofit2.HttpException) {
+            Log.e(TAG, "downloadFileToTemp failed with HTTP error: Code ${e.code()}. Body: ${e.response()?.errorBody()?.string()}", e)
+            if (e.code() == 401) {
+                clearToken(context)
+            }
+            false
+        } catch (e: Exception) {
+            Log.e(TAG, "downloadFileToTemp failed for path: $cleanPath", e)
+            false
+        }
+    }
+
+    suspend fun uploadBook(context: Context, cleanPath: String, file: File): Boolean = withContext(Dispatchers.IO) {
+        val token = getToken(context) ?: return@withContext false
+        val authHeader = "OAuth $token"
+        try {
+            val originalName = file.name
+            val totalSize = file.length()
+            
+            val sha1 = if (com.nightread.app.data.EpubIdentifierHelper.isEpub(file)) {
+                com.nightread.app.data.EpubIdentifierHelper.getEpubMetadata(file)?.identifier
+            } else {
+                com.nightread.app.data.Sha1Helper.computeSha1Stream(file.inputStream())
+            } ?: com.nightread.app.data.Sha1Helper.computeSha1Stream(file.inputStream())
+            
+            YandexSyncState.update {
+                it.copy(
+                    currentFileName = originalName,
+                    currentFileBytesTransferred = 0L,
+                    currentFileTotalBytes = totalSize
+                )
+            }
+
+            val linkResponse = api.getUploadLink(authHeader, cleanPath)
+            
+            val baseBody = file.asRequestBody("application/octet-stream".toMediaType())
+            var lastUpdateBytes = 0L
+            val updateThreshold = 50 * 1024 // 50 KB
+            
+            val progressBody = ProgressRequestBody(baseBody) { bytesWritten, total ->
+                val currentTotal = if (total > 0) total else totalSize
+                if (bytesWritten - lastUpdateBytes >= updateThreshold || bytesWritten == currentTotal) {
+                    lastUpdateBytes = bytesWritten
+                    YandexSyncState.update {
+                        it.copy(
+                            currentFileBytesTransferred = bytesWritten,
+                            currentFileTotalBytes = currentTotal
+                        )
+                    }
+                }
+            }
+
+            api.uploadFile(linkResponse.href, progressBody)
+            
+            // Получаем метаданные загруженного файла для получения даты модификации
+            val metaResponse = api.getResource(authHeader, cleanPath, limit = 1)
+            val modified = metaResponse.modified ?: ""
+            
+            // Сохраняем в кэш
+            val db = AppDatabase.getDatabase(context)
+            val cache = CloudFileCache(db.cloudFileDao())
+            cache.save(sha1, cleanPath, modified, totalSize)
+            
+            Log.d(TAG, "Uploaded book and cached SHA-1: $cleanPath")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Error uploading book: $cleanPath", e)
+            false
+        } finally {
+            YandexSyncState.update {
+                it.copy(
+                    currentFileName = null,
+                    currentFileBytesTransferred = 0L,
+                    currentFileTotalBytes = 0L
+                )
+            }
+        }
+    }
+
+    private fun computeSha1(bytes: ByteArray): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-1")
+        val hash = digest.digest(bytes)
+        return hash.joinToString("") { "%02x".format(it) }
+    }
+
+    suspend fun pushProgressToCloud(context: Context, sha1: String, progressChar: Int) = withContext(Dispatchers.IO) {
+        val syncFolder = getSyncFolder(context)
+        val token = getToken(context) ?: return@withContext
+        val authHeader = "OAuth $token"
+        try {
+            val database = AppDatabase.getDatabase(context)
+            val book = database.bookDao().getBookBySha1(sha1) ?: return@withContext
+            val totalChars = book.totalCharacters
+            val progress = if (totalChars > 0) (progressChar.toLong() * 100 / totalChars).toInt().coerceIn(0, 100) else 0
+            val fileName = book.filePath?.let { File(it).name } ?: "${book.title}.fb2"
+            val syncKey = SyncKeyHelper.getSyncKey(fileName, sha1)
+            val payload = BookProgressPayload(
+                sha1 = syncKey,
+                page = book.currentPageIndex,
+                charOffset = progressChar,
+                progress = progress,
+                lastReadTime = System.currentTimeMillis(),
+                totalChars = totalChars
+            )
+            val progressAdapter = moshi.adapter(BookProgressPayload::class.java)
+            val json = progressAdapter.toJson(payload)
+            val cloudProgressName = "$syncKey.json"
+            val cleanPath = normalizePath("$syncFolder/Progress/$cloudProgressName")
+            val link = try {
+                api.getUploadLink(authHeader, cleanPath)
+            } catch (e: Exception) {
+                Log.d(TAG, "Failed to get upload link, initializing directories... Error: ${e.message}")
+                initDirectories(authHeader, syncFolder)
+                api.getUploadLink(authHeader, cleanPath)
+            }
+            api.uploadFile(link.href, json.toByteArray(StandardCharsets.UTF_8).toRequestBody("application/json".toMediaType()))
+            Log.d(TAG, "Direct push progress for book $sha1 (key: $syncKey) successful.")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to push single progress to cloud", e)
+        }
+    }
+
+    suspend fun downloadProgressFromCloud(context: Context) = withContext(Dispatchers.IO) {
+        val token = getToken(context) ?: return@withContext
+        val syncFolder = getSyncFolder(context)
+        val authHeader = "OAuth $token"
+        try {
+            val database = AppDatabase.getDatabase(context)
+            val progressFolder = "$syncFolder/Progress"
+            val progressItems = getAllFilesFromFolder(context, authHeader, progressFolder)
+            val progressAdapter = moshi.adapter(BookProgressPayload::class.java)
+            val allBooks = database.bookDao().getAllBooksSync()
+            val localBooksByKey = allBooks.associateBy {
+                val fn = it.filePath?.let { p -> File(p).name } ?: "${it.title}.fb2"
+                SyncKeyHelper.getSyncKey(fn, it.sha1)
+            }
+
+            for (item in progressItems) {
+                val itemName = item.name ?: ""
+                if (itemName.endsWith(".json")) {
+                    try {
+                        val cleanPath = normalizePath(item.path ?: "$progressFolder/$itemName")
+                        val linkResponse = api.getDownloadLink(authHeader, cleanPath)
+                        val body = api.downloadFile(linkResponse.href)
+                        val jsonStr = body.string()
+                        if (!jsonStr.isNullOrBlank()) {
+                            val cloudProgress = progressAdapter.fromJson(jsonStr)
+                            if (cloudProgress != null) {
+                                val localBook = localBooksByKey[cloudProgress.sha1] ?: database.bookDao().getBookBySha1(cloudProgress.sha1)
+                                if (localBook != null) {
+                                    val isCloudZero = cloudProgress.page == 0 && cloudProgress.charOffset == 0
+                                    val isLocalNonZero = localBook.currentPageIndex > 0 || localBook.currentProgressChar > 0
+                                    if (cloudProgress.lastReadTime > localBook.lastReadTime && !(isCloudZero && isLocalNonZero)) {
+                                        database.bookDao().updateProgressAndPage(
+                                            sha1 = localBook.sha1,
+                                            charOffset = cloudProgress.charOffset,
+                                            pageIndex = cloudProgress.page,
+                                            totalChars = cloudProgress.totalChars,
+                                            timestamp = cloudProgress.lastReadTime
+                                        )
+                                        context.getSharedPreferences("book_prefs_${localBook.sha1}", Context.MODE_PRIVATE)
+                                            .edit()
+                                            .putInt("book_page_${localBook.sha1}", cloudProgress.page)
+                                            .putInt("book_char_offset_${localBook.sha1}", cloudProgress.charOffset)
+                                            .apply()
+                                        Log.d(TAG, "Downloaded cloud progress for ${localBook.title}: page=${cloudProgress.page}, offset=${cloudProgress.charOffset}")
+                                    }
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error downloading individual progress file: $itemName", e)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to download progress from cloud", e)
+        }
+    }
+
+    suspend fun pushSyncManifestToCloud(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val syncFolder = getSyncFolder(context)
+        val token = getToken(context) ?: return@withContext false
+        val authHeader = "OAuth $token"
+        try {
+            val database = AppDatabase.getDatabase(context)
+            val books = database.bookDao().getAllBooksSync()
+            val items = books.map { book ->
+                val fileName = book.filePath?.let { File(it).name } ?: "${book.title}.fb2"
+                val syncKey = SyncKeyHelper.getSyncKey(fileName, book.sha1)
+                val totalChars = book.totalCharacters
+                val progress = if (totalChars > 0) (book.currentProgressChar.toLong() * 100 / totalChars).toInt().coerceIn(0, 100) else 0
+                BookProgressPayload(
+                    sha1 = syncKey,
+                    page = book.currentPageIndex,
+                    charOffset = book.currentProgressChar,
+                    progress = progress,
+                    lastReadTime = book.lastReadTime,
+                    totalChars = totalChars
+                )
+            }
+            val manifest = SyncManifestPayload(version = 1, lastUpdated = System.currentTimeMillis(), items = items)
+            val adapter = moshi.adapter(SyncManifestPayload::class.java)
+            val json = adapter.toJson(manifest)
+            val cleanPath = normalizePath("$syncFolder/sync_index.json")
+            val link = try {
+                api.getUploadLink(authHeader, cleanPath)
+            } catch (e: Exception) {
+                initDirectories(authHeader, syncFolder)
+                api.getUploadLink(authHeader, cleanPath)
+            }
+            api.uploadFile(link.href, json.toByteArray(StandardCharsets.UTF_8).toRequestBody("application/json".toMediaType()))
+            Log.d(TAG, "Sync manifest successfully pushed to cloud (${items.size} books).")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to push sync manifest", e)
+            false
+        }
+    }
+
+    suspend fun fetchSyncManifestFromCloud(context: Context): SyncManifestPayload? = withContext(Dispatchers.IO) {
+        val syncFolder = getSyncFolder(context)
+        val token = getToken(context) ?: return@withContext null
+        val authHeader = "OAuth $token"
+        try {
+            val cleanPath = normalizePath("$syncFolder/sync_index.json")
+            val linkResponse = api.getDownloadLink(authHeader, cleanPath)
+            val body = api.downloadFile(linkResponse.href)
+            val jsonStr = body.string()
+            if (!jsonStr.isNullOrBlank()) {
+                val adapter = moshi.adapter(SyncManifestPayload::class.java)
+                return@withContext adapter.fromJson(jsonStr)
+            }
+            null
+        } catch (e: Exception) {
+            Log.d(TAG, "No sync manifest found on cloud or failed to fetch: ${e.message}")
+            null
+        }
+    }
+
+    suspend fun pushAllProgressToCloud(context: Context) = withContext(Dispatchers.IO) {
+        val token = getToken(context) ?: return@withContext
+        try {
+            pushSyncManifestToCloud(context)
+            val database = AppDatabase.getDatabase(context)
+            val books = database.bookDao().getAllBooksSync()
+            for (book in books) {
+                if (book.currentProgressChar > 0 || book.currentPageIndex > 0) {
+                    pushProgressToCloud(context, book.sha1, book.currentProgressChar)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to push all progress to cloud", e)
+        }
+    }
+
+    private fun getRandomGradientStartColor(): String {
+        val colors = listOf("#E0A96D", "#D4A373", "#CCA43B", "#C5A880", "#B5838D", "#E5989B")
+        return colors.random()
+    }
+
+    private fun getRandomGradientEndColor(): String {
+        val colors = listOf("#201A15", "#432818", "#3D348B", "#6F4E37", "#582F0E", "#6A4C93")
+        return colors.random()
+    }
+
+    fun saveSyncTimestamp(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong("last_sync_time", System.currentTimeMillis()).apply()
+        try {
+            com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(context)
+        } catch (e: Exception) {
+            android.util.Log.e("YandexDiskManager", "Error rescheduling auto sync", e)
+        }
+    }
+
+    fun getLastSyncTimestamp(context: Context): Long {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getLong("last_sync_time", 0L)
+    }
+
+    suspend fun deleteFile(context: Context, path: String): Boolean = withContext(Dispatchers.IO) {
+        val token = getToken(context) ?: return@withContext false
+        val authHeader = "OAuth $token"
+        val cleanPath = normalizePath(path)
+        try {
+            Log.d(TAG, "deleteFile: Deleting resource '$cleanPath'")
+            val response = api.deleteResource(authHeader, cleanPath, permanently = true)
+            if (response.isSuccessful) {
+                Log.d(TAG, "deleteFile successful: $cleanPath")
+                true
+            } else {
+                Log.e(TAG, "deleteFile failed with code: ${response.code()} for path: $cleanPath")
+                false
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "deleteFile failed for path: $cleanPath", e)
+            false
+        }
+    }
+}
+
+class ProgressRequestBody(
+    private val delegate: okhttp3.RequestBody,
+    private val onProgress: (bytesWritten: Long, totalBytes: Long) -> Unit
+) : okhttp3.RequestBody() {
+
+    override fun contentType(): okhttp3.MediaType? = delegate.contentType()
+
+    override fun contentLength(): Long = try {
+        delegate.contentLength()
+    } catch (e: java.io.IOException) {
+        -1L
+    }
+
+    override fun writeTo(sink: okio.BufferedSink) {
+        val total = contentLength()
+        var bytesWritten = 0L
+        
+        val countingSink = object : okio.ForwardingSink(sink) {
+            override fun write(source: okio.Buffer, byteCount: Long) {
+                super.write(source, byteCount)
+                bytesWritten += byteCount
+                onProgress(bytesWritten, total)
+            }
+        }
+        val bufferedSink = countingSink.buffer()
+        delegate.writeTo(bufferedSink)
+        bufferedSink.flush()
+    }
+}

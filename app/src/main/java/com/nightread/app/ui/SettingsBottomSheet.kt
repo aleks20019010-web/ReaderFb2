@@ -1,0 +1,842 @@
+package com.nightread.app.ui
+
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.RelativeLayout
+import android.widget.SeekBar
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.widget.SwitchCompat
+import androidx.fragment.app.DialogFragment
+import com.nightread.app.R
+import com.nightread.app.data.SettingsManager
+
+class SettingsBottomSheet : DialogFragment() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Use custom style for dialog styling (dimming, floating window, etc.)
+        setStyle(STYLE_NORMAL, R.style.SettingsDialogStyle)
+    }
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View? {
+        // Inflate the compact XML layout
+        return inflater.inflate(R.layout.bottom_sheet_settings, container, false)
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        val context = requireContext()
+
+        // Enable closing by tapping outside
+        dialog?.setCanceledOnTouchOutside(true)
+
+        // 1. Close Button
+        view.findViewById<ImageButton>(R.id.btnClose).setOnClickListener {
+            dismiss()
+        }
+
+        // 2. Font Selection (Spinner)
+        val fontOptions = listOf("Roboto", "Times New Roman", "Georgia", "Merriweather", "Lora", "EB Garamond", "Literata", "OpenDyslexic", "Monospace")
+        val spinnerFont = view.findViewById<Spinner>(R.id.spinnerFont)
+        val fontTypefaceCache = mutableMapOf<String, android.graphics.Typeface>()
+        fun resolvePreviewTypeface(fontName: String): android.graphics.Typeface {
+            return fontTypefaceCache.getOrPut(fontName) {
+                val resId = when (fontName) {
+                    "Roboto" -> R.font.roboto
+                    "Merriweather" -> R.font.merriweather
+                    "Lora" -> R.font.lora
+                    "EB Garamond" -> R.font.eb_garamond
+                    "Literata" -> R.font.literata
+                    "Monospace" -> R.font.jetbrains_mono
+                    else -> null
+                }
+                val loaded = resId?.let {
+                    runCatching { androidx.core.content.res.ResourcesCompat.getFont(context, it) }.getOrNull()
+                }
+                loaded ?: when (fontName) {
+                    "Times New Roman", "Georgia" -> android.graphics.Typeface.SERIF
+                    "Monospace" -> android.graphics.Typeface.MONOSPACE
+                    else -> android.graphics.Typeface.SANS_SERIF
+                }
+            }
+        }
+        val fontAdapter = SettingsSpinnerAdapter(context, fontOptions) { item ->
+            resolvePreviewTypeface(item)
+        }.apply {
+            setDropDownViewResource(R.layout.spinner_dropdown_item)
+        }
+        fontAdapter.spinnerRef = spinnerFont
+        spinnerFont.adapter = fontAdapter
+        
+        val currentFont = SettingsManager.getFontFamily(context)
+        val fontIdx = fontOptions.indexOf(currentFont).coerceAtLeast(0)
+        spinnerFont.setSelection(fontIdx)
+        spinnerFont.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val selectedFont = fontOptions[position]
+                if (selectedFont != SettingsManager.getFontFamily(context)) {
+                    SettingsManager.setFontFamily(context, selectedFont)
+                    applyThemeColors(SettingsManager.getReadingTheme(context), this@SettingsBottomSheet.requireView())
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        // Quick Font Buttons Hookup
+        val btnFontSans = view.findViewById<TextView>(R.id.btnFontSans)
+        val btnFontSerif = view.findViewById<TextView>(R.id.btnFontSerif)
+        val btnFontMono = view.findViewById<TextView>(R.id.btnFontMono)
+
+        btnFontSans?.setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            if (SettingsManager.getFontFamily(context) != "Roboto") {
+                SettingsManager.setFontFamily(context, "Roboto")
+                val idx = fontOptions.indexOf("Roboto").coerceAtLeast(0)
+                spinnerFont.setSelection(idx)
+                applyThemeColors(SettingsManager.getReadingTheme(context), view)
+            }
+        }
+
+        btnFontSerif?.setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            if (SettingsManager.getFontFamily(context) != "Georgia") {
+                SettingsManager.setFontFamily(context, "Georgia")
+                val idx = fontOptions.indexOf("Georgia").coerceAtLeast(0)
+                spinnerFont.setSelection(idx)
+                applyThemeColors(SettingsManager.getReadingTheme(context), view)
+            }
+        }
+
+        btnFontMono?.setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            if (SettingsManager.getFontFamily(context) != "Monospace") {
+                SettingsManager.setFontFamily(context, "Monospace")
+                val idx = fontOptions.indexOf("Monospace").coerceAtLeast(0)
+                spinnerFont.setSelection(idx)
+                applyThemeColors(SettingsManager.getReadingTheme(context), view)
+            }
+        }
+
+        // 3. Font Size (SeekBar)
+        val tvFontSizeValue = view.findViewById<TextView>(R.id.tvFontSizeValue)
+        val seekBarFontSize = view.findViewById<SeekBar>(R.id.seekBarFontSize)
+        val currentFontSize = SettingsManager.getFontSize(context).toInt()
+        tvFontSizeValue.text = "$currentFontSize sp"
+        seekBarFontSize.progress = (currentFontSize - 14).coerceIn(0, 14)
+        var lastFontSizeProgress = seekBarFontSize.progress
+        seekBarFontSize.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val newSize = progress + 14
+                tvFontSizeValue.text = "$newSize sp"
+                if (fromUser) {
+                    SettingsManager.setFontSize(context, newSize.toFloat())
+                    if (progress != lastFontSizeProgress) {
+                        seekBar?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        lastFontSizeProgress = progress
+                    }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        // 4. Font Weight (SeekBar)
+        val tvFontWeightValue = view.findViewById<TextView>(R.id.tvFontWeightValue)
+        val seekBarFontWeight = view.findViewById<SeekBar>(R.id.seekBarFontWeight)
+        
+        fun getWeightLabel(weight: Int): String {
+            return when (weight) {
+                in 100..174 -> "Сверхтонкий ($weight)"
+                in 175..249 -> "Тонкий ($weight)"
+                in 250..324 -> "Лёгкий ($weight)"
+                in 325..374 -> "Книжный ($weight)"
+                in 375..424 -> "Обычный ($weight)"
+                in 425..474 -> "Литературный ($weight)"
+                in 475..524 -> "Средний ($weight)"
+                in 525..574 -> "Умеренный ($weight)"
+                in 575..649 -> "Полужирный ($weight)"
+                in 650..749 -> "Жирный ($weight)"
+                in 750..824 -> "Очень жирный ($weight)"
+                else -> "Тяжёлый ($weight)"
+            }
+        }
+
+        val currentWeight = SettingsManager.getFontWeightAsInt(context).coerceIn(100, 900)
+        tvFontWeightValue?.text = getWeightLabel(currentWeight)
+        seekBarFontWeight?.max = 80
+        seekBarFontWeight?.progress = ((currentWeight - 100) / 10).coerceIn(0, 80)
+        var lastHapticBucket = (seekBarFontWeight?.progress ?: 30) / 5
+        seekBarFontWeight?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val weightValue = (progress * 10) + 100
+                tvFontWeightValue?.text = getWeightLabel(weightValue)
+                if (fromUser) {
+                    SettingsManager.setFontWeight(context, weightValue.toString())
+                    val bucket = progress / 5
+                    if (bucket != lastHapticBucket) {
+                        seekBar?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        lastHapticBucket = bucket
+                    }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        // 5. Theme Selection (Spinner)
+        val themeKeys = listOf("light", "dark", "sepia", "sepia_contrast", "amoled")
+        val themeNames = mapOf(
+            "light" to "День",
+            "dark" to "Ночь",
+            "sepia" to "Сепия",
+            "sepia_contrast" to "Сепия контраст",
+            "amoled" to "Абсолютная сингулярность"
+        )
+        val themeDisplayNames = themeKeys.map { themeNames[it] ?: it }
+        val spinnerTheme = view.findViewById<Spinner>(R.id.spinnerTheme)
+        val themeSwatches = mapOf(
+            "light" to Color.parseColor("#FFFFFF"),
+            "dark" to Color.parseColor("#181A20"),
+            "sepia" to Color.parseColor("#F4ECD8"),
+            "sepia_contrast" to Color.parseColor("#E8D8B5"),
+            "amoled" to Color.parseColor("#000000")
+        )
+        val themeAdapter = SettingsSpinnerAdapter(
+            context = context,
+            objects = themeDisplayNames,
+            swatchColorProvider = { pos -> themeSwatches[themeKeys.getOrNull(pos)] }
+        ).apply {
+            setDropDownViewResource(R.layout.spinner_dropdown_item)
+            spinnerRef = spinnerTheme
+        }
+        spinnerTheme.adapter = themeAdapter
+        
+        val currentTheme = SettingsManager.getReadingTheme(context)
+        val themeIdx = themeKeys.indexOf(currentTheme).coerceAtLeast(0)
+        spinnerTheme.setSelection(themeIdx)
+        spinnerTheme.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val selectedKey = themeKeys[position]
+                if (selectedKey != SettingsManager.getReadingTheme(context)) {
+                    SettingsManager.setReadingTheme(context, selectedKey)
+                    applyThemeColors(selectedKey, this@SettingsBottomSheet.requireView())
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        // Keep reading themes active and independent of app's auto-theme
+        spinnerTheme.isEnabled = true
+        spinnerTheme.alpha = 1.0f
+
+        // 5b. Page Flip Animation Selection (Spinner)
+        val animKeys = listOf("curl", "slide", "fade", "depth", "zoom", "none")
+        val animNames = mapOf(
+            "curl" to "3D Page Curl (изгиб листа)",
+            "slide" to "Стандартный (слайд)",
+            "fade" to "Fade (исчезновение)",
+            "depth" to "Depth (глубина)",
+            "zoom" to "Zoom Out (уменьшение)",
+            "none" to "Без анимации"
+        )
+        val animDisplayNames = animKeys.map { animNames[it] ?: it }
+        val spinnerAnimation = view.findViewById<Spinner>(R.id.spinnerAnimation)
+        val animAdapter = SettingsSpinnerAdapter(context, animDisplayNames).apply {
+            setDropDownViewResource(R.layout.spinner_dropdown_item)
+        }
+        animAdapter.spinnerRef = spinnerAnimation
+        spinnerAnimation.adapter = animAdapter
+
+        val currentAnim = SettingsManager.getPageAnimation(context)
+        val animIdx = animKeys.indexOf(currentAnim).coerceAtLeast(0)
+        spinnerAnimation.setSelection(animIdx)
+        spinnerAnimation.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val selectedKey = animKeys[position]
+                if (selectedKey != SettingsManager.getPageAnimation(context)) {
+                    SettingsManager.setPageAnimation(context, selectedKey)
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        /*
+        // 5c. Text Alignment Selection (Spinner)
+        val alignKeys = listOf("left", "center", "right", "justify")
+        val alignNames = mapOf(
+            "left" to "По левому краю",
+            "center" to "По центру",
+            "right" to "По правому краю",
+            "justify" to "По ширине"
+        )
+        val alignDisplayNames = alignKeys.map { alignNames[it] ?: it }
+        val spinnerAlignment = view.findViewById<Spinner>(R.id.spinnerAlignment)
+        val alignAdapter = SettingsSpinnerAdapter(context, alignDisplayNames).apply {
+            setDropDownViewResource(R.layout.spinner_dropdown_item)
+        }
+        spinnerAlignment.adapter = alignAdapter
+
+        val readerPrefs = context.getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
+        val currentAlign = readerPrefs.getString("saved_font_alignment", "justify") ?: "justify"
+        val alignIdx = alignKeys.indexOf(currentAlign).coerceAtLeast(0)
+        spinnerAlignment.setSelection(alignIdx)
+        spinnerAlignment.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val selectedKey = alignKeys[position]
+                if (selectedKey != readerPrefs.getString("saved_font_alignment", "justify")) {
+                    readerPrefs.edit().putString("saved_font_alignment", selectedKey).apply()
+                    SettingsManager.notifyChanged()
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        */
+
+
+
+        // 7c. Auto-Brightness Switch
+        val switchAutoBrightness = view.findViewById<SwitchCompat>(R.id.switchAutoBrightness)
+        switchAutoBrightness?.isChecked = SettingsManager.isAutoBrightnessEnabled(context)
+        switchAutoBrightness?.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isAutoBrightnessEnabled(context)) {
+                SettingsManager.setAutoBrightnessEnabled(context, isChecked)
+                (activity as? BookReaderActivity)?.onAutoBrightnessSettingChanged(isChecked)
+            }
+        }
+
+        // 7c_2. Extra Dim Switch & Intensity Hookup
+        val switchExtraDim = view.findViewById<SwitchCompat>(R.id.switchExtraDim)
+        val layoutExtraDimIntensity = view.findViewById<LinearLayout>(R.id.layoutExtraDimIntensity)
+        val tvExtraDimIntensityValue = view.findViewById<TextView>(R.id.tvExtraDimIntensityValue)
+        val seekBarExtraDimIntensity = view.findViewById<SeekBar>(R.id.seekBarExtraDimIntensity)
+
+        val initialExtraDimEnabled = SettingsManager.isExtraDimEnabled(context)
+        switchExtraDim.isChecked = initialExtraDimEnabled
+        layoutExtraDimIntensity.visibility = if (initialExtraDimEnabled) View.VISIBLE else View.GONE
+
+        val initialExtraDimIntensity = SettingsManager.getExtraDimIntensity(context)
+        tvExtraDimIntensityValue.text = "$initialExtraDimIntensity%"
+        seekBarExtraDimIntensity.progress = initialExtraDimIntensity
+
+        switchExtraDim.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isExtraDimEnabled(context)) {
+                SettingsManager.setExtraDimEnabled(context, isChecked)
+                layoutExtraDimIntensity.visibility = if (isChecked) View.VISIBLE else View.GONE
+            }
+        }
+
+        seekBarExtraDimIntensity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                tvExtraDimIntensityValue.text = "$progress%"
+                if (fromUser) {
+                    SettingsManager.setExtraDimIntensity(context, progress)
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        // 7d. Sleep Timer Switches & Seekbar Hookup
+        val switchSleepTimer = view.findViewById<SwitchCompat>(R.id.switchSleepTimer)
+        val layoutSleepTimerDuration = view.findViewById<LinearLayout>(R.id.layoutSleepTimerDuration)
+        val tvSleepTimerValue = view.findViewById<TextView>(R.id.tvSleepTimerValue)
+        val seekBarSleepTimer = view.findViewById<SeekBar>(R.id.seekBarSleepTimer)
+        val switchShakeToExtend = view.findViewById<SwitchCompat>(R.id.switchShakeToExtend)
+        val layoutShakeToExtend = view.findViewById<RelativeLayout>(R.id.layoutShakeToExtend)
+
+        val initialSleepTimerEnabled = SettingsManager.isSleepTimerEnabled(context)
+        switchSleepTimer.isChecked = initialSleepTimerEnabled
+        layoutSleepTimerDuration.visibility = if (initialSleepTimerEnabled) View.VISIBLE else View.GONE
+        layoutShakeToExtend.visibility = if (initialSleepTimerEnabled) View.VISIBLE else View.GONE
+
+        val initialDuration = SettingsManager.getSleepTimerDuration(context).coerceAtLeast(5)
+        tvSleepTimerValue.text = "$initialDuration мин"
+        seekBarSleepTimer.progress = initialDuration
+
+        switchSleepTimer.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isSleepTimerEnabled(context)) {
+                SettingsManager.setSleepTimerEnabled(context, isChecked)
+                layoutSleepTimerDuration.visibility = if (isChecked) View.VISIBLE else View.GONE
+                layoutShakeToExtend.visibility = if (isChecked) View.VISIBLE else View.GONE
+            }
+        }
+
+        seekBarSleepTimer.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val duration = progress.coerceAtLeast(5)
+                tvSleepTimerValue.text = "$duration мин"
+                if (fromUser) {
+                    SettingsManager.setSleepTimerDuration(context, duration)
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        val initialShake = SettingsManager.isShakeToExtendEnabled(context)
+        switchShakeToExtend.isChecked = initialShake
+        switchShakeToExtend.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isShakeToExtendEnabled(context)) {
+                SettingsManager.setShakeToExtendEnabled(context, isChecked)
+            }
+        }
+
+        // 7e. Line Spacing SeekBar Hookup
+        val tvLineSpacingValue = view.findViewById<TextView>(R.id.tvLineSpacingValue)
+        val seekBarLineSpacing = view.findViewById<SeekBar>(R.id.seekBarLineSpacing)
+        
+        val currentLineSpacing = SettingsManager.getLineSpacing(context)
+        tvLineSpacingValue.text = String.format("%.1f", currentLineSpacing)
+        seekBarLineSpacing.progress = ((currentLineSpacing - 1.0f) * 10).toInt().coerceIn(0, 10)
+        var lastLineSpacingProgress = seekBarLineSpacing.progress
+        
+        seekBarLineSpacing.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val newSpacing = 1.0f + (progress / 10f)
+                tvLineSpacingValue.text = String.format("%.1f", newSpacing)
+                if (fromUser) {
+                    SettingsManager.setLineSpacing(context, newSpacing)
+                    if (progress != lastLineSpacingProgress) {
+                        seekBar?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        lastLineSpacingProgress = progress
+                    }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        // 8. Color Scheme Circle Buttons Hookup
+        val btnThemeLight = view.findViewById<FrameLayout>(R.id.btnThemeLight)
+        val btnThemeSepia = view.findViewById<FrameLayout>(R.id.btnThemeSepia)
+        val btnThemeDark = view.findViewById<FrameLayout>(R.id.btnThemeDark)
+
+        btnThemeSepia.visibility = View.VISIBLE
+
+        btnThemeLight.isEnabled = true
+        btnThemeLight.alpha = 1.0f
+        btnThemeSepia.isEnabled = true
+        btnThemeSepia.alpha = 1.0f
+        btnThemeDark.isEnabled = true
+        btnThemeDark.alpha = 1.0f
+
+        btnThemeLight.setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            if (SettingsManager.getReadingTheme(context) != "light") {
+                SettingsManager.setReadingTheme(context, "light")
+                val idx = themeKeys.indexOf("light").coerceAtLeast(0)
+                spinnerTheme.setSelection(idx)
+                applyThemeColors("light", view)
+            }
+        }
+
+        btnThemeSepia.setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            if (SettingsManager.getReadingTheme(context) != "sepia") {
+                SettingsManager.setReadingTheme(context, "sepia")
+                val idx = themeKeys.indexOf("sepia").coerceAtLeast(0)
+                spinnerTheme.setSelection(idx)
+                applyThemeColors("sepia", view)
+            }
+        }
+
+        btnThemeDark.setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            if (SettingsManager.getReadingTheme(context) != "dark") {
+                SettingsManager.setReadingTheme(context, "dark")
+                val idx = themeKeys.indexOf("dark").coerceAtLeast(0)
+                spinnerTheme.setSelection(idx)
+                applyThemeColors("dark", view)
+            }
+        }
+
+        // 9. Bedtime Mode Quick Preset Card Click Listener
+        val cardBedtimeMode = view.findViewById<androidx.cardview.widget.CardView>(R.id.cardBedtimeMode)
+        cardBedtimeMode.setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            
+            // Apply settings values
+            SettingsManager.setReadingTheme(context, "dark")
+            SettingsManager.setExtraDimEnabled(context, true)
+            SettingsManager.setExtraDimIntensity(context, 30)
+            SettingsManager.setSleepTimerEnabled(context, true)
+            SettingsManager.setSleepTimerDuration(context, 30)
+            
+            // Sync local UI controls
+            // Theme Spinner
+            val darkIdx = themeKeys.indexOf("dark").coerceAtLeast(0)
+            spinnerTheme.setSelection(darkIdx)
+            applyThemeColors("dark", view)
+            
+            // Extra Dim Controls
+            switchExtraDim.isChecked = true
+            layoutExtraDimIntensity.visibility = View.VISIBLE
+            tvExtraDimIntensityValue.text = "30%"
+            seekBarExtraDimIntensity.progress = 30
+            
+            // Sleep Timer Controls
+            switchSleepTimer.isChecked = true
+            layoutSleepTimerDuration.visibility = View.VISIBLE
+            layoutShakeToExtend.visibility = View.VISIBLE
+            tvSleepTimerValue.text = "30 мин"
+            seekBarSleepTimer.progress = 30
+            
+            // Notify user
+            CustomToast.show(
+                context,
+                context.getString(R.string.bedtime_mode_activated),
+                Toast.LENGTH_SHORT
+            )
+        }
+
+        // 7f. Haptic Feedback control
+        val switchHapticFeedback = view.findViewById<SwitchCompat>(R.id.switchHapticFeedback)
+        switchHapticFeedback.isChecked = SettingsManager.isHapticFeedbackEnabled(context)
+        switchHapticFeedback.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isHapticFeedbackEnabled(context)) {
+                SettingsManager.setHapticFeedbackEnabled(context, isChecked)
+                if (isChecked) {
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                }
+            }
+        }
+
+        // 7g. Silent Mode control
+        
+        val switchStatusBar = view.findViewById<SwitchCompat>(R.id.switchStatusBar)
+        switchStatusBar?.isChecked = SettingsManager.isStatusBarEnabled(context)
+        switchStatusBar?.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isStatusBarEnabled(context)) {
+                SettingsManager.setStatusBarEnabled(context, isChecked)
+            }
+        }
+        val switchSilentMode = view.findViewById<SwitchCompat>(R.id.switchSilentMode)
+        switchSilentMode.isChecked = SettingsManager.isSilentModeEnabled(context)
+        switchSilentMode.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isSilentModeEnabled(context)) {
+                SettingsManager.setSilentModeEnabled(context, isChecked)
+                if (isChecked) {
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                }
+            }
+        }
+
+
+
+        // Apply initial colors based on current theme
+        applyThemeColors(currentTheme, view)
+    }
+
+    private fun applyThemeColors(themeKey: String, rootView: View) {
+        val context = requireContext()
+        // Unified Modern Dark Glass + Gold palette matching Top/Bottom reader bars
+        val cardBgHex = "#12141A"
+        val itemBgHex = "#1C2029"
+        val dividerHex = "#282D38"
+        val textPrimaryHex = "#F4F5F7"
+        val textSecondaryHex = "#9BA1AE"
+        val accentHex = "#E5C07B"
+
+        val cardBgColor = Color.parseColor(cardBgHex)
+        val itemBgColor = Color.parseColor(itemBgHex)
+        val accentColor = Color.parseColor(accentHex)
+        val textPrimaryColor = Color.parseColor(textPrimaryHex)
+        val textSecondaryColor = Color.parseColor(textSecondaryHex)
+        val dividerColor = Color.parseColor(dividerHex)
+
+
+        // 1. Root CardView background color morphing + subtle LiquidWave shimmer
+        val cardRoot = rootView.findViewById<androidx.cardview.widget.CardView>(R.id.settingsCardRoot)
+        cardRoot?.setCardBackgroundColor(cardBgColor)
+        if (cardRoot != null && cardRoot.findViewWithTag<View>("liquid_wave_bg") == null) {
+            val waveBg = LiquidWaveBackgroundView(context).apply {
+                tag = "liquid_wave_bg"
+                alpha = 0.22f
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+            cardRoot.addView(waveBg, 0)
+        }
+
+        // Bedtime mode card background morphing
+        val cardBedtime = rootView.findViewById<androidx.cardview.widget.CardView>(R.id.cardBedtimeMode)
+        cardBedtime?.setCardBackgroundColor(itemBgColor)
+
+        // 2. Primary Titles and Text Values
+        rootView.findViewById<TextView>(R.id.tvSettingsTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvFontSizeValue)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvFontWeightValue)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvSleepTimerTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvSleepTimerValue)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvShakeToExtendTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvBedtimeTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvHapticFeedbackTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvSilentModeTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvStatusBarTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvAutoBrightnessTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvExtraDimTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvExtraDimIntensityValue)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvLineSpacingValue)?.setTextColor(textPrimaryColor)
+
+        // 3. Secondary Labels and Descriptions
+        rootView.findViewById<TextView>(R.id.tvColorSchemeLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvFontLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvFontSizeLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvFontWeightLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvThemeLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvAnimationLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvAlignmentLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvAutoBrightnessDesc)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvExtraDimDesc)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvExtraDimIntensityLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvLineSpacingLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvSleepTimerDesc)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvSleepTimerDurationLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvShakeToExtendDesc)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvBedtimeDesc)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvHapticFeedbackDesc)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvSilentModeDesc)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvStatusBarDesc)?.setTextColor(textSecondaryColor)
+
+        // 4. Content Dividers
+        rootView.findViewById<View>(R.id.dividerTop)?.setBackgroundColor(dividerColor)
+        rootView.findViewById<View>(R.id.dividerMiddle)?.setBackgroundColor(dividerColor)
+
+        // 5. Navigation/Close image button tinting
+        val btnClose = rootView.findViewById<ImageButton>(R.id.btnClose)
+        btnClose?.imageTintList = ColorStateList.valueOf(textPrimaryColor)
+
+        // 6. Font size, font weight & line spacing SeekBars coloring
+        val seekBarFontSize = rootView.findViewById<SeekBar>(R.id.seekBarFontSize)
+        val seekBarFontWeight = rootView.findViewById<SeekBar>(R.id.seekBarFontWeight)
+        val seekBarExtraDimIntensity = rootView.findViewById<SeekBar>(R.id.seekBarExtraDimIntensity)
+        val seekBarSleepTimer = rootView.findViewById<SeekBar>(R.id.seekBarSleepTimer)
+        val seekBarLineSpacing = rootView.findViewById<SeekBar>(R.id.seekBarLineSpacing)
+        seekBarFontSize?.progressTintList = ColorStateList.valueOf(accentColor)
+        seekBarFontSize?.thumbTintList = ColorStateList.valueOf(accentColor)
+        seekBarFontWeight?.progressTintList = ColorStateList.valueOf(accentColor)
+        seekBarFontWeight?.thumbTintList = ColorStateList.valueOf(accentColor)
+        seekBarExtraDimIntensity?.progressTintList = ColorStateList.valueOf(accentColor)
+        seekBarExtraDimIntensity?.thumbTintList = ColorStateList.valueOf(accentColor)
+        seekBarSleepTimer?.progressTintList = ColorStateList.valueOf(accentColor)
+        seekBarSleepTimer?.thumbTintList = ColorStateList.valueOf(accentColor)
+        seekBarLineSpacing?.progressTintList = ColorStateList.valueOf(accentColor)
+        seekBarLineSpacing?.thumbTintList = ColorStateList.valueOf(accentColor)
+
+        // 7. SwitchCompat coloring (gold when ON, dark slate when OFF)
+        val switchTrackStates = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(accentColor, Color.parseColor("#2E3440"))
+        )
+        val switchThumbStates = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(Color.parseColor("#12141A"), Color.parseColor("#CBD2DF"))
+        )
+        listOf(
+            R.id.switchAutoBrightness,
+            R.id.switchExtraDim,
+            R.id.switchSleepTimer,
+            R.id.switchShakeToExtend,
+            R.id.switchHapticFeedback,
+            R.id.switchStatusBar,
+            R.id.switchSilentMode
+        ).forEach { id ->
+            rootView.findViewById<SwitchCompat>(id)?.apply {
+                trackTintList = switchTrackStates
+                thumbTintList = switchThumbStates
+            }
+        }
+
+
+
+        // 8. Custom Theme Circle selection ring highlights & colors
+        val ringLight = rootView.findViewById<View>(R.id.ringThemeLight)
+        val ringSepia = rootView.findViewById<View>(R.id.ringThemeSepia)
+        val ringDark = rootView.findViewById<View>(R.id.ringThemeDark)
+
+        val isLightActive = themeKey == "light" || themeKey == "beige"
+        val isSepiaActive = themeKey == "sepia" || themeKey == "sepia_contrast"
+        val isDarkActive = themeKey == "dark" || themeKey == "contrast" || themeKey == "amoled"
+
+        ringLight?.visibility = if (isLightActive) View.VISIBLE else View.INVISIBLE
+        ringSepia?.visibility = if (isSepiaActive) View.VISIBLE else View.INVISIBLE
+        ringDark?.visibility = if (isDarkActive) View.VISIBLE else View.INVISIBLE
+
+        ringLight?.backgroundTintList = ColorStateList.valueOf(accentColor)
+        ringSepia?.backgroundTintList = ColorStateList.valueOf(accentColor)
+        ringDark?.backgroundTintList = ColorStateList.valueOf(accentColor)
+
+        // 9. Programmatic styled background drawable for the Spinners (clear XML tint + dark popup)
+        fun createSpinnerBg(): GradientDrawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 20f
+            setColor(itemBgColor)
+            setStroke(2, dividerColor)
+        }
+        listOf(R.id.spinnerFont, R.id.spinnerTheme, R.id.spinnerAnimation).forEach { id ->
+            rootView.findViewById<Spinner>(id)?.apply {
+                backgroundTintList = null
+                androidx.core.view.ViewCompat.setBackgroundTintList(this, null)
+                background = createSpinnerBg()
+                setPopupBackgroundDrawable(createSpinnerBg())
+            }
+        }
+        // rootView.findViewById<Spinner>(R.id.spinnerAlignment)?.background = spinnerBg
+
+        // 9b. Update Spinner Adapters colors
+        val fontAdapter = rootView.findViewById<Spinner>(R.id.spinnerFont)?.adapter as? SettingsSpinnerAdapter<*>
+        fontAdapter?.textColor = textPrimaryColor
+        fontAdapter?.itemBgColor = itemBgColor
+        fontAdapter?.notifyDataSetChanged()
+        
+        val themeAdapter = rootView.findViewById<Spinner>(R.id.spinnerTheme)?.adapter as? SettingsSpinnerAdapter<*>
+        themeAdapter?.textColor = textPrimaryColor
+        themeAdapter?.itemBgColor = itemBgColor
+        themeAdapter?.notifyDataSetChanged()
+        
+        val animAdapter = rootView.findViewById<Spinner>(R.id.spinnerAnimation)?.adapter as? SettingsSpinnerAdapter<*>
+        animAdapter?.textColor = textPrimaryColor
+        animAdapter?.itemBgColor = itemBgColor
+        animAdapter?.notifyDataSetChanged()
+        
+        // val alignAdapter = rootView.findViewById<Spinner>(R.id.spinnerAlignment)?.adapter as? SettingsSpinnerAdapter<*>
+        // alignAdapter?.textColor = textPrimaryColor
+        // alignAdapter?.itemBgColor = itemBgColor
+        // alignAdapter?.notifyDataSetChanged()
+
+
+        // 10. Programmatic background and text colors for quick font switching buttons
+        val currentFont = SettingsManager.getFontFamily(context)
+        val isSansSelected = currentFont == "Roboto"
+        val isSerifSelected = currentFont == "Georgia" || currentFont == "Times New Roman" || currentFont == "Merriweather" || currentFont == "Lora" || currentFont == "EB Garamond" || currentFont == "Literata"
+        val isMonoSelected = currentFont == "Monospace"
+
+        val btnFontSans = rootView.findViewById<TextView>(R.id.btnFontSans)
+        val btnFontSerif = rootView.findViewById<TextView>(R.id.btnFontSerif)
+        val btnFontMono = rootView.findViewById<TextView>(R.id.btnFontMono)
+
+        fun createFontButtonBg(selected: Boolean): GradientDrawable {
+            return GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 16f
+                if (selected) {
+                    setColor(accentColor)
+                } else {
+                    setColor(itemBgColor)
+                    setStroke(2, dividerColor)
+                }
+            }
+        }
+
+        btnFontSans?.background = createFontButtonBg(isSansSelected)
+        btnFontSans?.setTextColor(if (isSansSelected) cardBgColor else textSecondaryColor)
+
+        btnFontSerif?.background = createFontButtonBg(isSerifSelected)
+        btnFontSerif?.setTextColor(if (isSerifSelected) cardBgColor else textSecondaryColor)
+
+        btnFontMono?.background = createFontButtonBg(isMonoSelected)
+        btnFontMono?.setTextColor(if (isMonoSelected) cardBgColor else textSecondaryColor)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        dialog?.window?.let { window ->
+            val metrics = resources.displayMetrics
+            
+            // Width: 55% of screen size, height: wrap content but maximum 40% of screen height
+            val width = (metrics.widthPixels * 0.55).toInt().coerceAtLeast(300)
+
+            window.setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT)
+            window.setGravity(Gravity.TOP or Gravity.END)
+
+            // Layout parameter offsets
+            val params = window.attributes
+            params.x = 24  // margin from right edge
+            params.y = 120 // margin from top edge (to avoid overlap with action bar/cutouts)
+            window.attributes = params
+
+            // Apply custom enter/exit slide animations from top-right
+            window.setWindowAnimations(R.style.SettingsDialogAnimation)
+        }
+    }
+
+    private class SettingsSpinnerAdapter<T>(
+        context: android.content.Context,
+        objects: List<T>,
+        private val swatchColorProvider: ((Int) -> Int?)? = null,
+        private val typefaceProvider: ((T) -> android.graphics.Typeface?)? = null
+    ) : ArrayAdapter<T>(context, R.layout.spinner_item, objects) {
+        var textColor: Int = Color.parseColor("#F4F5F7")
+        var itemBgColor: Int = Color.parseColor("#1C2029")
+        var activeAccentColor: Int = Color.parseColor("#E5C07B")
+        var spinnerRef: Spinner? = null
+
+        private fun applySwatch(tv: TextView, position: Int) {
+            val color = swatchColorProvider?.invoke(position)
+            if (color != null) {
+                val density = tv.resources.displayMetrics.density
+                val sizePx = (14 * density).toInt()
+                val strokePx = (1.2f * density).toInt().coerceAtLeast(1)
+                val dot = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setSize(sizePx, sizePx)
+                    setColor(color)
+                    setStroke(strokePx, Color.parseColor("#55FFFFFF"))
+                }
+                tv.setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null)
+                tv.compoundDrawablePadding = (10 * density).toInt()
+            } else {
+                tv.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, null, null)
+            }
+        }
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val view = super.getView(position, convertView, parent)
+            if (view is TextView) {
+                view.setTextColor(textColor)
+                view.setBackgroundColor(Color.TRANSPARENT)
+                val baseTf = getItem(position)?.let { typefaceProvider?.invoke(it) } ?: android.graphics.Typeface.DEFAULT
+                view.typeface = baseTf
+                applySwatch(view, position)
+            }
+            return view
+        }
+
+        override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val view = super.getDropDownView(position, convertView, parent)
+            if (view is TextView) {
+                val isSelected = spinnerRef?.selectedItemPosition == position
+                view.setTextColor(if (isSelected) activeAccentColor else textColor)
+                view.setBackgroundColor(itemBgColor)
+                val baseTf = getItem(position)?.let { typefaceProvider?.invoke(it) } ?: android.graphics.Typeface.DEFAULT
+                view.typeface = if (isSelected) {
+                    android.graphics.Typeface.create(baseTf, android.graphics.Typeface.BOLD)
+                } else {
+                    baseTf
+                }
+                applySwatch(view, position)
+            }
+            return view
+        }
+    }
+}

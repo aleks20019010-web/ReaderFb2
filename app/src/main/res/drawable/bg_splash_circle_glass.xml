@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <!-- Semi-transparent deep dark circle gradient -->
+    <gradient
+        android:angle="135"
+        android:startColor="#66334155"
+        android:centerColor="#4D1E293B"
+        android:endColor="#800F172A"
+        android:type="linear" />
+</shape>
