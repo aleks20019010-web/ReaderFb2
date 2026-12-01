@@ -7,6 +7,11 @@ import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+data class BookImportBatchResult(
+    val addedCount: Int,
+    val duplicateFilePaths: List<String>
+)
+
 @Dao
 interface BookDao {
     @Query("SELECT * FROM books ORDER BY lastReadTime DESC")
@@ -38,39 +43,91 @@ interface BookDao {
 
     @androidx.room.Transaction
     suspend fun insertBookIfUnique(book: BookEntity): Boolean {
-        val existing = getBookBySha1(book.sha1)
-        return if (existing == null) {
+        val bySha1 = getBookBySha1(book.sha1)
+        if (bySha1 != null) return false
+        val allExisting = getAllBooksSync()
+        val match = BookDeduplicator.findDuplicate(book, allExisting)
+        return if (match == null) {
             insertBook(book)
             true
         } else {
+            val merged = BookDeduplicator.mergeDuplicate(match.existing, book)
+            if (merged != match.existing) {
+                updateBook(merged)
+            }
             false
         }
     }
 
     @androidx.room.Transaction
-    suspend fun importOrUpdateBook(book: BookEntity) {
-        val existing = getBookBySha1(book.sha1)
-        if (existing != null) {
-            val updated = book.copy(
-                sha1 = existing.sha1,
-                currentProgressChar = existing.currentProgressChar,
-                currentPageIndex = existing.currentPageIndex,
-                totalCharacters = if (book.totalCharacters > 0) book.totalCharacters else existing.totalCharacters,
-                lastReadTime = existing.lastReadTime,
-                isFavorite = existing.isFavorite,
-                isWantToRead = existing.isWantToRead
+    suspend fun importOrUpdateBookReturningIsNew(book: BookEntity): Boolean {
+        val bySha1 = getBookBySha1(book.sha1)
+        if (bySha1 != null) {
+            val merged = BookDeduplicator.mergeDuplicate(bySha1, book)
+            if (merged != bySha1) {
+                updateBook(merged)
+            }
+            return false
+        }
+        val allExisting = getAllBooksSync()
+        val match = BookDeduplicator.findDuplicate(book, allExisting)
+        return if (match != null) {
+            android.util.Log.d(
+                "BookDao",
+                "Duplicate skipped (${match.reason}): '${book.title}' by '${book.author}' matches existing '${match.existing.title}' (${match.existing.sha1})"
             )
-            updateBook(updated)
+            val merged = BookDeduplicator.mergeDuplicate(match.existing, book)
+            if (merged != match.existing) {
+                updateBook(merged)
+            }
+            false
         } else {
             insertBook(book)
+            true
         }
     }
 
     @androidx.room.Transaction
-    suspend fun importOrUpdateBooks(books: List<BookEntity>) {
+    suspend fun importOrUpdateBook(book: BookEntity) {
+        importOrUpdateBookReturningIsNew(book)
+    }
+
+    @androidx.room.Transaction
+    suspend fun importOrUpdateBooksWithResult(books: List<BookEntity>): BookImportBatchResult {
+        if (books.isEmpty()) return BookImportBatchResult(0, emptyList())
+        val existingBooks = getAllBooksSync()
+        val index = BookDeduplicationIndex(existingBooks)
+        var addedCount = 0
+        val duplicateFilePaths = ArrayList<String>()
+
         for (book in books) {
-            importOrUpdateBook(book)
+            val match = index.findDuplicate(book)
+            if (match != null) {
+                val merged = BookDeduplicator.mergeDuplicate(match.existing, book)
+                if (merged != match.existing) {
+                    updateBook(merged)
+                    index.addOrUpdate(merged)
+                }
+                val incomingPath = book.filePath
+                if (!incomingPath.isNullOrBlank() && incomingPath != merged.filePath) {
+                    duplicateFilePaths.add(incomingPath)
+                }
+                android.util.Log.d(
+                    "BookDao",
+                    "Batch duplicate skipped (${match.reason}): '${book.title}' (${book.filePath}) -> existing '${match.existing.title}' (${match.existing.filePath})"
+                )
+            } else {
+                insertBook(book)
+                index.addOrUpdate(book)
+                addedCount++
+            }
         }
+        return BookImportBatchResult(addedCount, duplicateFilePaths)
+    }
+
+    @androidx.room.Transaction
+    suspend fun importOrUpdateBooks(books: List<BookEntity>) {
+        importOrUpdateBooksWithResult(books)
     }
 
     @Query("SELECT * FROM books WHERE author = :author ORDER BY title ASC")
@@ -90,7 +147,8 @@ interface BookDao {
     
     suspend fun insertBookSafely(book: BookEntity): Boolean {
         return try {
-            insertBook(book) != -1L
+            importOrUpdateBookReturningIsNew(book)
+            true
         } catch (e: Exception) {
             android.util.Log.e("BookDao", "Error inserting book ${book.title}: ${e.message}")
             false

@@ -73,14 +73,21 @@ class CleanupManager(
             emptyList()
         }
         val booksMap = allBooks.associateBy { it.sha1 }
-        val booksByPath = allBooks.mapNotNull { b -> b.filePath?.let { it to b } }.toMap()
+        val booksByPath = HashMap<String, BookEntity>(allBooks.size * 2)
+        for (b in allBooks) {
+            val p = b.filePath ?: continue
+            booksByPath[p] = b
+            try {
+                booksByPath[File(p).canonicalPath] = b
+            } catch (_: Throwable) {}
+        }
 
-        fun normalizeName(raw: String): String {
-            return raw.lowercase()
-                .replace(Regex("\\.(?:fb2\\.zip|fb2|fb3|epub|mobi|azw3|azw|zip)$"), "")
-                .replace(Regex("\\(\\d+\\)$"), "")
-                .replace(Regex("[^a-z?-??0-9]+"), " ")
-                .trim()
+        fun findDbBook(file: File): BookEntity? {
+            return booksByPath[file.absolutePath] ?: try {
+                booksByPath[file.canonicalPath]
+            } catch (_: Throwable) {
+                null
+            }
         }
 
         fun computeSha256(file: File): String? = try {
@@ -98,9 +105,9 @@ class CleanupManager(
             null
         }
 
-        // 1. Group by SHA-256 hash
+        // 1. Group by exact SHA-256 / content SHA-1 hash
         val hashGroups = mutableMapOf<String, MutableList<File>>()
-        val fileToNameKey = mutableMapOf<String, String>()
+        val fileToSyntheticEntity = HashMap<String, BookEntity>(totalFiles)
         for ((index, file) in filesToProcess.withIndex()) {
             val progressText = "Анализ файла [${index + 1}/$totalFiles]: ${file.name}"
             onProgress(index + 1, totalFiles, progressText)
@@ -110,14 +117,22 @@ class CleanupManager(
             if (key != null) {
                 hashGroups.getOrPut(key) { mutableListOf() }.add(file)
             }
-            val dbBook = booksByPath[file.absolutePath]
-            val titleKey = normalizeName(dbBook?.title?.takeIf { it.isNotBlank() } ?: file.name)
-            if (titleKey.length >= 3) {
-                fileToNameKey[file.absolutePath] = titleKey
-            }
+
+            val dbBook = findDbBook(file)
+            val entity = dbBook?.copy(
+                filePath = file.absolutePath,
+                fileSize = if (dbBook.fileSize > 0L) dbBook.fileSize else file.length()
+            ) ?: BookEntity(
+                sha1 = key ?: file.absolutePath,
+                title = BookDeduplicator.normalizeFilenameStem(file.name).ifBlank { file.nameWithoutExtension },
+                author = "Неизвестен",
+                filePath = file.absolutePath,
+                fileSize = file.length()
+            )
+            fileToSyntheticEntity[file.absolutePath] = entity
         }
 
-        val fileGroups = mutableMapOf<String, MutableList<File>>()
+        val fileGroups = LinkedHashMap<String, MutableList<File>>()
         val groupedPaths = HashSet<String>()
         for ((hashKey, files) in hashGroups) {
             if (files.size > 1) {
@@ -126,39 +141,92 @@ class CleanupManager(
             }
         }
 
-        // 2. Also group remaining files by matching normalized title/name
-        val nameGroups = mutableMapOf<String, MutableList<File>>()
+        // 2. Group remaining files with different SHA-1 via BookDeduplicator
+        // (normalized title + author, series + index, annotation, exact size + filename stem)
+        val dedupIndex = BookDeduplicationIndex()
+        val metaGroupRepresentativeBySha1 = HashMap<String, String>() // representative sha1 -> groupKey
+        val metaGroups = LinkedHashMap<String, MutableList<File>>()
+        var metaGroupCounter = 0
+
         for (file in filesToProcess) {
             if (groupedPaths.contains(file.absolutePath)) continue
-            val nameKey = fileToNameKey[file.absolutePath] ?: continue
-            nameGroups.getOrPut(nameKey) { mutableListOf() }.add(file)
+            val entity = fileToSyntheticEntity[file.absolutePath] ?: continue
+            val match = dedupIndex.findDuplicate(entity)
+            if (match != null) {
+                val repSha1 = match.existing.sha1
+                val groupKey = metaGroupRepresentativeBySha1.getOrPut(repSha1) {
+                    metaGroupCounter++
+                    "meta:$metaGroupCounter"
+                }
+                val groupList = metaGroups.getOrPut(groupKey) {
+                    val existingFile = match.existing.filePath?.let { File(it) }
+                    if (existingFile != null && existingFile.absolutePath != file.absolutePath) {
+                        mutableListOf(existingFile)
+                    } else {
+                        mutableListOf()
+                    }
+                }
+                if (groupList.none { it.absolutePath == file.absolutePath }) {
+                    groupList.add(file)
+                }
+            } else {
+                dedupIndex.addOrUpdate(entity)
+            }
         }
-        for ((nameKey, files) in nameGroups) {
+        for ((metaKey, files) in metaGroups) {
             if (files.size > 1) {
-                fileGroups["name:$nameKey"] = files
+                fileGroups[metaKey] = files
+                files.forEach { groupedPaths.add(it.absolutePath) }
+            }
+        }
+
+        // 3. Fallback: remaining files with identical normalized filename stem (length >= 5) and no conflicting known authors
+        val stemGroups = LinkedHashMap<String, MutableList<File>>()
+        for (file in filesToProcess) {
+            if (groupedPaths.contains(file.absolutePath)) continue
+            val stem = BookDeduplicator.normalizeFilenameStem(file.name)
+            if (stem.length >= 5) {
+                stemGroups.getOrPut(stem) { mutableListOf() }.add(file)
+            }
+        }
+        for ((stemKey, files) in stemGroups) {
+            if (files.size > 1) {
+                // Verify we aren't merging two books with different known authors
+                val knownAuthors = files.mapNotNull { f ->
+                    findDbBook(f)?.author?.takeIf { !BookDeduplicator.isUnknownAuthor(it) }
+                }
+                val authorsConflict = knownAuthors.size >= 2 && knownAuthors.drop(1).any { other ->
+                    !BookDeduplicator.authorsMatch(knownAuthors.first(), other)
+                }
+                if (!authorsConflict) {
+                    fileGroups["name:$stemKey"] = files
+                }
             }
         }
 
         // Filter groups with size > 1
         val duplicateGroups = mutableListOf<DuplicateGroup>()
-        for ((sha1, files) in fileGroups) {
+        for ((groupKey, files) in fileGroups) {
             if (files.size > 1) {
-                val dbBook = booksMap[sha1] ?: files.firstNotNullOfOrNull { booksByPath[it.absolutePath] }
+                val dbBook = booksMap[groupKey] ?: files.firstNotNullOfOrNull { findDbBook(it) }
                 val title = dbBook?.title ?: files.first().nameWithoutExtension
                 val author = dbBook?.author ?: "Неизвестен"
 
-                // Decide recommendation: prefer path containing "books" (case insensitive)
-                // If multiple or none, recommend the one with the shortest path
+                // Decide recommendation: prefer file with DB reading progress, then /Books/ folder, then shorter path
                 var recommendedFileIndex = 0
-                var maxScore = -1
+                var maxScore = Int.MIN_VALUE
                 for ((i, file) in files.withIndex()) {
                     var score = 0
+                    val bookForFile = findDbBook(file)
+                    if (bookForFile != null) {
+                        if (bookForFile.currentProgressChar > 0 || bookForFile.currentPageIndex > 0) score += 30
+                        if (bookForFile.isFavorite) score += 15
+                    }
                     if (file.absolutePath.lowercase().contains("/books/")) {
                         score += 10
                     } else if (file.absolutePath.lowercase().contains("books")) {
                         score += 5
                     }
-                    // Secondary criteria: prefer shorter path
                     score -= file.absolutePath.length / 10
                     if (score > maxScore) {
                         maxScore = score
@@ -172,13 +240,13 @@ class CleanupManager(
                         filePath = file.absolutePath,
                         size = file.length(),
                         isRecommended = isRec,
-                        isSelected = !isRec // by default, all except recommended are selected for deletion
+                        isSelected = !isRec
                     )
                 }
 
                 duplicateGroups.add(
                     DuplicateGroup(
-                        sha1 = sha1,
+                        sha1 = groupKey,
                         title = title,
                         author = author,
                         files = duplicateFiles
@@ -217,8 +285,10 @@ class CleanupManager(
                 gatherFilesRecursive(file, list, depth + 1)
             } else {
                 val ext = file.extension.lowercase()
-                if (ext == "fb2" || ext == "fb3" || ext == "zip" || ext == "epub") {
-                    if (file.length() > 0 && file.length() < 30 * 1024 * 1024) {
+                if (ext == "fb2" || ext == "fb3" || ext == "zip" || ext == "epub" ||
+                    ext == "mobi" || ext == "azw" || ext == "azw3" || ext == "fbz"
+                ) {
+                    if (file.length() > 0 && file.length() < 100 * 1024 * 1024) {
                         list.add(file)
                     }
                 }
@@ -227,7 +297,7 @@ class CleanupManager(
     }
 
     /**
-     * Deletes the specified files, updates database records if necessary.
+     * Deletes the specified files, updates database records (including non-SHA1 meta/name groups).
      * Returns Pair(deletedCount, freedSpaceBytes)
      */
     suspend fun executeCleanup(
@@ -237,18 +307,23 @@ class CleanupManager(
         var deletedCount = 0
         var freedSpace = 0L
 
-        // Group files to delete by sha1
-        val deletePathsBySha1 = filesToDelete.groupBy { df ->
+        val allBooks = try { bookDao.getAllBooksSync() } catch (_: Exception) { emptyList() }
+        val booksByPath = HashMap<String, BookEntity>(allBooks.size * 2)
+        for (b in allBooks) {
+            val p = b.filePath ?: continue
+            booksByPath[p] = b
+            try { booksByPath[File(p).canonicalPath] = b } catch (_: Throwable) {}
+        }
+
+        // Group files to delete by group key
+        val deletePathsByGroup = filesToDelete.groupBy { df ->
             groups.find { g -> g.files.any { f -> f.filePath == df.filePath } }?.sha1 ?: ""
         }
 
-        for ((sha1, dfs) in deletePathsBySha1) {
-            if (sha1.isEmpty()) continue
-            
-            val group = groups.find { it.sha1 == sha1 } ?: continue
-            val dbBook = bookDao.getBookBySha1(sha1)
+        for ((groupKey, dfs) in deletePathsByGroup) {
+            if (groupKey.isEmpty()) continue
 
-            // Collect surviving file paths
+            val group = groups.find { it.sha1 == groupKey } ?: continue
             val deletedPaths = dfs.map { it.filePath }.toSet()
             val survivingFiles = group.files.filter { !deletedPaths.contains(it.filePath) }
 
@@ -268,31 +343,56 @@ class CleanupManager(
                         Log.e(TAG, "Error physically deleting file ${df.filePath}", e)
                     }
                 } else {
-                    // File already gone on disk, but we consider it cleaned
                     deletedCount++
                 }
             }
 
-            // Database updates
-            if (dbBook != null) {
-                if (survivingFiles.isEmpty()) {
-                    // All files were deleted for this book (shouldn't happen with proper safety, but just in case)
-                    bookDao.deleteBookBySha1(sha1)
-                } else {
-                    // If the database currently points to one of the deleted files, update it to point to a surviving one
-                    val currentPath = dbBook.filePath
-                    if (deletedPaths.contains(currentPath)) {
-                        val newPath = survivingFiles.first().filePath
+            // Database updates: handle both same-SHA1 and cross-SHA1 (meta:/name:) groups properly
+            val survivingBook = survivingFiles.firstNotNullOfOrNull { sf ->
+                booksByPath[sf.filePath]
+            } ?: bookDao.getBookBySha1(groupKey)
+
+            val deletedPathBooks = deletedPaths.mapNotNull { dp -> booksByPath[dp] }
+                .distinctBy { it.sha1 }
+
+            if (survivingFiles.isEmpty()) {
+                for (b in deletedPathBooks) {
+                    bookDao.deleteBookBySha1(b.sha1)
+                }
+                if (deletedPathBooks.isEmpty()) {
+                    bookDao.getBookBySha1(groupKey)?.let { bookDao.deleteBookBySha1(it.sha1) }
+                }
+            } else {
+                val primarySurvivingPath = survivingFiles.first().filePath
+                for (deletedBook in deletedPathBooks) {
+                    if (survivingBook != null && survivingBook.sha1 != deletedBook.sha1) {
+                        // Merge progress/favorites from deleted duplicate onto surviving book, then remove duplicate row
+                        val merged = BookDeduplicator.mergeDuplicate(
+                            survivingBook.copy(filePath = survivingBook.filePath ?: primarySurvivingPath),
+                            deletedBook.copy(filePath = null)
+                        )
                         try {
-                            bookDao.updateFilePath(sha1, newPath)
-                            Log.d(TAG, "Updated database path for book $sha1 from $currentPath to $newPath")
+                            bookDao.updateBook(merged)
+                            bookDao.deleteBookBySha1(deletedBook.sha1)
                         } catch (e: Exception) {
-                            Log.e(TAG, "Failed database path update for book $sha1", e)
+                            Log.e(TAG, "Failed merging/deleting duplicate DB row ${deletedBook.sha1}", e)
+                        }
+                    } else {
+                        // Same book record pointed to the deleted path -> repoint to surviving path
+                        try {
+                            bookDao.updateFilePath(deletedBook.sha1, primarySurvivingPath)
+                            Log.d(TAG, "Updated database path for book ${deletedBook.sha1} to $primarySurvivingPath")
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Failed database path update for book ${deletedBook.sha1}", e)
                         }
                     }
                 }
             }
         }
+
+        try {
+            com.nightread.app.scanner.ScannerPreferences(context).clearDuplicateSkippedCache()
+        } catch (_: Throwable) {}
 
         Pair(deletedCount, freedSpace)
     }

@@ -670,20 +670,17 @@ class SyncOrchestrator(
                                         val finalTitle = titleText?.takeIf { it.isNotBlank() } ?: originalName.substringBeforeLast(".")
                                         val finalAuthor = authorText?.takeIf { it.isNotBlank() } ?: "Неизвестный автор"
 
-                                        val localFile = File(booksDirectory, originalName)
-                                        tempFile.copyTo(localFile, overwrite = true)
-
                                         try {
                                             val downloadSyncKey = SyncKeyHelper.getSyncKey(originalName, finalSha1)
                                             val cloudProgress = cloudProgressMap[downloadSyncKey] ?: cloudProgressMap[finalSha1]
-                                            val newBook = BookEntity(
+                                            val candidateBook = BookEntity(
                                                 sha1 = finalSha1,
                                                 title = finalTitle,
                                                 author = finalAuthor,
                                                 category = "Локальные",
                                                 currentProgressChar = cloudProgress?.charOffset ?: 0,
                                                 lastReadTime = cloudProgress?.lastReadTime ?: 0L,
-                                                filePath = localFile.absolutePath,
+                                                filePath = File(booksDirectory, originalName).absolutePath,
                                                 series = seriesText,
                                                 seriesIndex = seriesIdx,
                                                 language = langText ?: "ru",
@@ -698,34 +695,58 @@ class SyncOrchestrator(
                                                 coverGradientEnd = getRandomGradientEndColor()
                                             )
 
-                                            val inserted = bookDao.insertBookSafely(newBook)
+                                            val existingLocalBooks = try { bookDao.getAllBooksSync() } catch (_: Exception) { emptyList() }
+                                            val dupMatch = BookDeduplicator.findDuplicate(candidateBook, existingLocalBooks)
+                                            val existingValidFile = dupMatch?.existing?.filePath?.let { File(it).exists() } == true
 
-                                            if (inserted) {
-                                                Log.d(TAG, "Successfully inserted book: $finalTitle ($finalSha1)")
-                                                downloadedCount.incrementAndGet()
-                                                if (cloudProgress != null && (cloudProgress.charOffset > 0 || cloudProgress.page > 0)) {
-                                                    readerPrefs.edit()
-                                                        .putInt("book_page_$finalSha1", cloudProgress.page)
-                                                        .putInt("book_char_offset_$finalSha1", cloudProgress.charOffset)
-                                                        .putLong("book_last_timestamp_$finalSha1", cloudProgress.lastReadTime)
-                                                        .apply()
-                                                    safeProgressManager.saveProgressWithTimestamp(
-                                                        bookId = finalSha1,
-                                                        pageIndex = cloudProgress.page,
-                                                        totalPages = 0,
-                                                        textOffset = cloudProgress.charOffset,
-                                                        timestamp = cloudProgress.lastReadTime
-                                                    )
+                                            if (dupMatch != null && existingValidFile) {
+                                                val merged = BookDeduplicator.mergeDuplicate(
+                                                    dupMatch.existing,
+                                                    candidateBook.copy(filePath = dupMatch.existing.filePath)
+                                                )
+                                                if (merged != dupMatch.existing) {
+                                                    bookDao.updateBook(merged)
                                                 }
-                                                // Save directly to cache with cloud modified timestamp
                                                 try {
                                                     val cloudModified = cloudFileByPath[remotePath]?.modified ?: ""
-                                                    cacheManager.save(finalSha1, remotePath, cloudModified, tempFile.length())
+                                                    cacheManager.save(merged.sha1, remotePath, cloudModified, tempFile.length())
                                                 } catch (e: Exception) {
-                                                    Log.e(TAG, "Error caching after download", e)
+                                                    Log.e(TAG, "Error caching duplicate cloud mapping", e)
                                                 }
+                                                Log.d(TAG, "Skipped duplicate cloud download (${dupMatch.reason}): '$finalTitle' already exists as '${merged.title}' (${merged.sha1})")
                                             } else {
-                                                Log.e(TAG, "Failed to insert book: $finalTitle ($finalSha1)")
+                                                val localFile = File(booksDirectory, originalName)
+                                                tempFile.copyTo(localFile, overwrite = true)
+
+                                                val newBook = candidateBook.copy(filePath = localFile.absolutePath)
+                                                val inserted = bookDao.insertBookSafely(newBook)
+
+                                                if (inserted) {
+                                                    Log.d(TAG, "Successfully inserted book: $finalTitle ($finalSha1)")
+                                                    downloadedCount.incrementAndGet()
+                                                    if (cloudProgress != null && (cloudProgress.charOffset > 0 || cloudProgress.page > 0)) {
+                                                        readerPrefs.edit()
+                                                            .putInt("book_page_$finalSha1", cloudProgress.page)
+                                                            .putInt("book_char_offset_$finalSha1", cloudProgress.charOffset)
+                                                            .putLong("book_last_timestamp_$finalSha1", cloudProgress.lastReadTime)
+                                                            .apply()
+                                                        safeProgressManager.saveProgressWithTimestamp(
+                                                            bookId = finalSha1,
+                                                            pageIndex = cloudProgress.page,
+                                                            totalPages = 0,
+                                                            textOffset = cloudProgress.charOffset,
+                                                            timestamp = cloudProgress.lastReadTime
+                                                        )
+                                                    }
+                                                    try {
+                                                        val cloudModified = cloudFileByPath[remotePath]?.modified ?: ""
+                                                        cacheManager.save(finalSha1, remotePath, cloudModified, tempFile.length())
+                                                    } catch (e: Exception) {
+                                                        Log.e(TAG, "Error caching after download", e)
+                                                    }
+                                                } else {
+                                                    Log.e(TAG, "Failed to insert book: $finalTitle ($finalSha1)")
+                                                }
                                             }
                                         } catch (e: Exception) {
                                             Log.e(TAG, "Exception creating or inserting BookEntity for $finalTitle", e)

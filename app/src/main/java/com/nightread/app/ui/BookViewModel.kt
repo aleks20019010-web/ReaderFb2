@@ -8,9 +8,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.BookDao
+import com.nightread.app.data.BookDeduplicator
 import com.nightread.app.data.BookEntity
 import com.nightread.app.data.SettingsManager
 import com.nightread.app.scanner.LibraryScanner
+import com.nightread.app.scanner.ScannerPreferences
 import com.nightread.app.service.NewBookScanState
 import com.nightread.app.service.ScannerState
 import kotlinx.coroutines.CancellationException
@@ -170,6 +172,36 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                         continue
                     }
 
+                    val bookTitle = if (parsedBook.title.isBlank() || parsedBook.title.startsWith("import_")) {
+                        cleanBookTitleFromName(displayName)
+                    } else {
+                        parsedBook.title
+                    }
+
+                    val candidateBook = parsedBook.copy(
+                        title = bookTitle,
+                        filePath = displayName
+                    )
+                    val existingBooks = try { bookDao.getAllBooksSync() } catch (_: Throwable) { emptyList() }
+                    val duplicateMatch = BookDeduplicator.findDuplicate(candidateBook, existingBooks)
+                    if (duplicateMatch != null) {
+                        val existingPath = duplicateMatch.existing.filePath
+                        val existingFileExists = !existingPath.isNullOrBlank() && File(existingPath).exists()
+                        if (existingFileExists) {
+                            val merged = BookDeduplicator.mergeDuplicate(
+                                duplicateMatch.existing,
+                                candidateBook.copy(filePath = existingPath)
+                            )
+                            if (merged != duplicateMatch.existing) {
+                                bookDao.updateBook(merged)
+                            }
+                            tempFile.delete()
+                            tempFile = null
+                            Log.d("BookViewModel", "Skipped duplicate URI import (${duplicateMatch.reason}): $bookTitle")
+                            continue
+                        }
+                    }
+
                     val permanentFile = File(booksDir, "${parsedBook.sha1}.$ext")
                     try {
                         tempFile.copyTo(permanentFile, overwrite = true)
@@ -179,18 +211,14 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     tempFile = null
 
-                    val bookTitle = if (parsedBook.title.isBlank() || parsedBook.title.startsWith("import_")) {
-                        cleanBookTitleFromName(displayName)
-                    } else {
-                        parsedBook.title
-                    }
-
                     val finalBook = parsedBook.copy(
                         filePath = permanentFile.absolutePath,
                         title = bookTitle
                     )
-                    bookDao.importOrUpdateBook(finalBook)
-                    successCount++
+                    val added = bookDao.importOrUpdateBookReturningIsNew(finalBook)
+                    if (added || duplicateMatch != null) {
+                        successCount++
+                    }
                 } catch (e: CancellationException) {
                     try { tempFile?.delete() } catch (_: Throwable) {}
                     throw e
@@ -220,6 +248,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                 if (cover1.exists()) cover1.delete()
                 val cover2 = File(ctx.filesDir, "covers/${book.sha1}.jpg")
                 if (cover2.exists()) cover2.delete()
+                ScannerPreferences(ctx).clearDuplicateSkippedCache()
             } catch (e: Exception) {
                 Log.e("BookViewModel", "Error deleting book: ${book.title}", e)
             }
@@ -273,6 +302,36 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
+                val bookTitle = if (parsedBook.title.isBlank() || parsedBook.title.startsWith("import_")) {
+                    cleanBookTitleFromName(displayName)
+                } else {
+                    parsedBook.title
+                }
+
+                val candidateBook = parsedBook.copy(
+                    title = bookTitle,
+                    filePath = displayName
+                )
+                val existingBooks = try { bookDao.getAllBooksSync() } catch (_: Throwable) { emptyList() }
+                val duplicateMatch = BookDeduplicator.findDuplicate(candidateBook, existingBooks)
+                if (duplicateMatch != null) {
+                    val existingPath = duplicateMatch.existing.filePath
+                    val existingFileExists = !existingPath.isNullOrBlank() && File(existingPath).exists()
+                    if (existingFileExists) {
+                        val merged = BookDeduplicator.mergeDuplicate(
+                            duplicateMatch.existing,
+                            candidateBook.copy(filePath = existingPath)
+                        )
+                        if (merged != duplicateMatch.existing) {
+                            bookDao.updateBook(merged)
+                        }
+                        tempFile.delete()
+                        tempFile = null
+                        withContext(Dispatchers.Main) { callback?.invoke(false, "Книга уже есть в библиотеке") }
+                        return@launch
+                    }
+                }
+
                 val permanentFile = File(booksDir, "${parsedBook.sha1}.$ext")
                 try {
                     tempFile.copyTo(permanentFile, overwrite = true)
@@ -282,18 +341,18 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 tempFile = null
 
-                val bookTitle = if (parsedBook.title.isBlank() || parsedBook.title.startsWith("import_")) {
-                    cleanBookTitleFromName(displayName)
-                } else {
-                    parsedBook.title
-                }
-
                 val finalBook = parsedBook.copy(
                     filePath = permanentFile.absolutePath,
                     title = bookTitle
                 )
-                bookDao.importOrUpdateBook(finalBook)
-                withContext(Dispatchers.Main) { callback?.invoke(true, "Книга успешно добавлена") }
+                val isNew = bookDao.importOrUpdateBookReturningIsNew(finalBook)
+                withContext(Dispatchers.Main) {
+                    if (isNew) {
+                        callback?.invoke(true, "Книга успешно добавлена")
+                    } else {
+                        callback?.invoke(true, "Книга обновлена в библиотеке")
+                    }
+                }
             } catch (e: CancellationException) {
                 try { tempFile?.delete() } catch (_: Throwable) {}
                 throw e
@@ -309,6 +368,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 bookDao.deleteAllScannedFiles()
+                ScannerPreferences(getApplication<Application>().applicationContext).clearDuplicateSkippedCache()
             } catch (e: Exception) {
                 Log.e("BookViewModel", "Error clearing cache", e)
             }
@@ -319,6 +379,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 bookDao.deleteAllBooks()
+                ScannerPreferences(getApplication<Application>().applicationContext).clearDuplicateSkippedCache()
             } catch (e: Exception) {
                 Log.e("BookViewModel", "Error clearing library", e)
             }
