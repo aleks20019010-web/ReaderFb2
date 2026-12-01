@@ -538,13 +538,36 @@ fun ReaderComposeScreen(
 
     LaunchedEffect(sha1) {
         if (sha1.isNotEmpty()) {
+            val bookEntity = database.bookDao().getBookBySha1(sha1)
             val progress = progressRepository.getProgress(sha1)
-            val spOffset = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).getInt("book_char_offset_$sha1", 0)
+            val readerPrefs = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
+            val spOffset = readerPrefs.getInt("book_char_offset_$sha1", 0)
+            val spPage = readerPrefs.getInt("book_page_$sha1", 0)
+            val spTimestamp = readerPrefs.getLong("book_last_timestamp_$sha1", 0L)
             val safeRecord = com.nightread.app.data.SafeProgressManager.getInstance(context).loadProgressRecord(sha1)
-            val restoredOffset = maxOf(progress?.sourceOffset ?: 0, spOffset, safeRecord.textOffset)
 
+            val roomOffset = progress?.sourceOffset ?: 0
+            val roomPage = bookEntity?.currentPageIndex ?: 0
+            val roomTimestamp = progress?.updatedAt ?: 0L
+
+            class ProgressCandidate(val offset: Int, val page: Int, val timestamp: Long)
+            val candidates = listOf(
+                ProgressCandidate(roomOffset, roomPage, roomTimestamp),
+                ProgressCandidate(spOffset, spPage, spTimestamp),
+                ProgressCandidate(safeRecord.textOffset, safeRecord.pageIndex, safeRecord.timestamp)
+            )
+            val nonZeroTimed = candidates.filter { it.timestamp > 0L && (it.offset > 0 || it.page > 0) }
+            val best = if (nonZeroTimed.isNotEmpty()) {
+                nonZeroTimed.maxByOrNull { it.timestamp }!!
+            } else {
+                candidates.maxByOrNull { it.offset }!!
+            }
+
+            val restoredOffset = best.offset
             savedTextOffset = restoredOffset
-            if (safeRecord.pageIndex >= 0) {
+            if (best.page > 0) {
+                currentWebViewPage = best.page
+            } else if (safeRecord.pageIndex >= 0) {
                 currentWebViewPage = safeRecord.pageIndex
             }
             if (safeRecord.totalPages > 0) {
@@ -557,7 +580,7 @@ fun ReaderComposeScreen(
                 isRestoringProgress = false
             }
             isProgressLoaded = true
-            android.util.Log.d("ReadingProgress", "RESTORE bookId=$sha1 offset=$restoredOffset page=${safeRecord.pageIndex}/${safeRecord.totalPages}")
+            android.util.Log.d("ReadingProgress", "RESTORE bookId=$sha1 offset=$restoredOffset page=$currentWebViewPage/$totalWebViewPages ts=${best.timestamp}")
         }
     }
 
@@ -565,23 +588,31 @@ fun ReaderComposeScreen(
         if (!isRestoringProgress && sha1.isNotEmpty() && savedTextOffset >= 0) {
             delay(400)
 
-            android.util.Log.d("ReadingProgress", "SAVE (debounce) bookId=$sha1 offset=$savedTextOffset page=$currentWebViewPage/$totalWebViewPages")
-            progressRepository.saveProgress(
-                com.nightread.app.data.ReadingProgress(
-                    bookId = sha1,
-                    sourceOffset = savedTextOffset,
-                    updatedAt = System.currentTimeMillis()
-                )
+            val now = System.currentTimeMillis()
+            val totalChars = if (mainText.isNotEmpty()) {
+                mainText.length
+            } else {
+                database.bookDao().getBookBySha1(sha1)?.totalCharacters ?: 0
+            }
+            android.util.Log.d("ReadingProgress", "SAVE (debounce) bookId=$sha1 offset=$savedTextOffset page=$currentWebViewPage/$totalWebViewPages totalChars=$totalChars")
+            database.bookDao().updateProgressAndPage(
+                sha1 = sha1,
+                charOffset = savedTextOffset,
+                pageIndex = currentWebViewPage,
+                totalChars = totalChars,
+                timestamp = now
             )
-            com.nightread.app.data.SafeProgressManager.getInstance(context).saveProgressSync(
+            com.nightread.app.data.SafeProgressManager.getInstance(context).saveProgressWithTimestamp(
                 bookId = sha1,
                 pageIndex = currentWebViewPage,
                 totalPages = totalWebViewPages,
-                textOffset = savedTextOffset
+                textOffset = savedTextOffset,
+                timestamp = now
             )
             context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
+                .putInt("book_page_$sha1", currentWebViewPage)
                 .putInt("book_char_offset_$sha1", savedTextOffset)
-                .putLong("book_last_timestamp_$sha1", System.currentTimeMillis())
+                .putLong("book_last_timestamp_$sha1", now)
                 .apply()
         }
     }
@@ -590,32 +621,49 @@ fun ReaderComposeScreen(
     val latestSavedOffset by rememberUpdatedState(savedTextOffset)
     val latestWebViewPage by rememberUpdatedState(currentWebViewPage)
     val latestTotalPages by rememberUpdatedState(totalWebViewPages)
+    val latestMainTextLength by rememberUpdatedState(mainText.length)
 
     DisposableEffect(lifecycleOwner, sha1) {
         fun persistProgressAsync() {
             val offsetToSave = latestSavedOffset
             val pageToSave = latestWebViewPage
             val totalToSave = latestTotalPages
+            val textLengthSnapshot = latestMainTextLength
             if (sha1.isNotEmpty() && offsetToSave >= 0) {
+                val now = System.currentTimeMillis()
                 context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
+                    .putInt("book_page_$sha1", pageToSave)
                     .putInt("book_char_offset_$sha1", offsetToSave)
-                    .putLong("book_last_timestamp_$sha1", System.currentTimeMillis())
+                    .putLong("book_last_timestamp_$sha1", now)
                     .apply()
                 coroutineScope.launch(Dispatchers.IO) {
                     runCatching {
-                        progressRepository.saveProgress(
-                            com.nightread.app.data.ReadingProgress(
-                                bookId = sha1,
-                                sourceOffset = offsetToSave,
-                                updatedAt = System.currentTimeMillis()
-                            )
+                        val totalChars = if (textLengthSnapshot > 0) {
+                            textLengthSnapshot
+                        } else {
+                            database.bookDao().getBookBySha1(sha1)?.totalCharacters ?: 0
+                        }
+                        database.bookDao().updateProgressAndPage(
+                            sha1 = sha1,
+                            charOffset = offsetToSave,
+                            pageIndex = pageToSave,
+                            totalChars = totalChars,
+                            timestamp = now
                         )
-                        com.nightread.app.data.SafeProgressManager.getInstance(context).saveProgressSync(
+                        com.nightread.app.data.SafeProgressManager.getInstance(context).saveProgressWithTimestamp(
                             bookId = sha1,
                             pageIndex = pageToSave,
                             totalPages = totalToSave,
-                            textOffset = offsetToSave
+                            textOffset = offsetToSave,
+                            timestamp = now
                         )
+                        if (offsetToSave > 0 && com.nightread.app.data.YandexDiskManager.isAuthorized(context)) {
+                            com.nightread.app.service.ProgressSyncWorker.scheduleProgressSync(
+                                context.applicationContext,
+                                sha1,
+                                offsetToSave
+                            )
+                        }
                     }
                 }
             }

@@ -104,6 +104,12 @@ class MainApplication : Application(), ImageLoaderFactory, androidx.work.Configu
 
         runCatching { deleteDatabase("sync_progress.db") }
 
+        // Schedule automatic background book discovery (periodic + instant MediaStore watcher)
+        runCatching {
+            com.nightread.app.service.AutoDiscoveryWorker.schedule(this)
+            com.nightread.app.service.AutoDiscoveryWorker.scheduleContentTriggered(this)
+        }
+
         // Apply theme immediately on startup
         ThemeManager.applyTheme(this)
     }

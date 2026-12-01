@@ -101,17 +101,13 @@ class AutoDiscoveryService : Service() {
                 val bookDao = AppDatabase.getDatabase(this@AutoDiscoveryService).bookDao()
                 val scanner = com.nightread.app.scanner.LibraryScanner.getInstance(this@AutoDiscoveryService, bookDao)
                 if (scanner.isScanning) return@launch
-                
-                val initialCount = try { bookDao.getBooksCount() } catch (e: Throwable) { 0 }
-                scanner.scanBooks().join()
-                val newCount = try { bookDao.getBooksCount() } catch (e: Throwable) { initialCount }
-                
-                val added = newCount - initialCount
-                if (added > 0) {
+
+                val added = scanner.importSingleFile(file)
+                if (added) {
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         try {
-                            android.widget.Toast.makeText(this@AutoDiscoveryService, "Найдено новых книг: $added", android.widget.Toast.LENGTH_SHORT).show()
-                        } catch (e: Throwable) {}
+                            android.widget.Toast.makeText(this@AutoDiscoveryService, "Добавлена новая книга: ${file.nameWithoutExtension}", android.widget.Toast.LENGTH_SHORT).show()
+                        } catch (_: Throwable) {}
                     }
                 }
             } catch (e: Throwable) {

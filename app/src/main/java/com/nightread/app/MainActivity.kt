@@ -32,6 +32,7 @@ class MainActivity : BaseActivity() {
     private lateinit var navView: NavigationView
 
     private var isMainUiInitialized = false
+    private var lastResumeDiscoveryMs = 0L
 
     override fun shouldApplyGalaxyBackground(): Boolean = false
 
@@ -136,9 +137,11 @@ class MainActivity : BaseActivity() {
             launch(Dispatchers.IO) {
                 try {
                     if (hasStoragePermission()) {
+                        com.nightread.app.service.AutoDiscoveryWorker.schedule(this@MainActivity)
+                        com.nightread.app.service.AutoDiscoveryWorker.scheduleContentTriggered(this@MainActivity)
                         withContext(Dispatchers.Main) {
                             val bookViewModel = androidx.lifecycle.ViewModelProvider(this@MainActivity).get(com.nightread.app.ui.BookViewModel::class.java)
-                            bookViewModel.startIncrementalBookScan()
+                            bookViewModel.startIncrementalBookScan(silent = true)
                         }
                     }
                     if (com.nightread.app.data.SettingsManager.isAutoSyncEnabled(this@MainActivity)) {
@@ -365,6 +368,15 @@ class MainActivity : BaseActivity() {
         }
         com.nightread.app.service.ReminderWorker.updateLastOpenTime(this)
         com.nightread.app.service.ReminderWorker.schedule(this)
+
+        if (!isSplashActive && hasStoragePermission()) {
+            val now = System.currentTimeMillis()
+            if (now - lastResumeDiscoveryMs >= 15_000L) {
+                lastResumeDiscoveryMs = now
+                val bookViewModel = androidx.lifecycle.ViewModelProvider(this).get(com.nightread.app.ui.BookViewModel::class.java)
+                bookViewModel.startIncrementalBookScan(silent = true)
+            }
+        }
     }
 
     override fun onPause() {
@@ -496,6 +508,8 @@ class MainActivity : BaseActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == com.nightread.app.util.StoragePermissionHelper.REQUEST_CODE_ALL_FILES) {
             if (hasStoragePermission()) {
+                com.nightread.app.service.AutoDiscoveryWorker.schedule(this)
+                com.nightread.app.service.AutoDiscoveryWorker.scheduleContentTriggered(this)
                 val bookViewModel = androidx.lifecycle.ViewModelProvider(this).get(com.nightread.app.ui.BookViewModel::class.java)
                 bookViewModel.startLocalBookScan()
                 CustomToast.show(this, "Разрешение получено. Запуск сканирования...")
@@ -509,6 +523,8 @@ class MainActivity : BaseActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == com.nightread.app.util.StoragePermissionHelper.REQUEST_CODE_LEGACY_STORAGE) {
             if (hasStoragePermission()) {
+                com.nightread.app.service.AutoDiscoveryWorker.schedule(this)
+                com.nightread.app.service.AutoDiscoveryWorker.scheduleContentTriggered(this)
                 val bookViewModel = androidx.lifecycle.ViewModelProvider(this).get(com.nightread.app.ui.BookViewModel::class.java)
                 bookViewModel.startLocalBookScan()
                 CustomToast.show(this, "Разрешение получено. Запуск сканирования...")

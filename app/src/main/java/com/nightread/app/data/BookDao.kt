@@ -66,6 +66,13 @@ interface BookDao {
         }
     }
 
+    @androidx.room.Transaction
+    suspend fun importOrUpdateBooks(books: List<BookEntity>) {
+        for (book in books) {
+            importOrUpdateBook(book)
+        }
+    }
+
     @Query("SELECT * FROM books WHERE author = :author ORDER BY title ASC")
     fun getBooksByAuthor(author: String): Flow<List<BookEntity>>
 

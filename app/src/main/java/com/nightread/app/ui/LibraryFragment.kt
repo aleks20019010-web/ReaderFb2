@@ -219,8 +219,8 @@ class LibraryFragment : Fragment() {
         val act = activity ?: return
         val ctx = context ?: return
         com.nightread.app.util.StoragePermissionHelper.checkAndRequestStoragePermission(act) {
-            viewModel.startLocalBookScan()
-            CustomToast.show(ctx, "Запуск сканирования книг...")
+            viewModel.startIncrementalBookScan(silent = false)
+            CustomToast.show(ctx, "Поиск новых книг...")
         }
     }
 
@@ -228,8 +228,10 @@ class LibraryFragment : Fragment() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         val ctx = context ?: return
         if (com.nightread.app.util.StoragePermissionHelper.hasStoragePermission(ctx)) {
-            viewModel.startLocalBookScan()
-            CustomToast.show(ctx, "Запуск сканирования книг...")
+            com.nightread.app.service.AutoDiscoveryWorker.schedule(ctx)
+            com.nightread.app.service.AutoDiscoveryWorker.scheduleContentTriggered(ctx)
+            viewModel.startIncrementalBookScan(silent = false)
+            CustomToast.show(ctx, "Поиск новых книг...")
         } else {
             CustomToast.show(ctx, getString(R.string.storage_permission_denied))
         }

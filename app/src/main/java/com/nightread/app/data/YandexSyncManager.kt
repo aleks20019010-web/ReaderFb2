@@ -655,14 +655,22 @@ class YandexSyncManager(private val context: Context) {
                                         sha1 = localBook.sha1,
                                         charOffset = cloudProgress.charOffset,
                                         pageIndex = cloudProgress.page,
-                                        totalChars = cloudProgress.totalChars,
+                                        totalChars = if (cloudProgress.totalChars > 0) cloudProgress.totalChars else localBook.totalCharacters,
                                         timestamp = cloudProgress.lastReadTime
                                     )
                                     context.getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
                                         .edit()
                                         .putInt("book_page_${localBook.sha1}", cloudProgress.page)
                                         .putInt("book_char_offset_${localBook.sha1}", cloudProgress.charOffset)
+                                        .putLong("book_last_timestamp_${localBook.sha1}", cloudProgress.lastReadTime)
                                         .apply()
+                                    SafeProgressManager.getInstance(context).saveProgressWithTimestamp(
+                                        bookId = localBook.sha1,
+                                        pageIndex = cloudProgress.page,
+                                        totalPages = 0,
+                                        textOffset = cloudProgress.charOffset,
+                                        timestamp = cloudProgress.lastReadTime
+                                    )
                                     Log.d(TAG, "Обновлен локальный прогресс для книги: ${localBook.title} (смещение: ${cloudProgress.charOffset}, страница: ${cloudProgress.page})")
                                 }
                             }
@@ -710,11 +718,16 @@ class YandexSyncManager(private val context: Context) {
                         }
                         val cleanPath = YandexDiskManager.normalizePath("$syncFolder/Progress/$cloudProgressName")
                         val link = YandexDiskManager.api.getUploadLink(authHeader, cleanPath)
-                        YandexDiskManager.api.uploadFile(
+                        val uploadResp = YandexDiskManager.api.uploadFile(
                             link.href,
                             json.toByteArray(StandardCharsets.UTF_8).toRequestBody("application/json".toMediaType())
                         )
-                        Log.d(TAG, "Загружен прогресс в облако для книги: ${localBook.title} (смещение: ${localBook.currentProgressChar}, страница: ${localBook.currentPageIndex})")
+                        if (uploadResp.isSuccessful) {
+                            Log.d(TAG, "Загружен прогресс в облако для книги: ${localBook.title} (смещение: ${localBook.currentProgressChar}, страница: ${localBook.currentPageIndex})")
+                        } else {
+                            if (uploadResp.code() == 401) YandexDiskManager.clearToken(context)
+                            Log.e(TAG, "Ошибка отправки прогресса для '${localBook.title}': HTTP ${uploadResp.code()}")
+                        }
                     } catch (e: Exception) {
                         Log.e(TAG, "Ошибка отправки прогресса для '${localBook.title}'", e)
                     }
@@ -808,7 +821,7 @@ class YandexSyncManager(private val context: Context) {
                         
                         if (isFb3) {
                             val parsed = com.nightread.app.service.Fb3Parser.parseFb3(tempFile, originalName.substringBeforeLast(".").removeSuffix(".fb3"))
-                            sha1 = computeSha1Stream(tempFile.inputStream())
+                            sha1 = Sha1Helper.computeSha1FromContent(tempFile) ?: computeSha1Stream(tempFile.inputStream())
                             titleText = parsed.title
                             authorText = parsed.author
                             seriesText = parsed.series
@@ -887,7 +900,7 @@ class YandexSyncManager(private val context: Context) {
                                 }
                             }
                             
-                            sha1 = computeSha1Stream(tempFile.inputStream())
+                            sha1 = Sha1Helper.computeSha1FromContent(tempFile) ?: computeSha1Stream(tempFile.inputStream())
                             
                             if (processSuccess) {
                                 fb2StreamAndDo { input ->
@@ -896,14 +909,17 @@ class YandexSyncManager(private val context: Context) {
                             }
                         }
                         
-                        val finalSha1 = sha1?.takeIf { it.isNotBlank() } ?: computeSha1Stream(tempFile.inputStream())
+                        val finalSha1 = sha1?.takeIf { it.isNotBlank() }
+                            ?: Sha1Helper.computeSha1FromContent(tempFile)
+                            ?: computeSha1Stream(tempFile.inputStream())
                         val finalTitle = titleText?.takeIf { it.isNotBlank() } ?: originalName.substringBeforeLast(".")
                         val finalAuthor = authorText?.takeIf { it.isNotBlank() } ?: "Неизвестный автор"
 
                         val localFile = File(booksDirectory, originalName)
                         tempFile.copyTo(localFile, overwrite = true)
                         
-                        val progressPayload = cloudProgressMap[finalSha1]
+                        val downloadSyncKey = SyncKeyHelper.getSyncKey(originalName, finalSha1)
+                        val progressPayload = cloudProgressMap[downloadSyncKey] ?: cloudProgressMap[finalSha1]
 
                         val newBook = BookEntity(
                             sha1 = finalSha1,

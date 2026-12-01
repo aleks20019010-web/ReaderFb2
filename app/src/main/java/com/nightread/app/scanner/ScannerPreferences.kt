@@ -20,6 +20,9 @@ class ScannerPreferences(private val context: Context) {
         private const val KEY_LIBRARY_HASH = "library_hash"
         private const val KEY_TOTAL_BOOKS = "total_books"
         private const val KEY_LAST_SCAN_DURATION = "last_scan_duration"
+        private const val KEY_CHECKED_NO_COVER = "checked_no_cover_sha1s"
+        private const val KEY_NON_BOOK_ZIPS = "non_book_zip_cache"
+        private const val MAX_NON_BOOK_ZIP_CACHE = 2000
     }
     
     fun saveLastScanTime(time: Long) {
@@ -101,6 +104,46 @@ class ScannerPreferences(private val context: Context) {
             0
         }
     }
+
+    fun getCheckedNoCoverSha1s(): MutableSet<String> {
+        return try {
+            HashSet(prefs.getStringSet(KEY_CHECKED_NO_COVER, emptySet()) ?: emptySet())
+        } catch (_: Exception) {
+            HashSet()
+        }
+    }
+
+    fun markCheckedNoCover(sha1s: Collection<String>) {
+        if (sha1s.isEmpty()) return
+        try {
+            val current = getCheckedNoCoverSha1s()
+            current.addAll(sha1s)
+            prefs.edit().putStringSet(KEY_CHECKED_NO_COVER, current).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving checked no-cover cache", e)
+        }
+    }
+
+    fun getNonBookZipCache(): MutableSet<String> {
+        return try {
+            HashSet(prefs.getStringSet(KEY_NON_BOOK_ZIPS, emptySet()) ?: emptySet())
+        } catch (_: Exception) {
+            HashSet()
+        }
+    }
+
+    fun saveNonBookZipCache(entries: Set<String>) {
+        try {
+            val trimmed = if (entries.size > MAX_NON_BOOK_ZIP_CACHE) {
+                entries.toList().takeLast(MAX_NON_BOOK_ZIP_CACHE).toSet()
+            } else {
+                HashSet(entries)
+            }
+            prefs.edit().putStringSet(KEY_NON_BOOK_ZIPS, trimmed).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving non-book zip cache", e)
+        }
+    }
     
     fun isLibraryChanged(currentHash: String): Boolean {
         return try {
@@ -114,126 +157,44 @@ class ScannerPreferences(private val context: Context) {
     suspend fun calculateMediaStoreHash(): String {
         return withContext(Dispatchers.IO) {
             try {
-                val externalStorage = Environment.getExternalStorageDirectory()
-                val bookDirs = listOf(
-                    "Books", "books", "Книги", "книги",
-                    "Download", "Downloads", "Загрузки",
-                    "Documents", "Документы",
-                    "Ebooks", "eBooks", "Library", "library"
-                )
-                
-                val dirs = mutableListOf<File>()
-                
-                for (dirName in bookDirs) {
-                    try {
-                        val dir = File(externalStorage, dirName)
-                        if (dir.exists() && dir.isDirectory && dir.canRead()) {
-                            dirs.add(dir)
-                        }
-                    } catch (e: Exception) {
-                        // Пропускаем
-                    }
-                }
-                
-                try {
-                    val appDirs = context.getExternalFilesDirs(null)
-                    for (dir in appDirs) {
-                        if (dir != null && dir.exists() && dir.canRead()) {
-                            dirs.add(dir)
-                        }
-                    }
-                    if (context.filesDir != null && context.filesDir.exists()) {
-                        dirs.add(context.filesDir)
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error getting app dirs", e)
-                }
-                
-                if (dirs.isEmpty()) {
-                    Log.w(TAG, "No scan directories found")
-                    return@withContext System.currentTimeMillis().toString()
-                }
-                
                 val sb = StringBuilder()
-                
-                for (dir in dirs) {
-                    try {
-                        val visited = mutableSetOf<String>()
-                        scanDirectoryForHash(dir, sb, 0, visited)
-                    } catch (e: Throwable) {
-                        Log.e(TAG, "Error scanning dir for hash: ${dir.absolutePath}", e)
+                val uri = android.provider.MediaStore.Files.getContentUri("external")
+                val projection = arrayOf(
+                    android.provider.MediaStore.Files.FileColumns.DATA,
+                    android.provider.MediaStore.Files.FileColumns.SIZE,
+                    android.provider.MediaStore.Files.FileColumns.DATE_MODIFIED
+                )
+                val selection = buildString {
+                    append("${android.provider.MediaStore.Files.FileColumns.DATA} LIKE '%.fb2' OR ")
+                    append("${android.provider.MediaStore.Files.FileColumns.DATA} LIKE '%.epub' OR ")
+                    append("${android.provider.MediaStore.Files.FileColumns.DATA} LIKE '%.fb3' OR ")
+                    append("${android.provider.MediaStore.Files.FileColumns.DATA} LIKE '%.mobi' OR ")
+                    append("${android.provider.MediaStore.Files.FileColumns.DATA} LIKE '%.azw' OR ")
+                    append("${android.provider.MediaStore.Files.FileColumns.DATA} LIKE '%.azw3' OR ")
+                    append("${android.provider.MediaStore.Files.FileColumns.DATA} LIKE '%.fbz' OR ")
+                    append("${android.provider.MediaStore.Files.FileColumns.DATA} LIKE '%.zip'")
+                }
+                context.contentResolver.query(uri, projection, selection, null, null)?.use { cursor ->
+                    val dataIdx = cursor.getColumnIndex(android.provider.MediaStore.Files.FileColumns.DATA)
+                    val sizeIdx = cursor.getColumnIndex(android.provider.MediaStore.Files.FileColumns.SIZE)
+                    val modIdx = cursor.getColumnIndex(android.provider.MediaStore.Files.FileColumns.DATE_MODIFIED)
+                    while (cursor.moveToNext() && sb.length < 150_000) {
+                        val path = if (dataIdx >= 0) cursor.getString(dataIdx) else null
+                        if (!path.isNullOrBlank()) {
+                            val size = if (sizeIdx >= 0) cursor.getLong(sizeIdx) else 0L
+                            val mod = if (modIdx >= 0) cursor.getLong(modIdx) else 0L
+                            sb.append(path).append('_').append(size).append('_').append(mod).append('|')
+                        }
                     }
                 }
-                
                 val input = if (sb.isNotEmpty()) sb.toString() else System.currentTimeMillis().toString()
                 MessageDigest.getInstance("SHA-1")
                     .digest(input.toByteArray())
                     .joinToString("") { "%02x".format(it) }
             } catch (e: Exception) {
-                Log.e(TAG, "Error calculating hash", e)
+                Log.e(TAG, "Error calculating MediaStore hash", e)
                 System.currentTimeMillis().toString()
             }
-        }
-    }
-    
-    private fun scanDirectoryForHash(dir: File, sb: StringBuilder, depth: Int, visitedPaths: MutableSet<String>) {
-        if (depth > 3) return
-        if (sb.length > 100_000) return
-        
-        try {
-            val canonical = try { dir.canonicalPath } catch (e: Throwable) { dir.absolutePath }
-            if (!visitedPaths.add(canonical)) return
-            
-            val files = try {
-                dir.listFiles()
-            } catch (e: Throwable) {
-                null
-            }
-            
-            if (files == null) return
-            
-            for (file in files) {
-                if (sb.length > 100_000) return
-                
-                try {
-                    if (file.isFile && isBookFile(file)) {
-                        sb.append(file.absolutePath)
-                          .append("_")
-                          .append(file.length())
-                          .append("_")
-                          .append(file.lastModified())
-                          .append("|")
-                    }
-                } catch (e: Throwable) {
-                    // Пропускаем
-                }
-            }
-            
-            for (subDir in files) {
-                if (sb.length > 100_000) return
-                
-                try {
-                    if (subDir.isDirectory && !subDir.name.startsWith(".")) {
-                        scanDirectoryForHash(subDir, sb, depth + 1, visitedPaths)
-                    }
-                } catch (e: Throwable) {
-                    // Пропускаем
-                }
-            }
-        } catch (e: Throwable) {
-            Log.e(TAG, "Error in scanDirectoryForHash", e)
-        }
-    }
-
-    private fun isBookFile(file: File): Boolean {
-        return try {
-            val name = file.name.lowercase()
-            name.endsWith(".fb2") || name.endsWith(".fb2.zip") || name.endsWith(".fbz") ||
-                    name.endsWith(".epub") || name.endsWith(".fb3") || name.endsWith(".fb3.zip") ||
-                    name.endsWith(".mobi") || name.endsWith(".azw") || name.endsWith(".azw3") ||
-                    name.endsWith(".zip")
-        } catch (e: Exception) {
-            false
         }
     }
     
