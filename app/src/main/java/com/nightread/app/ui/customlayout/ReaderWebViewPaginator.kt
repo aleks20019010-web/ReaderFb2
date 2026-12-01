@@ -145,6 +145,14 @@ object ReaderWebViewPaginator {
                     s, del, strike {
                         text-decoration: line-through;
                     }
+                    #content-container > *:first-child,
+                    #content-container > h1:first-child,
+                    #content-container > .chapter-title:first-child,
+                    #content-container > .prologue-title:first-child,
+                    #content-container > .annotation-title:first-child {
+                        break-before: auto !important;
+                        -webkit-column-break-before: auto !important;
+                    }
                     h1, h2, h3, h4, h5, h6, .chapter-title, .prologue-title, .annotation-title {
                         break-inside: avoid !important;
                         break-after: avoid !important;
@@ -161,8 +169,21 @@ object ReaderWebViewPaginator {
                         padding-left: ${safeLeftPadding}px !important;
                         padding-right: ${safeRightPadding}px !important;
                     }
+                    h1, h2, .chapter-title, .prologue-title, .annotation-title {
+                        break-before: column !important;
+                        -webkit-column-break-before: always !important;
+                    }
+                    h1 + h1, h1 + h2, h2 + h1,
+                    .chapter-title + .chapter-title,
+                    .prologue-title + .chapter-title,
+                    .annotation-title + .chapter-title {
+                        break-before: auto !important;
+                        -webkit-column-break-before: auto !important;
+                        padding-top: 0.4em !important;
+                    }
                     .page-break {
                         break-before: column;
+                        -webkit-column-break-before: always;
                         height: 0;
                         margin: 0;
                         padding: 0;
