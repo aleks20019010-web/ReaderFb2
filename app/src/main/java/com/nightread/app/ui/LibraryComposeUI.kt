@@ -415,12 +415,8 @@ private fun GlassBookCard(
         Brush.linearGradient(listOf(start, end))
     }
 
-    val progressFraction = remember(book.currentProgressChar, book.totalCharacters) {
-        if (book.totalCharacters > 0 && book.currentProgressChar > 0) {
-            (book.currentProgressChar.toFloat() / book.totalCharacters.toFloat()).coerceIn(0f, 1f)
-        } else {
-            0f
-        }
+    val progressFraction = remember(book.currentProgressChar, book.currentPageIndex, book.totalCharacters) {
+        com.nightread.app.data.BookReadingStatus.progressFraction(book)
     }
 
     val initialLetter = remember(book.title) {
@@ -735,7 +731,7 @@ private fun GlassBookRowItem(book: BookEntity, onClicked: () -> Unit) {
         } else null
     }
 
-    val progress = if (book.totalCharacters > 0) (book.currentProgressChar.toFloat() / book.totalCharacters) else 0f
+    val progress = com.nightread.app.data.BookReadingStatus.progressFraction(book)
 
     Box(
         modifier = Modifier

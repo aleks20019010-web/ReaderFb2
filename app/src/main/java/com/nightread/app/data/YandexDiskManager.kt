@@ -498,18 +498,14 @@ object YandexDiskManager {
         try {
             val database = AppDatabase.getDatabase(context)
             val book = database.bookDao().getBookBySha1(sha1) ?: return@withContext
-            val totalChars = book.totalCharacters
-            val progress = if (totalChars > 0) (progressChar.toLong() * 100 / totalChars).toInt().coerceIn(0, 100) else 0
+            val effectiveChar = maxOf(progressChar, book.currentProgressChar)
+            if (effectiveChar <= 0 && book.currentPageIndex <= 0) {
+                Log.d(TAG, "Skipping pushProgressToCloud for unstarted book $sha1")
+                return@withContext
+            }
             val fileName = book.filePath?.let { File(it).name } ?: "${book.title}.fb2"
             val syncKey = SyncKeyHelper.getSyncKey(fileName, sha1)
-            val payload = BookProgressPayload(
-                sha1 = syncKey,
-                page = book.currentPageIndex,
-                charOffset = progressChar,
-                progress = progress,
-                lastReadTime = System.currentTimeMillis(),
-                totalChars = totalChars
-            )
+            val payload = BookReadingStatus.buildCloudPayload(book, syncKey, overrideCharOffset = effectiveChar)
             val progressAdapter = moshi.adapter(BookProgressPayload::class.java)
             val json = progressAdapter.toJson(payload)
             val cloudProgressName = "$syncKey.json"
@@ -526,7 +522,7 @@ object YandexDiskManager {
                 if (uploadResp.code() == 401) clearToken(context)
                 throw java.io.IOException("Failed uploading progress for $sha1: HTTP ${uploadResp.code()}")
             }
-            Log.d(TAG, "Direct push progress for book $sha1 (key: $syncKey) successful.")
+            Log.d(TAG, "Direct push progress for book $sha1 (key: $syncKey, pct=${payload.progress}%) successful.")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to push single progress to cloud", e)
             throw e
@@ -543,9 +539,13 @@ object YandexDiskManager {
             val progressItems = getAllFilesFromFolder(context, authHeader, progressFolder)
             val progressAdapter = moshi.adapter(BookProgressPayload::class.java)
             val allBooks = database.bookDao().getAllBooksSync()
-            val localBooksByKey = allBooks.associateBy {
-                val fn = it.filePath?.let { p -> File(p).name } ?: "${it.title}.fb2"
-                SyncKeyHelper.getSyncKey(fn, it.sha1)
+            val localBooksByKey = HashMap<String, BookEntity>(allBooks.size)
+            val localBooksBySha1 = HashMap<String, BookEntity>(allBooks.size)
+            for (b in allBooks) {
+                val fn = b.filePath?.let { p -> File(p).name } ?: "${b.title}.fb2"
+                val key = SyncKeyHelper.getSyncKey(fn, b.sha1)
+                if (key.isNotEmpty()) localBooksByKey[key] = b
+                if (b.sha1.isNotEmpty()) localBooksBySha1[b.sha1] = b
             }
 
             for (item in progressItems) {
@@ -559,32 +559,36 @@ object YandexDiskManager {
                         if (!jsonStr.isNullOrBlank()) {
                             val cloudProgress = progressAdapter.fromJson(jsonStr)
                             if (cloudProgress != null) {
-                                val localBook = localBooksByKey[cloudProgress.sha1] ?: database.bookDao().getBookBySha1(cloudProgress.sha1)
+                                val localBook = BookReadingStatus.findMatchingLocalBook(
+                                    cloud = cloudProgress,
+                                    localBooks = allBooks,
+                                    bySyncKey = localBooksByKey,
+                                    bySha1 = localBooksBySha1
+                                )
                                 if (localBook != null) {
-                                    val isCloudZero = cloudProgress.page == 0 && cloudProgress.charOffset == 0
-                                    val isLocalNonZero = localBook.currentPageIndex > 0 || localBook.currentProgressChar > 0
-                                    if (cloudProgress.lastReadTime > localBook.lastReadTime && !(isCloudZero && isLocalNonZero)) {
+                                    val resolved = BookReadingStatus.resolveIncomingCloudProgress(localBook, cloudProgress)
+                                    if (resolved != null) {
                                         database.bookDao().updateProgressAndPage(
                                             sha1 = localBook.sha1,
-                                            charOffset = cloudProgress.charOffset,
-                                            pageIndex = cloudProgress.page,
-                                            totalChars = if (cloudProgress.totalChars > 0) cloudProgress.totalChars else localBook.totalCharacters,
-                                            timestamp = cloudProgress.lastReadTime
+                                            charOffset = resolved.charOffset,
+                                            pageIndex = resolved.pageIndex,
+                                            totalChars = resolved.totalChars,
+                                            timestamp = resolved.lastReadTime
                                         )
                                         context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
                                             .edit()
-                                            .putInt("book_page_${localBook.sha1}", cloudProgress.page)
-                                            .putInt("book_char_offset_${localBook.sha1}", cloudProgress.charOffset)
-                                            .putLong("book_last_timestamp_${localBook.sha1}", cloudProgress.lastReadTime)
+                                            .putInt("book_page_${localBook.sha1}", resolved.pageIndex)
+                                            .putInt("book_char_offset_${localBook.sha1}", resolved.charOffset)
+                                            .putLong("book_last_timestamp_${localBook.sha1}", resolved.lastReadTime)
                                             .apply()
                                         SafeProgressManager.getInstance(context).saveProgressWithTimestamp(
                                             bookId = localBook.sha1,
-                                            pageIndex = cloudProgress.page,
+                                            pageIndex = resolved.pageIndex,
                                             totalPages = 0,
-                                            textOffset = cloudProgress.charOffset,
-                                            timestamp = cloudProgress.lastReadTime
+                                            textOffset = resolved.charOffset,
+                                            timestamp = resolved.lastReadTime
                                         )
-                                        Log.d(TAG, "Downloaded cloud progress for ${localBook.title}: page=${cloudProgress.page}, offset=${cloudProgress.charOffset}")
+                                        Log.d(TAG, "Downloaded cloud progress for ${localBook.title}: page=${resolved.pageIndex}, offset=${resolved.charOffset}/${resolved.totalChars}")
                                     }
                                 }
                             }
@@ -611,22 +615,13 @@ object YandexDiskManager {
             val books = database.bookDao().getAllBooksSync()
             val mergedMap = LinkedHashMap<String, BookProgressPayload>(existingCloudProgress)
             for (book in books) {
+                if (!BookReadingStatus.hasStartedReading(book)) continue
                 val fileName = book.filePath?.let { File(it).name } ?: "${book.title}.fb2"
                 val syncKey = SyncKeyHelper.getSyncKey(fileName, book.sha1)
                 if (syncKey.isEmpty()) continue
-                val totalChars = book.totalCharacters
-                val progress = if (totalChars > 0) (book.currentProgressChar.toLong() * 100 / totalChars).toInt().coerceIn(0, 100) else 0
-                val localPayload = BookProgressPayload(
-                    sha1 = syncKey,
-                    page = book.currentPageIndex,
-                    charOffset = book.currentProgressChar,
-                    progress = progress,
-                    lastReadTime = book.lastReadTime,
-                    totalChars = totalChars
-                )
                 val existing = mergedMap[syncKey]
-                if (existing == null || localPayload.lastReadTime >= existing.lastReadTime) {
-                    mergedMap[syncKey] = localPayload
+                if (BookReadingStatus.shouldUploadLocalProgress(book, existing)) {
+                    mergedMap[syncKey] = BookReadingStatus.buildCloudPayload(book, syncKey)
                 }
             }
             val items = mergedMap.values.toList()

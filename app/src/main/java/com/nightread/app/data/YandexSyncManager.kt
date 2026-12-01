@@ -619,6 +619,15 @@ class YandexSyncManager(private val context: Context) {
 
             // Map to store downloaded cloud progress payloads so they can also be applied to newly downloaded books
             val cloudProgressMap = mutableMapOf<String, BookProgressPayload>()
+            val allBooksSnapshot = try { database.bookDao().getAllBooksSync() } catch (_: Exception) { emptyList() }
+            val localBooksByKey = HashMap<String, BookEntity>(allBooksSnapshot.size)
+            val localBooksBySha1 = HashMap<String, BookEntity>(allBooksSnapshot.size)
+            for (b in allBooksSnapshot) {
+                val fn = b.filePath?.let { File(it).name } ?: "${b.title}.fb2"
+                val key = SyncKeyHelper.getSyncKey(fn, b.sha1)
+                if (key.isNotEmpty()) localBooksByKey[key] = b
+                if (b.sha1.isNotEmpty()) localBooksBySha1[b.sha1] = b
+            }
 
             // Скачиваем прогресс с облака
             for (progressItem in stats.cloudProgressItems) {
@@ -640,38 +649,40 @@ class YandexSyncManager(private val context: Context) {
 
                         val cloudProgress = progressAdapter.fromJson(jsonStr)
                         if (cloudProgress != null) {
-                            cloudProgressMap[cloudProgress.sha1] = cloudProgress
-                            val allBooksList = repository.allBooks.first()
-                            val localBook = allBooksList.firstOrNull { b ->
-                                val fn = b.filePath?.let { File(it).name } ?: "${b.title}.fb2"
-                                SyncKeyHelper.getSyncKey(fn, b.sha1) == cloudProgress.sha1
-                            } ?: repository.getBookBySha1(cloudProgress.sha1)
-                            
+                            val existing = cloudProgressMap[cloudProgress.sha1]
+                            if (existing == null || cloudProgress.lastReadTime >= existing.lastReadTime) {
+                                cloudProgressMap[cloudProgress.sha1] = cloudProgress
+                            }
+                            val localBook = BookReadingStatus.findMatchingLocalBook(
+                                cloud = cloudProgress,
+                                localBooks = allBooksSnapshot,
+                                bySyncKey = localBooksByKey,
+                                bySha1 = localBooksBySha1
+                            )
                             if (localBook != null) {
-                                val isCloudZero = cloudProgress.page == 0 && cloudProgress.charOffset == 0
-                                val isLocalNonZero = localBook.currentPageIndex > 0 || localBook.currentProgressChar > 0
-                                if (cloudProgress.lastReadTime > localBook.lastReadTime && !(isCloudZero && isLocalNonZero)) {
+                                val resolved = BookReadingStatus.resolveIncomingCloudProgress(localBook, cloudProgress)
+                                if (resolved != null) {
                                     database.bookDao().updateProgressAndPage(
                                         sha1 = localBook.sha1,
-                                        charOffset = cloudProgress.charOffset,
-                                        pageIndex = cloudProgress.page,
-                                        totalChars = if (cloudProgress.totalChars > 0) cloudProgress.totalChars else localBook.totalCharacters,
-                                        timestamp = cloudProgress.lastReadTime
+                                        charOffset = resolved.charOffset,
+                                        pageIndex = resolved.pageIndex,
+                                        totalChars = resolved.totalChars,
+                                        timestamp = resolved.lastReadTime
                                     )
                                     context.getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
                                         .edit()
-                                        .putInt("book_page_${localBook.sha1}", cloudProgress.page)
-                                        .putInt("book_char_offset_${localBook.sha1}", cloudProgress.charOffset)
-                                        .putLong("book_last_timestamp_${localBook.sha1}", cloudProgress.lastReadTime)
+                                        .putInt("book_page_${localBook.sha1}", resolved.pageIndex)
+                                        .putInt("book_char_offset_${localBook.sha1}", resolved.charOffset)
+                                        .putLong("book_last_timestamp_${localBook.sha1}", resolved.lastReadTime)
                                         .apply()
                                     SafeProgressManager.getInstance(context).saveProgressWithTimestamp(
                                         bookId = localBook.sha1,
-                                        pageIndex = cloudProgress.page,
+                                        pageIndex = resolved.pageIndex,
                                         totalPages = 0,
-                                        textOffset = cloudProgress.charOffset,
-                                        timestamp = cloudProgress.lastReadTime
+                                        textOffset = resolved.charOffset,
+                                        timestamp = resolved.lastReadTime
                                     )
-                                    Log.d(TAG, "Обновлен локальный прогресс для книги: ${localBook.title} (смещение: ${cloudProgress.charOffset}, страница: ${cloudProgress.page})")
+                                    Log.d(TAG, "Обновлен локальный прогресс для книги: ${localBook.title} (смещение: ${resolved.charOffset}/${resolved.totalChars}, страница: ${resolved.pageIndex})")
                                 }
                             }
                         }
@@ -681,8 +692,8 @@ class YandexSyncManager(private val context: Context) {
                 }
             }
 
-            // Загружаем наш локальный прогресс (для всех локальных книг)
-            val updatedLocalBooks = repository.allBooks.first()
+            // Загружаем наш локальный прогресс (только для начатых/прочитанных книг)
+            val updatedLocalBooks = try { database.bookDao().getAllBooksSync() } catch (_: Exception) { emptyList() }
             for (localBook in updatedLocalBooks) {
                 currentCoroutineContext().ensureActive()
                 val fileName = localBook.filePath?.let { File(it).name } ?: "${localBook.title}.fb2"
@@ -690,25 +701,11 @@ class YandexSyncManager(private val context: Context) {
                 if (syncKey.isEmpty()) continue
 
                 val cloudProgressName = "$syncKey.json"
-                val cloudProgress = cloudProgressMap[syncKey]
+                val cloudProgress = BookReadingStatus.findMatchingCloudProgress(localBook, cloudProgressMap)
 
-                // shouldUpload: if there's no cloud progress and we actually have some progress locally, OR if local is newer than cloud
-                val shouldUploadProgress = (cloudProgress == null && (localBook.currentProgressChar > 0 || localBook.lastReadTime > 0 || localBook.currentPageIndex > 0)) || 
-                                           (cloudProgress != null && localBook.lastReadTime > cloudProgress.lastReadTime)
-
-                if (shouldUploadProgress) {
+                if (BookReadingStatus.shouldUploadLocalProgress(localBook, cloudProgress)) {
                     try {
-                        val totalChars = localBook.totalCharacters
-                        val progressPercent = if (totalChars > 0) (localBook.currentProgressChar.toLong() * 100 / totalChars).toInt().coerceIn(0, 100) else 0
-                        
-                        val payload = BookProgressPayload(
-                            sha1 = syncKey,
-                            page = localBook.currentPageIndex,
-                            charOffset = localBook.currentProgressChar,
-                            progress = progressPercent,
-                            lastReadTime = localBook.lastReadTime,
-                            totalChars = totalChars
-                        )
+                        val payload = BookReadingStatus.buildCloudPayload(localBook, syncKey)
                         val json = progressAdapter.toJson(payload)
                         try {
                             val localSyncDir = AppDatabase.getReaderFb2Dir(context)
@@ -723,7 +720,8 @@ class YandexSyncManager(private val context: Context) {
                             json.toByteArray(StandardCharsets.UTF_8).toRequestBody("application/json".toMediaType())
                         )
                         if (uploadResp.isSuccessful) {
-                            Log.d(TAG, "Загружен прогресс в облако для книги: ${localBook.title} (смещение: ${localBook.currentProgressChar}, страница: ${localBook.currentPageIndex})")
+                            cloudProgressMap[syncKey] = payload
+                            Log.d(TAG, "Загружен прогресс в облако для книги: ${localBook.title} (смещение: ${payload.charOffset}/${payload.totalChars}, ${payload.progress}%, страница: ${payload.page})")
                         } else {
                             if (uploadResp.code() == 401) YandexDiskManager.clearToken(context)
                             Log.e(TAG, "Ошибка отправки прогресса для '${localBook.title}': HTTP ${uploadResp.code()}")
@@ -915,11 +913,8 @@ class YandexSyncManager(private val context: Context) {
                         val finalTitle = titleText?.takeIf { it.isNotBlank() } ?: originalName.substringBeforeLast(".")
                         val finalAuthor = authorText?.takeIf { it.isNotBlank() } ?: "Неизвестный автор"
 
-                        val downloadSyncKey = SyncKeyHelper.getSyncKey(originalName, finalSha1)
-                        val progressPayload = cloudProgressMap[downloadSyncKey] ?: cloudProgressMap[finalSha1]
-
                         val localFile = File(booksDirectory, originalName)
-                        val candidateBook = BookEntity(
+                        val baseBook = BookEntity(
                             sha1 = finalSha1,
                             title = finalTitle,
                             author = finalAuthor,
@@ -932,12 +927,24 @@ class YandexSyncManager(private val context: Context) {
                             language = langText ?: "ru",
                             annotation = truncatedAnnotation,
                             fileSize = tempFile.length(),
-                            coverPath = coverPath,
-                            currentPageIndex = progressPayload?.page ?: 0,
-                            currentProgressChar = progressPayload?.charOffset ?: 0,
-                            totalCharacters = progressPayload?.totalChars ?: 0,
-                            lastReadTime = progressPayload?.lastReadTime ?: 0L
+                            coverPath = coverPath
                         )
+                        val progressPayload = BookReadingStatus.findMatchingCloudProgress(baseBook, cloudProgressMap)
+                        val resolvedCloud = if (progressPayload != null) {
+                            BookReadingStatus.resolveIncomingCloudProgress(baseBook, progressPayload)
+                        } else {
+                            null
+                        }
+                        val candidateBook = if (resolvedCloud != null) {
+                            baseBook.copy(
+                                currentPageIndex = resolvedCloud.pageIndex,
+                                currentProgressChar = resolvedCloud.charOffset,
+                                totalCharacters = resolvedCloud.totalChars,
+                                lastReadTime = resolvedCloud.lastReadTime
+                            )
+                        } else {
+                            baseBook
+                        }
 
                         val existingLocalBooks = try { database.bookDao().getAllBooksSync() } catch (_: Exception) { emptyList() }
                         val dupMatch = BookDeduplicator.findDuplicate(candidateBook, existingLocalBooks)
@@ -950,6 +957,21 @@ class YandexSyncManager(private val context: Context) {
                             )
                             if (merged != dupMatch.existing) {
                                 database.bookDao().updateBook(merged)
+                                if (merged.lastReadTime > dupMatch.existing.lastReadTime && BookReadingStatus.hasStartedReading(merged)) {
+                                    context.getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
+                                        .edit()
+                                        .putInt("book_page_${merged.sha1}", merged.currentPageIndex)
+                                        .putInt("book_char_offset_${merged.sha1}", merged.currentProgressChar)
+                                        .putLong("book_last_timestamp_${merged.sha1}", merged.lastReadTime)
+                                        .apply()
+                                    SafeProgressManager.getInstance(context).saveProgressWithTimestamp(
+                                        bookId = merged.sha1,
+                                        pageIndex = merged.currentPageIndex,
+                                        totalPages = 0,
+                                        textOffset = merged.currentProgressChar,
+                                        timestamp = merged.lastReadTime
+                                    )
+                                }
                             }
                             try {
                                 cloudFileCache.save(merged.sha1, cloudItem.path, cloudItem.lastModified, cloudItem.size)
@@ -961,6 +983,21 @@ class YandexSyncManager(private val context: Context) {
                             tempFile.copyTo(localFile, overwrite = true)
                             if (repository.insertBookSafely(candidateBook)) {
                                 downloadedCount++
+                                if (resolvedCloud != null) {
+                                    context.getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
+                                        .edit()
+                                        .putInt("book_page_$finalSha1", resolvedCloud.pageIndex)
+                                        .putInt("book_char_offset_$finalSha1", resolvedCloud.charOffset)
+                                        .putLong("book_last_timestamp_$finalSha1", resolvedCloud.lastReadTime)
+                                        .apply()
+                                    SafeProgressManager.getInstance(context).saveProgressWithTimestamp(
+                                        bookId = finalSha1,
+                                        pageIndex = resolvedCloud.pageIndex,
+                                        totalPages = 0,
+                                        textOffset = resolvedCloud.charOffset,
+                                        timestamp = resolvedCloud.lastReadTime
+                                    )
+                                }
                                 Log.d(TAG, "Успешно скачана и импортирована книга: $originalName (SHA-1: $finalSha1)")
                                 try {
                                     cloudFileCache.save(finalSha1, cloudItem.path, cloudItem.lastModified, cloudItem.size)
@@ -1033,6 +1070,11 @@ class YandexSyncManager(private val context: Context) {
                 completedTasks++
             }
 
+            try {
+                YandexDiskManager.pushSyncManifestToCloud(context, cloudProgressMap)
+            } catch (e: Exception) {
+                Log.e(TAG, "Ошибка обновления манифеста прогресса в облаке", e)
+            }
             YandexDiskManager.saveSyncTimestamp(context)
             
             val deletedCount = YandexSyncState.state.value.deletedDuplicatesCount

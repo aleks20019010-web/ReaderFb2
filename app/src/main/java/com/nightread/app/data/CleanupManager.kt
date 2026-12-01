@@ -19,7 +19,8 @@ data class DuplicateGroup(
     val sha1: String,
     val title: String,
     val author: String,
-    val files: List<DuplicateFile>
+    val files: List<DuplicateFile>,
+    val matchReason: String = ""
 )
 
 class CleanupManager(
@@ -33,24 +34,35 @@ class CleanupManager(
     ): List<DuplicateGroup> = withContext(Dispatchers.IO) {
         onProgress(0, 0, "Сбор списка файлов...")
         
+        val scanPrefs = com.nightread.app.scanner.ScannerPreferences(context)
+        val nonBookZipCache = scanPrefs.getNonBookZipCache()
+        var nonBookZipCacheDirty = false
+
         val paths = listOf(
-            Environment.getExternalStorageDirectory(),
+            File(Environment.getExternalStorageDirectory(), "Books"),
             File(Environment.getExternalStorageDirectory(), "Download"),
             File(Environment.getExternalStorageDirectory(), "Documents"),
-            File(Environment.getExternalStorageDirectory(), "Books")
+            Environment.getExternalStorageDirectory()
         )
 
         val filesToProcess = mutableListOf<File>()
         val gatheredPaths = HashSet<String>()
+        val visitedDirs = HashSet<String>()
         for (path in paths) {
             try {
                 if (path.exists() && path.isDirectory && path.canRead()) {
                     val tempFileList = mutableListOf<File>()
-                    gatherFilesRecursive(path, tempFileList, 0)
+                    gatherFilesRecursive(
+                        dir = path,
+                        list = tempFileList,
+                        depth = 0,
+                        visitedDirs = visitedDirs,
+                        nonBookZipCache = nonBookZipCache,
+                        onZipCacheDirty = { nonBookZipCacheDirty = true }
+                    )
                     for (file in tempFileList) {
-                        val canonical = file.canonicalPath
-                        if (!gatheredPaths.contains(canonical)) {
-                            gatheredPaths.add(canonical)
+                        val canonical = try { file.canonicalPath } catch (_: Throwable) { file.absolutePath }
+                        if (gatheredPaths.add(canonical)) {
                             filesToProcess.add(file)
                         }
                     }
@@ -58,6 +70,11 @@ class CleanupManager(
             } catch (e: Exception) {
                 Log.e(TAG, "Error gathering files from path: ${path.absolutePath}", e)
             }
+        }
+        if (nonBookZipCacheDirty) {
+            try {
+                scanPrefs.saveNonBookZipCache(nonBookZipCache)
+            } catch (_: Throwable) {}
         }
 
         val totalFiles = filesToProcess.size
@@ -133,10 +150,14 @@ class CleanupManager(
         }
 
         val fileGroups = LinkedHashMap<String, MutableList<File>>()
+        val groupReasons = HashMap<String, String>()
+        val highConfidenceGroups = HashSet<String>()
         val groupedPaths = HashSet<String>()
         for ((hashKey, files) in hashGroups) {
             if (files.size > 1) {
                 fileGroups[hashKey] = files
+                groupReasons[hashKey] = "Точная копия файла"
+                highConfidenceGroups.add(hashKey)
                 files.forEach { groupedPaths.add(it.absolutePath) }
             }
         }
@@ -146,6 +167,7 @@ class CleanupManager(
         val dedupIndex = BookDeduplicationIndex()
         val metaGroupRepresentativeBySha1 = HashMap<String, String>() // representative sha1 -> groupKey
         val metaGroups = LinkedHashMap<String, MutableList<File>>()
+        val metaGroupReasons = HashMap<String, String>()
         var metaGroupCounter = 0
 
         for (file in filesToProcess) {
@@ -158,6 +180,7 @@ class CleanupManager(
                     metaGroupCounter++
                     "meta:$metaGroupCounter"
                 }
+                metaGroupReasons.putIfAbsent(groupKey, BookDeduplicator.matchReasonLabel(match.reason))
                 val groupList = metaGroups.getOrPut(groupKey) {
                     val existingFile = match.existing.filePath?.let { File(it) }
                     if (existingFile != null && existingFile.absolutePath != file.absolutePath) {
@@ -176,31 +199,57 @@ class CleanupManager(
         for ((metaKey, files) in metaGroups) {
             if (files.size > 1) {
                 fileGroups[metaKey] = files
+                groupReasons[metaKey] = metaGroupReasons[metaKey] ?: "Совпадение по метаданным"
+                highConfidenceGroups.add(metaKey)
                 files.forEach { groupedPaths.add(it.absolutePath) }
             }
         }
 
-        // 3. Fallback: remaining files with identical normalized filename stem (length >= 5) and no conflicting known authors
+        // 3. Fallback: remaining files with identical meaningful normalized filename stem
+        // Guarded against numeric/generic names, conflicting DB authors, conflicting DB titles, and unrelated sizes
         val stemGroups = LinkedHashMap<String, MutableList<File>>()
         for (file in filesToProcess) {
             if (groupedPaths.contains(file.absolutePath)) continue
             val stem = BookDeduplicator.normalizeFilenameStem(file.name)
-            if (stem.length >= 5) {
+            if (stem.length >= 5 &&
+                stem.count { it.isLetter() } >= 4 &&
+                !BookDeduplicator.isGenericOrNumericTitle(stem)
+            ) {
                 stemGroups.getOrPut(stem) { mutableListOf() }.add(file)
             }
         }
         for ((stemKey, files) in stemGroups) {
             if (files.size > 1) {
-                // Verify we aren't merging two books with different known authors
                 val knownAuthors = files.mapNotNull { f ->
                     findDbBook(f)?.author?.takeIf { !BookDeduplicator.isUnknownAuthor(it) }
                 }
                 val authorsConflict = knownAuthors.size >= 2 && knownAuthors.drop(1).any { other ->
                     !BookDeduplicator.authorsMatch(knownAuthors.first(), other)
                 }
-                if (!authorsConflict) {
-                    fileGroups["name:$stemKey"] = files
+                if (authorsConflict) continue
+
+                val knownTitles = files.mapNotNull { f ->
+                    findDbBook(f)?.title?.let { BookDeduplicator.normalizeTitle(it) }?.takeIf { it.length >= 3 }
                 }
+                val titlesConflict = knownTitles.size >= 2 && knownTitles.drop(1).any { other ->
+                    other != knownTitles.first()
+                }
+                if (titlesConflict) continue
+
+                // If all files share the same extension and we don't have confirming DB metadata,
+                // avoid pairing unrelated books whose sizes differ drastically.
+                val extensions = files.map { it.name.lowercase().substringAfterLast('.', "") }.toSet()
+                if (extensions.size == 1 && knownTitles.size < 2) {
+                    val minSize = files.minOf { it.length() }.coerceAtLeast(1L)
+                    val maxSize = files.maxOf { it.length() }.coerceAtLeast(1L)
+                    if (maxSize.toDouble() / minSize.toDouble() > 1.35) {
+                        continue
+                    }
+                }
+
+                val key = "name:$stemKey"
+                fileGroups[key] = files
+                groupReasons[key] = "Одинаковое имя файла (проверьте вручную)"
             }
         }
 
@@ -211,6 +260,7 @@ class CleanupManager(
                 val dbBook = booksMap[groupKey] ?: files.firstNotNullOfOrNull { findDbBook(it) }
                 val title = dbBook?.title ?: files.first().nameWithoutExtension
                 val author = dbBook?.author ?: "Неизвестен"
+                val autoSelectDuplicates = groupKey in highConfidenceGroups
 
                 // Decide recommendation: prefer file with DB reading progress, then /Books/ folder, then shorter path
                 var recommendedFileIndex = 0
@@ -240,7 +290,7 @@ class CleanupManager(
                         filePath = file.absolutePath,
                         size = file.length(),
                         isRecommended = isRec,
-                        isSelected = !isRec
+                        isSelected = autoSelectDuplicates && !isRec
                     )
                 }
 
@@ -249,7 +299,8 @@ class CleanupManager(
                         sha1 = groupKey,
                         title = title,
                         author = author,
-                        files = duplicateFiles
+                        files = duplicateFiles,
+                        matchReason = groupReasons[groupKey] ?: "Дубликат"
                     )
                 )
             }
@@ -258,38 +309,72 @@ class CleanupManager(
         duplicateGroups
     }
 
-    private fun gatherFilesRecursive(dir: File, list: MutableList<File>, depth: Int) {
+    private fun gatherFilesRecursive(
+        dir: File,
+        list: MutableList<File>,
+        depth: Int,
+        visitedDirs: MutableSet<String>,
+        nonBookZipCache: MutableSet<String>,
+        onZipCacheDirty: () -> Unit
+    ) {
         if (depth > 6) return
         if (!dir.exists() || !dir.isDirectory || !dir.canRead()) return
+        val canonicalDir = try { dir.canonicalPath } catch (_: Throwable) { dir.absolutePath }
+        if (!visitedDirs.add(canonicalDir)) return
+
         val files = dir.listFiles() ?: return
         for (file in files) {
             if (file.isDirectory) {
                 val name = file.name.lowercase()
-                if (name.startsWith(".") || 
-                    name == "android" || 
-                    name == "data" || 
-                    name == "obb" || 
-                    name == "system" || 
-                    name == "vendor" || 
-                    name == "cache" || 
-                    name == "temp" || 
-                    name == "dcim" || 
-                    name == "pictures" || 
-                    name == "alarms" || 
-                    name == "notifications" || 
-                    name == "ringtones" || 
-                    name == "podcasts"
+                if (name.startsWith(".") ||
+                    name == "android" ||
+                    name == "data" ||
+                    name == "obb" ||
+                    name == "system" ||
+                    name == "vendor" ||
+                    name == "cache" ||
+                    name == "temp" ||
+                    name == "dcim" ||
+                    name == "pictures" ||
+                    name == "movies" ||
+                    name == "music" ||
+                    name == "audiobooks" ||
+                    name == "alarms" ||
+                    name == "notifications" ||
+                    name == "ringtones" ||
+                    name == "podcasts" ||
+                    name == "backup" ||
+                    name == "backups" ||
+                    name == "screenshots"
                 ) {
                     continue
                 }
-                gatherFilesRecursive(file, list, depth + 1)
+                gatherFilesRecursive(file, list, depth + 1, visitedDirs, nonBookZipCache, onZipCacheDirty)
             } else {
-                val ext = file.extension.lowercase()
-                if (ext == "fb2" || ext == "fb3" || ext == "zip" || ext == "epub" ||
-                    ext == "mobi" || ext == "azw" || ext == "azw3" || ext == "fbz"
-                ) {
-                    if (file.length() > 0 && file.length() < 100 * 1024 * 1024) {
-                        list.add(file)
+                val lowerName = file.name.lowercase()
+                val ext = lowerName.substringAfterLast('.', "")
+                when (ext) {
+                    "fb2", "fb3", "epub", "mobi", "azw", "azw3", "fbz" -> {
+                        val len = file.length()
+                        if (len > 0L && len < 100L * 1024 * 1024) {
+                            list.add(file)
+                        }
+                    }
+                    "zip" -> {
+                        val len = file.length()
+                        if (len <= 0L || len >= 100L * 1024 * 1024) continue
+                        if (lowerName.endsWith(".fb2.zip") || lowerName.endsWith(".fb3.zip")) {
+                            list.add(file)
+                        } else {
+                            val cacheKey = "${file.absolutePath}|$len|${file.lastModified()}"
+                            if (cacheKey in nonBookZipCache) continue
+                            if (com.nightread.app.scanner.processors.ZipProcessor.hasSupportedBookInside(file)) {
+                                list.add(file)
+                            } else {
+                                nonBookZipCache.add(cacheKey)
+                                onZipCacheDirty()
+                            }
+                        }
                     }
                 }
             }

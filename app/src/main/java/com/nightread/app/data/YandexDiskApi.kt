@@ -68,7 +68,9 @@ data class BookProgressPayload(
     @Json(name = "charOffset") val charOffset: Int,
     @Json(name = "progress") val progress: Int,
     @Json(name = "lastReadTime") val lastReadTime: Long,
-    @Json(name = "totalChars") val totalChars: Int
+    @Json(name = "totalChars") val totalChars: Int,
+    @Json(name = "title") val title: String? = null,
+    @Json(name = "author") val author: String? = null
 )
 
 @JsonClass(generateAdapter = true)

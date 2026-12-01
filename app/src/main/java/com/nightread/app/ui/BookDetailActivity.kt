@@ -407,18 +407,24 @@ class BookDetailActivity : BaseActivity() {
                 }
                 tvLanguage.text = displayLanguage
 
-                val percent = if (book.totalCharacters > 0) {
-                    val calculated = ((book.currentProgressChar.toFloat() / book.totalCharacters) * 100).toInt().coerceIn(0, 100)
-                    if (calculated >= 98) 100 else calculated
+                val percent = com.nightread.app.data.BookReadingStatus.displayProgressPercent(book)
+                val isFinished = com.nightread.app.data.BookReadingStatus.isFinished(book)
+                val isStarted = com.nightread.app.data.BookReadingStatus.hasStartedReading(book)
+                val formattedDate = if (book.lastReadTime > 0L) {
+                    val sdf = SimpleDateFormat("d MMMM yyyy г. HH:mm", Locale("ru"))
+                    sdf.format(Date(book.lastReadTime))
                 } else {
-                    0
+                    null
                 }
-                val sdf = SimpleDateFormat("d MMMM yyyy г. HH:mm", Locale("ru"))
-                val formattedDate = sdf.format(Date(book.lastReadTime))
-                if (book.currentPageIndex > 0) {
-                    tvProgress.text = "Стр. ${book.currentPageIndex + 1} ($percent%), $formattedDate"
-                } else {
-                    tvProgress.text = "$percent%, $formattedDate"
+                tvProgress.text = when {
+                    isFinished -> if (formattedDate != null) "Прочитано (100%), $formattedDate" else "Прочитано (100%)"
+                    isStarted && book.currentPageIndex > 0 -> if (formattedDate != null) {
+                        "Стр. ${book.currentPageIndex + 1} ($percent%), $formattedDate"
+                    } else {
+                        "Стр. ${book.currentPageIndex + 1} ($percent%)"
+                    }
+                    isStarted -> if (formattedDate != null) "$percent%, $formattedDate" else "$percent%"
+                    else -> "Не начата (0%)"
                 }
 
                 val filePath = book.filePath

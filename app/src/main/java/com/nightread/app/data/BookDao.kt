@@ -179,8 +179,11 @@ interface BookDao {
     @Query("DELETE FROM books")
     suspend fun deleteAllBooks()
 
-    @Query("SELECT * FROM books WHERE lastReadTime > 0 AND (totalCharacters = 0 OR (currentProgressChar * 100 / totalCharacters) < 98) ORDER BY lastReadTime DESC")
+    @Query("SELECT * FROM books WHERE (currentProgressChar > 0 OR currentPageIndex > 0) AND (totalCharacters <= 0 OR (CAST(currentProgressChar AS REAL) * 100.0 / totalCharacters) < 98.0) ORDER BY lastReadTime DESC")
     fun getReadingBooks(): Flow<List<BookEntity>>
+
+    @Query("SELECT * FROM books WHERE totalCharacters > 0 AND (CAST(currentProgressChar AS REAL) * 100.0 / totalCharacters) >= 98.0 ORDER BY lastReadTime DESC")
+    fun getReadBooks(): Flow<List<BookEntity>>
 
     @Query("SELECT * FROM books WHERE isFavorite = 1 ORDER BY title ASC")
     fun getFavoriteBooks(): Flow<List<BookEntity>>

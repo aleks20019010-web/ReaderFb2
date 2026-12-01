@@ -11,6 +11,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.DialogFragment
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.nightread.app.R
@@ -18,7 +19,6 @@ import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.CleanupManager
 import com.nightread.app.data.DuplicateFile
 import com.nightread.app.data.DuplicateGroup
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -74,15 +74,19 @@ class CleanupDialogFragment : DialogFragment() {
         rvDuplicates.visibility = View.GONE
         btnDeleteSelected.isEnabled = false
 
-        CoroutineScope(Dispatchers.Main).launch {
+        val uiScope = viewLifecycleOwner.lifecycleScope
+        uiScope.launch {
             try {
                 val results = withContext(Dispatchers.IO) {
-                    cleanupManager.findDuplicates { current, total, status ->
-                        CoroutineScope(Dispatchers.Main).launch {
-                            tvProgressStatus.text = status
+                    cleanupManager.findDuplicates { _, _, status ->
+                        uiScope.launch(Dispatchers.Main) {
+                            if (isAdded && view != null) {
+                                tvProgressStatus.text = status
+                            }
                         }
                     }
                 }
+                if (!isAdded || view == null) return@launch
 
                 duplicateGroups = results
                 layoutProgress.visibility = View.GONE
@@ -92,10 +96,10 @@ class CleanupDialogFragment : DialogFragment() {
                     btnDeleteSelected.isEnabled = false
                 } else {
                     rvDuplicates.visibility = View.VISIBLE
-                    btnDeleteSelected.isEnabled = true
                     setupRecyclerView()
                 }
             } catch (e: Exception) {
+                if (!isAdded) return@launch
                 layoutProgress.visibility = View.GONE
                 tvEmptyState.text = "Ошибка при поиске: ${e.localizedMessage}"
                 tvEmptyState.visibility = View.VISIBLE
@@ -158,11 +162,12 @@ class CleanupDialogFragment : DialogFragment() {
         rvDuplicates.visibility = View.GONE
         btnDeleteSelected.isEnabled = false
 
-        CoroutineScope(Dispatchers.Main).launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
                     cleanupManager.executeCleanup(filesToDelete, duplicateGroups)
                 }
+                if (!isAdded) return@launch
                 layoutProgress.visibility = View.GONE
                 
                 // Format size
@@ -174,6 +179,7 @@ class CleanupDialogFragment : DialogFragment() {
                 
                 dismiss()
             } catch (e: Exception) {
+                if (!isAdded) return@launch
                 layoutProgress.visibility = View.GONE
                 rvDuplicates.visibility = View.VISIBLE
                 btnDeleteSelected.isEnabled = true
@@ -241,7 +247,12 @@ class CleanupDialogFragment : DialogFragment() {
                 is DuplicateListItem.Header -> {
                     val hHolder = holder as HeaderViewHolder
                     hHolder.tvBookTitle.text = item.group.title
-                    hHolder.tvSha1.text = "SHA-1: ${item.group.sha1.take(8)}... (Автор: ${item.group.author})"
+                    val reason = item.group.matchReason
+                    hHolder.tvSha1.text = if (reason.isNotBlank()) {
+                        "$reason • Автор: ${item.group.author}"
+                    } else {
+                        "SHA-1: ${item.group.sha1.take(8)}... • Автор: ${item.group.author}"
+                    }
                 }
                 is DuplicateListItem.Child -> {
                     val cHolder = holder as ChildViewHolder
