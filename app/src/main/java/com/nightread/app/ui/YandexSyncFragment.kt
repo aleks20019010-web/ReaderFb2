@@ -139,7 +139,7 @@ class YandexSyncFragment : Fragment() {
         GalaxyBgHelper.applyBackground(view)
 
         // Инициализация view элементов
-        btnMenu = view.findViewById(R.id.header_btn_left) ?: view.findViewById(R.id.btnMenu)
+        btnMenu = view.findViewById(R.id.header_btn_left)
         view.findViewById<TextView>(R.id.header_title)?.text = getString(R.string.drawer_sync)
         statusValue = view.findViewById(R.id.statusValue)
         layoutStorage = view.findViewById(R.id.layoutStorage)

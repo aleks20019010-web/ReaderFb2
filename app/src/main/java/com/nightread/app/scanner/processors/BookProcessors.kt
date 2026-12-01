@@ -241,35 +241,26 @@ class MobiProcessor : BookProcessor {
     }
 }
 
-class TxtProcessor : BookProcessor {
-    override suspend fun process(book: BookSource, context: Context): BookEntity? {
-        return try {
-            val sha1 = computeBookSha1(book, context)
-            val title = book.name.substringBeforeLast('.').ifBlank { "Текстовый документ" }
-            BookEntity(
-                sha1 = sha1,
-                title = title,
-                author = "Неизвестен",
-                annotation = null,
-                category = "Local",
-                filePath = resolveBookPath(book, context),
-                fileSize = book.size,
-                coverPath = null,
-                language = "ru",
-                isNew = true,
-                coverGradientStart = getRandomGradientStartColor(),
-                coverGradientEnd = getRandomGradientEndColor()
-            )
-        } catch (e: Throwable) {
-            Log.e("TxtProcessor", "Error: ${book.name}", e)
-            null
-        }
-    }
-}
-
 class ZipProcessor : BookProcessor {
+    data class ExtractedInnerBook(
+        val tempFile: File?,
+        val innerName: String?,
+        val innerExt: String?,
+        val isDirectEpub: Boolean,
+        val isDirectFb3: Boolean,
+        val streamedInnerSha1: String?
+    )
+
     companion object {
         private val SUPPORTED_INNER_EXTS = setOf("fb2", "epub", "fb3", "mobi", "azw", "azw3")
+        private val NON_BOOK_ARCHIVE_EXTS = setOf(
+            "apk", "xapk", "dex", "so", "exe", "dll", "msi", "dmg",
+            "kt", "java", "gradle", "class", "jar", "aar", "cpp", "c", "h", "py", "ts", "tsx", "js", "jsx"
+        )
+        private val NON_BOOK_ARCHIVE_FILENAMES = setOf(
+            "androidmanifest.xml", "classes.dex", "build.gradle", "build.gradle.kts",
+            "settings.gradle", "settings.gradle.kts", "package.json", "pom.xml", "cmakelists.txt"
+        )
         private const val MAX_INNER_EXTRACT_BYTES = 60L * 1024 * 1024 // 60 MB so large FB2s keep <binary> covers
 
         private fun isIgnoredZipEntry(entryName: String): Boolean {
@@ -284,47 +275,228 @@ class ZipProcessor : BookProcessor {
             return ext in SUPPORTED_INNER_EXTS
         }
 
+        private fun isSoftwareOrCodeEntry(normEntryPath: String): Boolean {
+            val fileName = normEntryPath.substringAfterLast("/")
+            if (fileName in NON_BOOK_ARCHIVE_FILENAMES) return true
+            val ext = fileName.substringAfterLast('.', "")
+            return ext in NON_BOOK_ARCHIVE_EXTS
+        }
+
         /**
-         * Fast check (reads only ZIP central directory via ZipFile when possible) to verify
-         * whether a .zip file contains an actual supported e-book (or is itself an EPUB/FB3 container).
-         * Never accepts .txt files.
+         * Fast check (reads only ZIP central directory via ZipFile when possible, with CP866 fallback)
+         * to verify whether a .zip file contains an actual supported e-book (or is itself an EPUB/FB3 container).
+         * Rejects .txt-only zips as well as APK/source-code/software archives.
          */
         fun hasSupportedBookInside(file: File): Boolean {
             if (!file.exists() || !file.isFile || !file.canRead() || file.length() < 22L) return false
-            return try {
-                java.util.zip.ZipFile(file).use { zf ->
-                    val entries = zf.entries()
-                    while (entries.hasMoreElements()) {
-                        val entry = entries.nextElement()
-                        if (entry.isDirectory) continue
-                        val norm = entry.name.replace("\\", "/").lowercase()
-                        if (isSupportedInnerBook(norm)) return true
-                        if (norm == "meta-inf/container.xml" || norm == "fb3/description.xml") return true
-                    }
-                    false
-                }
-            } catch (_: Throwable) {
-                // Fallback to ZipInputStream if ZipFile cannot parse encoding/structure
+            val lowerFileName = file.name.lowercase()
+            val isExplicitBookZip = lowerFileName.endsWith(".fb2.zip") || lowerFileName.endsWith(".fb3.zip")
+            val charsets = listOf(Charsets.UTF_8, java.nio.charset.Charset.forName("CP866"))
+
+            for (charset in charsets) {
                 try {
-                    file.inputStream().buffered().use { fis ->
-                        java.util.zip.ZipInputStream(fis).use { zis ->
-                            var entry = zis.nextEntry
-                            var checked = 0
-                            while (entry != null && checked < 500) {
-                                checked++
-                                if (!entry.isDirectory) {
-                                    val norm = entry.name.replace("\\", "/").lowercase()
-                                    if (isSupportedInnerBook(norm)) return true
-                                    if (norm == "meta-inf/container.xml" || norm == "fb3/description.xml") return true
-                                }
-                                entry = zis.nextEntry
+                    java.util.zip.ZipFile(file, charset).use { zf ->
+                        val entries = zf.entries()
+                        var hasBook = false
+                        var checked = 0
+                        while (entries.hasMoreElements() && checked < 500) {
+                            val entry = entries.nextElement()
+                            checked++
+                            if (entry.isDirectory) continue
+                            val norm = entry.name.replace("\\", "/").lowercase()
+                            if (!isExplicitBookZip && isSoftwareOrCodeEntry(norm)) {
+                                return false
                             }
-                            false
+                            if (isSupportedInnerBook(norm) ||
+                                norm == "meta-inf/container.xml" ||
+                                norm == "fb3/description.xml"
+                            ) {
+                                hasBook = true
+                                if (isExplicitBookZip) return true
+                            }
                         }
+                        return hasBook
                     }
                 } catch (_: Throwable) {
-                    false
+                    // try next charset
                 }
+            }
+
+            // Fallback to ZipInputStream if ZipFile cannot parse central directory
+            return try {
+                file.inputStream().buffered().use { fis ->
+                    java.util.zip.ZipInputStream(fis).use { zis ->
+                        var entry = zis.nextEntry
+                        var hasBook = false
+                        var checked = 0
+                        while (entry != null && checked < 500) {
+                            checked++
+                            if (!entry.isDirectory) {
+                                val norm = entry.name.replace("\\", "/").lowercase()
+                                if (!isExplicitBookZip && isSoftwareOrCodeEntry(norm)) {
+                                    return false
+                                }
+                                if (isSupportedInnerBook(norm) ||
+                                    norm == "meta-inf/container.xml" ||
+                                    norm == "fb3/description.xml"
+                                ) {
+                                    hasBook = true
+                                    if (isExplicitBookZip) return true
+                                }
+                            }
+                            entry = zis.nextEntry
+                        }
+                        hasBook
+                    }
+                }
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        /**
+         * Извлекает первую поддерживаемую книгу (.fb2/.epub/.fb3/.mobi/.azw/.azw3) из ZIP-архива
+         * с поддержкой UTF-8 и CP866 (для старых русскоязычных архивов), либо определяет прямой EPUB/FB3 контейнер.
+         */
+        fun extractInnerBookToTemp(file: File, cacheDir: File): ExtractedInnerBook? {
+            if (!hasSupportedBookInside(file)) return null
+
+            val charsets = listOf(Charsets.UTF_8, java.nio.charset.Charset.forName("CP866"))
+            for (charset in charsets) {
+                try {
+                    java.util.zip.ZipFile(file, charset).use { zf ->
+                        var isDirectEpub = false
+                        var isDirectFb3 = false
+                        var targetEntry: java.util.zip.ZipEntry? = null
+                        var targetExt: String? = null
+
+                        val entries = zf.entries()
+                        while (entries.hasMoreElements()) {
+                            val entry = entries.nextElement()
+                            if (entry.isDirectory) continue
+                            val norm = entry.name.replace("\\", "/").lowercase()
+                            if (norm == "meta-inf/container.xml" || norm.endsWith(".opf")) {
+                                isDirectEpub = true
+                            } else if (norm == "fb3/description.xml") {
+                                isDirectFb3 = true
+                            } else if (targetEntry == null && isSupportedInnerBook(norm)) {
+                                targetEntry = entry
+                                targetExt = norm.substringAfterLast('.', "")
+                            }
+                        }
+
+                        if (targetEntry != null && targetExt != null) {
+                            val tFile = File.createTempFile("inner_book_", ".$targetExt", cacheDir)
+                            val digest = java.security.MessageDigest.getInstance("SHA-1")
+                            var hitLimit = false
+                            zf.getInputStream(targetEntry).buffered().use { zis ->
+                                tFile.outputStream().buffered().use { fos ->
+                                    val buffer = ByteArray(16384)
+                                    var count = zis.read(buffer)
+                                    var written = 0L
+                                    while (count != -1 && written < MAX_INNER_EXTRACT_BYTES) {
+                                        fos.write(buffer, 0, count)
+                                        digest.update(buffer, 0, count)
+                                        written += count
+                                        count = zis.read(buffer)
+                                    }
+                                    if (count != -1) hitLimit = true
+                                }
+                            }
+                            val streamedSha1 = if (!hitLimit && (targetExt == "fb2" || targetExt == "fb3")) {
+                                digest.digest().joinToString("") { "%02x".format(it) }
+                            } else null
+
+                            return ExtractedInnerBook(
+                                tempFile = tFile,
+                                innerName = targetEntry.name,
+                                innerExt = targetExt,
+                                isDirectEpub = false,
+                                isDirectFb3 = false,
+                                streamedInnerSha1 = streamedSha1
+                            )
+                        }
+
+                        if (isDirectEpub || isDirectFb3) {
+                            return ExtractedInnerBook(
+                                tempFile = null,
+                                innerName = null,
+                                innerExt = null,
+                                isDirectEpub = isDirectEpub,
+                                isDirectFb3 = isDirectFb3,
+                                streamedInnerSha1 = null
+                            )
+                        }
+                        return null
+                    }
+                } catch (_: Throwable) {
+                    // try next charset
+                }
+            }
+
+            // Fallback via ZipInputStream
+            return try {
+                var innerName: String? = null
+                var innerExt: String? = null
+                var isDirectEpub = false
+                var isDirectFb3 = false
+                var streamedInnerSha1: String? = null
+                var tempFile: File? = null
+
+                file.inputStream().buffered().use { fis ->
+                    java.util.zip.ZipInputStream(fis).use { zis ->
+                        var entry = zis.nextEntry
+                        while (entry != null) {
+                            if (!entry.isDirectory) {
+                                val norm = entry.name.replace("\\", "/").lowercase()
+                                if (norm == "meta-inf/container.xml" || norm.endsWith(".opf")) {
+                                    isDirectEpub = true
+                                } else if (norm == "fb3/description.xml") {
+                                    isDirectFb3 = true
+                                } else if (isSupportedInnerBook(norm)) {
+                                    innerName = entry.name
+                                    innerExt = norm.substringAfterLast('.', "")
+                                    val tFile = File.createTempFile("inner_book_", ".$innerExt", cacheDir)
+                                    tempFile = tFile
+                                    val digest = java.security.MessageDigest.getInstance("SHA-1")
+                                    var hitLimit = false
+                                    tFile.outputStream().buffered().use { fos ->
+                                        val buffer = ByteArray(16384)
+                                        var count = zis.read(buffer)
+                                        var written = 0L
+                                        while (count != -1 && written < MAX_INNER_EXTRACT_BYTES) {
+                                            fos.write(buffer, 0, count)
+                                            digest.update(buffer, 0, count)
+                                            written += count
+                                            count = zis.read(buffer)
+                                        }
+                                        if (count != -1) hitLimit = true
+                                    }
+                                    if (!hitLimit && (innerExt == "fb2" || innerExt == "fb3")) {
+                                        streamedInnerSha1 = digest.digest().joinToString("") { "%02x".format(it) }
+                                    }
+                                    break
+                                }
+                            }
+                            entry = zis.nextEntry
+                        }
+                    }
+                }
+
+                if (tempFile != null || isDirectEpub || isDirectFb3) {
+                    ExtractedInnerBook(
+                        tempFile = tempFile,
+                        innerName = innerName,
+                        innerExt = innerExt,
+                        isDirectEpub = isDirectEpub,
+                        isDirectFb3 = isDirectFb3,
+                        streamedInnerSha1 = streamedInnerSha1
+                    )
+                } else {
+                    null
+                }
+            } catch (_: Throwable) {
+                null
             }
         }
     }
@@ -339,49 +511,61 @@ class ZipProcessor : BookProcessor {
             var streamedInnerSha1: String? = null
 
             withContext(Dispatchers.IO) {
-                try {
-                    openBookInputStream(book, context)?.use { input ->
-                        java.util.zip.ZipInputStream(input.buffered()).use { zis ->
-                            var entry = zis.nextEntry
-                            while (entry != null) {
-                                if (!entry.isDirectory) {
-                                    val norm = entry.name.replace("\\", "/").lowercase()
-                                    if (norm == "meta-inf/container.xml" || norm.endsWith(".opf")) {
-                                        isDirectEpub = true
-                                    } else if (norm == "fb3/description.xml") {
-                                        isDirectFb3 = true
-                                    } else if (isSupportedInnerBook(norm)) {
-                                        innerName = entry.name
-                                        innerExt = norm.substringAfterLast('.', "")
-                                        val tFile = File.createTempFile("inner_book_", ".$innerExt", context.cacheDir)
-                                        tempFile = tFile
-                                        val digest = java.security.MessageDigest.getInstance("SHA-1")
-                                        var hitLimit = false
-                                        tFile.outputStream().buffered().use { fos ->
-                                            val buffer = ByteArray(16384)
-                                            var count = zis.read(buffer)
-                                            var written = 0L
-                                            while (count != -1 && written < MAX_INNER_EXTRACT_BYTES) {
-                                                fos.write(buffer, 0, count)
-                                                digest.update(buffer, 0, count)
-                                                written += count
-                                                count = zis.read(buffer)
+                val realFile = book.realPath?.let { File(it) }?.takeIf { it.exists() && it.canRead() }
+                if (realFile != null) {
+                    val extracted = extractInnerBookToTemp(realFile, context.cacheDir)
+                    if (extracted != null) {
+                        tempFile = extracted.tempFile
+                        innerName = extracted.innerName
+                        innerExt = extracted.innerExt
+                        isDirectEpub = extracted.isDirectEpub
+                        isDirectFb3 = extracted.isDirectFb3
+                        streamedInnerSha1 = extracted.streamedInnerSha1
+                    }
+                } else {
+                    try {
+                        openBookInputStream(book, context)?.use { input ->
+                            java.util.zip.ZipInputStream(input.buffered()).use { zis ->
+                                var entry = zis.nextEntry
+                                while (entry != null) {
+                                    if (!entry.isDirectory) {
+                                        val norm = entry.name.replace("\\", "/").lowercase()
+                                        if (norm == "meta-inf/container.xml" || norm.endsWith(".opf")) {
+                                            isDirectEpub = true
+                                        } else if (norm == "fb3/description.xml") {
+                                            isDirectFb3 = true
+                                        } else if (isSupportedInnerBook(norm)) {
+                                            innerName = entry.name
+                                            innerExt = norm.substringAfterLast('.', "")
+                                            val tFile = File.createTempFile("inner_book_", ".$innerExt", context.cacheDir)
+                                            tempFile = tFile
+                                            val digest = java.security.MessageDigest.getInstance("SHA-1")
+                                            var hitLimit = false
+                                            tFile.outputStream().buffered().use { fos ->
+                                                val buffer = ByteArray(16384)
+                                                var count = zis.read(buffer)
+                                                var written = 0L
+                                                while (count != -1 && written < MAX_INNER_EXTRACT_BYTES) {
+                                                    fos.write(buffer, 0, count)
+                                                    digest.update(buffer, 0, count)
+                                                    written += count
+                                                    count = zis.read(buffer)
+                                                }
+                                                if (count != -1) hitLimit = true
                                             }
-                                            if (count != -1) hitLimit = true
+                                            if (!hitLimit && (innerExt == "fb2" || innerExt == "fb3")) {
+                                                streamedInnerSha1 = digest.digest().joinToString("") { "%02x".format(it) }
+                                            }
+                                            break
                                         }
-                                        // Only use streamed SHA-1 for FB2/FB3 (matches Sha1Helper.computeSha1FromContent)
-                                        if (!hitLimit && (innerExt == "fb2" || innerExt == "fb3")) {
-                                            streamedInnerSha1 = digest.digest().joinToString("") { "%02x".format(it) }
-                                        }
-                                        break
                                     }
+                                    entry = zis.nextEntry
                                 }
-                                entry = zis.nextEntry
                             }
                         }
+                    } catch (e: Throwable) {
+                        Log.w("ZipProcessor", "ZIP read error for ${book.name}: ${e.message}")
                     }
-                } catch (e: Throwable) {
-                    Log.w("ZipProcessor", "ZIP read error for ${book.name}: ${e.message}")
                 }
             }
 

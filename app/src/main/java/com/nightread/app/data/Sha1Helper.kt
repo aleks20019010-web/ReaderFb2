@@ -39,20 +39,65 @@ object Sha1Helper {
     fun computeSha1FromContent(file: File): String? {
         return try {
             val lowerName = file.name.lowercase()
-            if (lowerName.endsWith(".fb2.zip") || lowerName.endsWith(".fb3.zip") || lowerName.endsWith(".zip")) {
-                ZipInputStream(file.inputStream().buffered()).use { zip ->
-                    var entry = zip.nextEntry
-                    var entriesChecked = 0
-                    while (entry != null && entriesChecked++ < 50) {
-                        val entryName = entry.name.lowercase()
-                        if (entryName.endsWith(".fb2") || entryName.endsWith(".fb3")) {
-                            return computeSha1Stream(zip)
+            if (lowerName.endsWith(".fb2.zip") || lowerName.endsWith(".fb3.zip") || lowerName.endsWith(".fbz") || lowerName.endsWith(".zip")) {
+                val isGenericZip = lowerName.endsWith(".zip") &&
+                    !lowerName.endsWith(".fb2.zip") &&
+                    !lowerName.endsWith(".fb3.zip")
+
+                if (isGenericZip && !com.nightread.app.scanner.processors.ZipProcessor.hasSupportedBookInside(file)) {
+                    return null
+                }
+
+                // Prefer ZipFile (UTF-8 then CP866 fallback for legacy Cyrillic zips)
+                val charsets = listOf(Charsets.UTF_8, java.nio.charset.Charset.forName("CP866"))
+                for (charset in charsets) {
+                    try {
+                        java.util.zip.ZipFile(file, charset).use { zf ->
+                            val entries = zf.entries()
+                            var entriesChecked = 0
+                            var isContainerBook = false
+                            while (entries.hasMoreElements() && entriesChecked++ < 200) {
+                                val entry = entries.nextElement()
+                                if (entry.isDirectory) continue
+                                val entryName = entry.name.replace("\\", "/").lowercase()
+                                if (entryName.contains("__macosx/") || entryName.substringAfterLast("/").startsWith("._")) continue
+                                if (entryName.endsWith(".fb2") || entryName.endsWith(".fb3") ||
+                                    entryName.endsWith(".epub") || entryName.endsWith(".mobi") ||
+                                    entryName.endsWith(".azw") || entryName.endsWith(".azw3")
+                                ) {
+                                    return zf.getInputStream(entry).buffered().use { computeSha1Stream(it) }
+                                }
+                                if (entryName == "meta-inf/container.xml" || entryName == "fb3/description.xml") {
+                                    isContainerBook = true
+                                }
+                            }
+                            if (isContainerBook) {
+                                return computeSha1FileNio(file)
+                            }
                         }
-                        entry = zip.nextEntry
+                        break
+                    } catch (_: Throwable) {
+                        // try next charset
                     }
                 }
-                // Fallback to computing the SHA-1 of the zip archive itself
-                computeSha1FileNio(file)
+
+                // Fallback to ZipInputStream
+                try {
+                    ZipInputStream(file.inputStream().buffered()).use { zip ->
+                        var entry = zip.nextEntry
+                        var entriesChecked = 0
+                        while (entry != null && entriesChecked++ < 100) {
+                            val entryName = entry.name.lowercase()
+                            if (!entry.isDirectory && (entryName.endsWith(".fb2") || entryName.endsWith(".fb3"))) {
+                                return computeSha1Stream(zip)
+                            }
+                            entry = zip.nextEntry
+                        }
+                    }
+                } catch (_: Throwable) {}
+
+                // Only allow hashing the zip archive itself for explicit .fb2.zip/.fb3.zip/.fbz
+                if (!isGenericZip) computeSha1FileNio(file) else null
             } else {
                 computeSha1FileNio(file)
             }

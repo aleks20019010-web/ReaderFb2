@@ -505,6 +505,14 @@ class LibraryScanner(
             if (file.exists() && file.canRead()) {
                 return !ZipProcessor.hasSupportedBookInside(file)
             }
+            // If file is missing or unreadable, still remove obvious previously-imported non-book zips
+            val fileName = file.name
+            if (!com.nightread.app.data.BookFormatHelper.isCloudBookCandidate(fileName, book.fileSize)) {
+                return true
+            }
+            if (book.title.trim().lowercase().endsWith(".zip") && BookDeduplicator.isUnknownAuthor(book.author)) {
+                return true
+            }
             return false
         }
 

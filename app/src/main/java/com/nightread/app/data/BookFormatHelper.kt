@@ -43,7 +43,49 @@ object BookFormatHelper {
         return EBOOK_EXTENSIONS.contains(ext)
     }
 
+    private const val MAX_GENERIC_ZIP_BYTES = 50L * 1024 * 1024 // 50 MB
+
+    private val NON_BOOK_ZIP_NAME_REGEX = Regex(
+        "(?:^|[._\\-\\s])(?:apk|release|debug|backup|backups|firmware|driver|drivers|setup|installer|hisuite|magisk|twrp|gapps|sdk|jdk|android|screenshot|screenshots|dcim|photos?|camera)(?:$|[._\\-\\s\\d])" +
+            "|-(?:main|master|dev|develop|release)\\.zip$" +
+            "|^(?:img|dsc|vid|pxl|mvimg|wp|snap)_" +
+            "|\\.a[46]\\.zip$",
+        RegexOption.IGNORE_CASE
+    )
+
     fun isSupported(filePath: String?): Boolean {
         return isEbook(filePath)
+    }
+
+    /**
+     * Предварительная фильтрация файлов в облаке (до скачивания с Яндекс Диска).
+     * Пропускает все явные форматы книг и отсекает очевидные не-книжные .zip архивы
+     * (APK, исходники GitHub *-main.zip, фото IMG_*.zip, PDF-архивы *.a6.zip, бэкапы).
+     */
+    fun isCloudBookCandidate(fileName: String?, fileSize: Long? = null): Boolean {
+        if (fileName.isNullOrBlank()) return false
+        val lower = fileName.trim().lowercase()
+        if (lower.startsWith(".")) return false
+
+        if (lower.endsWith(".fb2") ||
+            lower.endsWith(".fb2.zip") ||
+            lower.endsWith(".fb3") ||
+            lower.endsWith(".fb3.zip") ||
+            lower.endsWith(".epub") ||
+            lower.endsWith(".mobi") ||
+            lower.endsWith(".azw") ||
+            lower.endsWith(".azw3") ||
+            lower.endsWith(".fbz")
+        ) {
+            return true
+        }
+
+        if (lower.endsWith(".zip")) {
+            if (fileSize != null && fileSize > MAX_GENERIC_ZIP_BYTES) return false
+            if (NON_BOOK_ZIP_NAME_REGEX.containsMatchIn(lower)) return false
+            return true
+        }
+
+        return false
     }
 }
