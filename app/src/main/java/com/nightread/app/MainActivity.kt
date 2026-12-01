@@ -229,7 +229,6 @@ class MainActivity : BaseActivity() {
         }
 
         lifecycleScope.launch(Dispatchers.IO) {
-            com.nightread.app.ui.HyphenatorHelper.init(this@MainActivity)
             try {
                 val db = com.nightread.app.data.AppDatabase.getDatabase(this@MainActivity)
                 com.nightread.app.scanner.LibraryScanner.getInstance(this@MainActivity, db.bookDao())

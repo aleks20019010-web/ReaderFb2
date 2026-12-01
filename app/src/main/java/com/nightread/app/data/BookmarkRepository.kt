@@ -6,18 +6,8 @@ import kotlinx.coroutines.withContext
 
 class BookmarkRepository(private val bookmarkDao: BookmarkDao) {
 
-    val allBookmarks: Flow<List<BookmarkEntity>> = bookmarkDao.getAllBookmarks()
-
-    val bookSha1sWithBookmarks: Flow<List<String>> = bookmarkDao.getBookSha1sWithBookmarks()
-
     fun getBookmarksForBook(bookSha1: String): Flow<List<BookmarkEntity>> {
         return bookmarkDao.getBookmarksForBook(bookSha1)
-    }
-
-    suspend fun getBookmarkAtOffset(bookSha1: String, charOffset: Int): BookmarkEntity? {
-        return withContext(Dispatchers.IO) {
-            bookmarkDao.getBookmarkAtOffset(bookSha1, charOffset)
-        }
     }
 
     suspend fun insertBookmark(bookmark: BookmarkEntity): Long {
@@ -29,12 +19,6 @@ class BookmarkRepository(private val bookmarkDao: BookmarkDao) {
     suspend fun deleteBookmark(bookmark: BookmarkEntity) {
         withContext(Dispatchers.IO) {
             bookmarkDao.deleteBookmark(bookmark)
-        }
-    }
-
-    suspend fun deleteBookmarkById(id: Int) {
-        withContext(Dispatchers.IO) {
-            bookmarkDao.deleteBookmarkById(id)
         }
     }
 

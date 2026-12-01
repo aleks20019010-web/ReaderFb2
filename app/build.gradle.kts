@@ -3,7 +3,6 @@ plugins {
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.roborazzi)
-  alias(libs.plugins.secrets)
 }
 android {
   namespace = "com.nightread.app"
@@ -96,17 +95,11 @@ androidComponents {
   beforeVariants { variantBuilder ->
   }
 }
-secrets {
-  propertiesFileName = ".env"
-  defaultPropertiesFileName = ".env.example"
-}
-
 configurations.all {
     exclude(group = "com.android.support")
 }
 
 dependencies {
-  implementation("org.pytorch:executorch-android:0.5.1")
   coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
   implementation("androidx.media:media:1.6.0")
   implementation(libs.androidx.profileinstaller)
@@ -159,8 +152,6 @@ dependencies {
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
-  implementation(platform(libs.firebase.bom))
-  implementation(libs.firebase.firestore)
   "ksp"(libs.androidx.room.compiler)
   "ksp"(libs.moshi.kotlin.codegen)
 }

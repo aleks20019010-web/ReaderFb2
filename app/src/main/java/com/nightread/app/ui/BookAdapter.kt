@@ -1,27 +1,14 @@
 package com.nightread.app.ui
 
-import android.view.ViewGroup
-
-import android.animation.AnimatorSet
-import android.animation.ValueAnimator
-import android.animation.AnimatorListenerAdapter
-import android.animation.Animator
-import android.graphics.LinearGradient
-import android.graphics.Matrix
-import android.graphics.Shader
 import android.animation.ObjectAnimator
-import android.animation.PropertyValuesHolder
 import android.app.Activity
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
-import android.view.MotionEvent
 import android.view.View
-import android.view.animation.OvershootInterpolator
+import android.view.ViewGroup
 import android.widget.ImageView
-import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
@@ -77,67 +64,12 @@ class BookAdapter(
         }
     }
 
-    fun selectAll() {
-        if (!isSelectionMode) {
-            isSelectionMode = true
-            onSelectionModeChanged?.invoke(true)
-        }
-        selectedSha1s.clear()
-        selectedSha1s.addAll(books.map { it.sha1 })
-        notifyDataSetChanged()
-        onSelectionCountChanged?.invoke(selectedSha1s.size)
-    }
-
-    fun getSelectedBooks(): List<BookEntity> {
-        return books.filter { selectedSha1s.contains(it.sha1) }
-    }
-    
     companion object {
         private const val VIEW_TYPE_GRID = 0
         private const val VIEW_TYPE_LIST = 1
-
-        private fun triggerGoldShine(vararg textViews: TextView) {
-            for (tv in textViews) {
-                val width = tv.width.toFloat()
-                if (width <= 0f) continue
-                val textShader = LinearGradient(
-                    0f, 0f, width, 0f,
-                    intArrayOf(
-                        Color.parseColor("#D4A373"),
-                        Color.parseColor("#B8860B"),
-                        Color.parseColor("#DAA520"),
-                        Color.parseColor("#D4A373")
-                    ),
-                    null,
-                    Shader.TileMode.CLAMP
-                )
-                tv.paint.shader = textShader
-                
-                val matrix = Matrix()
-                ValueAnimator.ofFloat(0f, 1f).apply {
-                    duration = 800
-                    addUpdateListener { anim ->
-                        val progress = anim.animatedValue as Float
-                        matrix.setTranslate(progress * width * 2 - width, 0f)
-                        textShader.setLocalMatrix(matrix)
-                        tv.invalidate()
-                    }
-                    addListener(object : AnimatorListenerAdapter() {
-                        override fun onAnimationEnd(animation: Animator) {
-                            tv.paint.shader = null
-                            tv.invalidate()
-                        }
-                    })
-                    start()
-                }
-            }
-        }
     }
 
-
-    val newlyAddedSha1s = mutableSetOf<String>()
     private var isGridView: Boolean = true
-    private var lastAnimatedPosition: Int = -1
 
     // Buffer for batching updates during scanning to prevent cover flickering
     private val bookBuffer = mutableListOf<BookEntity>()
@@ -202,11 +134,6 @@ class BookAdapter(
 
     override fun getItemCount(): Int = books.size
 
-    fun addBooks(addedBooks: List<BookEntity>, newFilteredList: List<BookEntity>) {
-        addedBooks.forEach { newlyAddedSha1s.add(it.sha1) }
-        updateData(newFilteredList, isScanning = true)
-    }
-
     /**
      * Updates adapter data. If [isScanning] is true, incoming updates are held in [bookBuffer]
      * and flushed every 500ms or when 50 items accumulate.
@@ -225,43 +152,6 @@ class BookAdapter(
         bookBuffer.clear()
         bookBuffer.addAll(newBooks)
 
-        val pendingDiffSize = Math.abs(bookBuffer.size - books.size)
-        val currentTime = System.currentTimeMillis()
-        val timeSinceLastFlush = currentTime - lastFlushTime
-
-        if (pendingDiffSize >= 50 || timeSinceLastFlush >= 500L) {
-            handler.removeCallbacks(flushRunnable)
-            flushBuffer()
-        } else {
-            handler.removeCallbacks(flushRunnable)
-            val delay = (500L - timeSinceLastFlush).coerceAtLeast(0L)
-            handler.postDelayed(flushRunnable, delay)
-        }
-    }
-
-    /**
-     * Add a single book to buffer directly during scanning.
-     */
-    fun addBookToBuffer(book: BookEntity) {
-        if (!bookBuffer.contains(book)) {
-            bookBuffer.add(book)
-        }
-        checkFlushCondition()
-    }
-
-    /**
-     * Add a list of books to buffer directly during scanning.
-     */
-    fun addBooksToBuffer(newBooks: List<BookEntity>) {
-        newBooks.forEach { book ->
-            if (!bookBuffer.contains(book)) {
-                bookBuffer.add(book)
-            }
-        }
-        checkFlushCondition()
-    }
-
-    private fun checkFlushCondition() {
         val pendingDiffSize = Math.abs(bookBuffer.size - books.size)
         val currentTime = System.currentTimeMillis()
         val timeSinceLastFlush = currentTime - lastFlushTime
@@ -316,21 +206,6 @@ class BookAdapter(
             lastFlushTime = System.currentTimeMillis()
         } catch (e: Exception) {
             this.books = newBooksList
-            notifyDataSetChanged()
-        }
-    }
-
-    fun getBookAt(position: Int): BookEntity {
-        return books[position]
-    }
-
-    fun getPositionOfBook(book: BookEntity): Int {
-        return books.indexOfFirst { it.sha1 == book.sha1 }
-    }
-
-    fun setGridView(grid: Boolean) {
-        if (this.isGridView != grid) {
-            this.isGridView = grid
             notifyDataSetChanged()
         }
     }

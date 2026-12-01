@@ -1,20 +1,17 @@
 package com.nightread.app.data
 
 import android.util.LruCache
-import com.nightread.app.ui.customlayout.ReaderDocument
+import com.nightread.app.ui.customlayout.ReaderChapter
 
 /**
- * Fast in-memory LRU cache for parsed book contents and reader structures.
+ * Fast in-memory LRU cache for parsed book contents and extracted chapters.
  * Provides instant (<10ms) reopening for recently read books.
  */
 object ReaderDocumentCache {
     private const val MAX_CACHE_ENTRIES = 5
-    
-    // In-memory LRU cache for raw extracted text/HTML content
+
     private val rawContentCache = object : LruCache<String, String>(MAX_CACHE_ENTRIES) {}
-    
-    // In-memory LRU cache for structured ReaderDocuments
-    private val documentCache = object : LruCache<String, ReaderDocument>(MAX_CACHE_ENTRIES) {}
+    private val chaptersCache = object : LruCache<String, List<ReaderChapter>>(MAX_CACHE_ENTRIES) {}
 
     @Synchronized
     fun getRawContent(sha1OrPath: String): String? {
@@ -30,21 +27,21 @@ object ReaderDocumentCache {
     }
 
     @Synchronized
-    fun getDocument(key: String): ReaderDocument? {
+    fun getChapters(key: String): List<ReaderChapter>? {
         if (key.isEmpty()) return null
-        return documentCache.get(key)
+        return chaptersCache.get(key)
     }
 
     @Synchronized
-    fun putDocument(key: String, document: ReaderDocument) {
+    fun putChapters(key: String, chapters: List<ReaderChapter>) {
         if (key.isNotEmpty()) {
-            documentCache.put(key, document)
+            chaptersCache.put(key, chapters)
         }
     }
 
     @Synchronized
     fun clear() {
         rawContentCache.evictAll()
-        documentCache.evictAll()
+        chaptersCache.evictAll()
     }
 }

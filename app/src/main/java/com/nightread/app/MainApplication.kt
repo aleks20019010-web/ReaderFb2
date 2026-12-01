@@ -10,12 +10,6 @@ import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import com.nightread.app.data.SettingsManager
 import com.nightread.app.data.ThemeManager
-import com.nightread.app.service.AutoDiscoveryService
-import com.nightread.app.service.AutoDiscoveryWorker
-import com.nightread.app.service.ThemeUpdateReceiver
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import java.io.PrintWriter
 import java.io.StringWriter
 
@@ -107,6 +101,8 @@ class MainApplication : Application(), ImageLoaderFactory, androidx.work.Configu
         } catch (e: Throwable) {
             Log.e("SYNC_ERROR", "Error during sync state cleanup on app startup", e)
         }
+
+        runCatching { deleteDatabase("sync_progress.db") }
 
         // Apply theme immediately on startup
         ThemeManager.applyTheme(this)
