@@ -118,11 +118,6 @@
             android:parentActivityName=".MainActivity" />
 
         <activity
-            android:name=".ui.SettingsActivity"
-            android:exported="false"
-            android:parentActivityName=".MainActivity" />
-
-        <activity
             android:name=".ui.AuthorBooksActivity"
             android:exported="false"
             android:parentActivityName=".MainActivity" />
@@ -134,26 +129,6 @@
 
         <activity
             android:name=".ui.SeriesBooksActivity"
-            android:exported="false"
-            android:parentActivityName=".MainActivity" />
-            
-        <activity
-            android:name=".ui.FavoriteBooksActivity"
-            android:exported="false"
-            android:parentActivityName=".MainActivity" />
-
-        <activity
-            android:name=".ui.NewBooksActivity"
-            android:exported="false"
-            android:parentActivityName=".MainActivity" />
-
-        <activity
-            android:name=".ui.WantToReadActivity"
-            android:exported="false"
-            android:parentActivityName=".MainActivity" />
-
-        <activity
-            android:name=".ui.ScanResultActivity"
             android:exported="false"
             android:parentActivityName=".MainActivity" />
 
@@ -174,10 +149,6 @@
             android:foregroundServiceType="dataSync" />
 
         <!-- Ресиверы -->
-        <receiver
-            android:name=".service.ThemeUpdateReceiver"
-            android:exported="false" />
-
         <receiver
             android:name=".service.BootReceiver"
             android:enabled="true"
