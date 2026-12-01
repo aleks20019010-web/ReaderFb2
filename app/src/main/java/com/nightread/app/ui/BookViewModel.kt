@@ -72,25 +72,18 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
             SettingsManager.SORT_AUTHOR_DESC -> books.sortedByDescending { it.author }
             SettingsManager.SORT_DATE_ASC -> books.sortedBy { it.dateAdded }
             SettingsManager.SORT_DATE_DESC -> books.sortedByDescending { it.dateAdded }
-            SettingsManager.SORT_PROGRESS_ASC -> books.sortedBy { it.currentProgressChar }
-            SettingsManager.SORT_PROGRESS_DESC -> books.sortedByDescending { it.currentProgressChar }
+            SettingsManager.SORT_PROGRESS_ASC -> books.sortedBy { com.nightread.app.data.BookReadingStatus.progressPercentFloat(it) }
+            SettingsManager.SORT_PROGRESS_DESC -> books.sortedByDescending { com.nightread.app.data.BookReadingStatus.progressPercentFloat(it) }
             else -> books.sortedByDescending { it.lastReadTime }
         }
     }
 
     fun openBook(book: BookEntity, context: Context? = null) {
-        viewModelScope.launch(Dispatchers.IO) {
-            bookDao.updateProgress(book.sha1, book.currentProgressChar, System.currentTimeMillis())
-            val ctx = context ?: getApplication<Application>()
-            withContext(Dispatchers.Main) {
-                if (context != null) {
-                    val intent = android.content.Intent(ctx, BookDetailActivity::class.java).apply {
-                        putExtra("BOOK_SHA1", book.sha1)
-                    }
-                    ctx.startActivity(intent)
-                }
-            }
+        if (context == null) return
+        val intent = android.content.Intent(context, BookDetailActivity::class.java).apply {
+            putExtra("BOOK_SHA1", book.sha1)
         }
+        context.startActivity(intent)
     }
 
     private fun sanitizeBookExtension(displayName: String): String {

@@ -588,16 +588,27 @@ fun ReaderComposeScreen(
         if (!isRestoringProgress && sha1.isNotEmpty() && savedTextOffset >= 0) {
             delay(400)
 
-            val now = System.currentTimeMillis()
             val totalChars = if (mainText.isNotEmpty()) {
                 mainText.length
             } else {
                 database.bookDao().getBookBySha1(sha1)?.totalCharacters ?: 0
             }
-            android.util.Log.d("ReadingProgress", "SAVE (debounce) bookId=$sha1 offset=$savedTextOffset page=$currentWebViewPage/$totalWebViewPages totalChars=$totalChars")
+            val effectiveOffset = com.nightread.app.data.BookReadingStatus.computeEffectiveCharOffset(
+                rawOffset = savedTextOffset,
+                pageIndex = currentWebViewPage,
+                totalPages = totalWebViewPages,
+                totalChars = totalChars
+            )
+            // Не помечаем неначатую книгу как «Читаю», если пользователь только открыл 1-ю страницу и не перелистывал
+            if (effectiveOffset <= 0 && currentWebViewPage <= 0) {
+                return@LaunchedEffect
+            }
+
+            val now = System.currentTimeMillis()
+            android.util.Log.d("ReadingProgress", "SAVE (debounce) bookId=$sha1 offset=$effectiveOffset (raw=$savedTextOffset) page=$currentWebViewPage/$totalWebViewPages totalChars=$totalChars")
             database.bookDao().updateProgressAndPage(
                 sha1 = sha1,
-                charOffset = savedTextOffset,
+                charOffset = effectiveOffset,
                 pageIndex = currentWebViewPage,
                 totalChars = totalChars,
                 timestamp = now
@@ -606,12 +617,12 @@ fun ReaderComposeScreen(
                 bookId = sha1,
                 pageIndex = currentWebViewPage,
                 totalPages = totalWebViewPages,
-                textOffset = savedTextOffset,
+                textOffset = effectiveOffset,
                 timestamp = now
             )
             context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
                 .putInt("book_page_$sha1", currentWebViewPage)
-                .putInt("book_char_offset_$sha1", savedTextOffset)
+                .putInt("book_char_offset_$sha1", effectiveOffset)
                 .putLong("book_last_timestamp_$sha1", now)
                 .apply()
         }
@@ -625,15 +636,24 @@ fun ReaderComposeScreen(
 
     DisposableEffect(lifecycleOwner, sha1) {
         fun persistProgressAsync() {
-            val offsetToSave = latestSavedOffset
+            val rawOffsetToSave = latestSavedOffset
             val pageToSave = latestWebViewPage
             val totalToSave = latestTotalPages
             val textLengthSnapshot = latestMainTextLength
-            if (sha1.isNotEmpty() && offsetToSave >= 0) {
+            if (sha1.isNotEmpty() && rawOffsetToSave >= 0) {
+                val quickEffectiveOffset = com.nightread.app.data.BookReadingStatus.computeEffectiveCharOffset(
+                    rawOffset = rawOffsetToSave,
+                    pageIndex = pageToSave,
+                    totalPages = totalToSave,
+                    totalChars = textLengthSnapshot
+                )
+                if (quickEffectiveOffset <= 0 && pageToSave <= 0) {
+                    return
+                }
                 val now = System.currentTimeMillis()
                 context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
                     .putInt("book_page_$sha1", pageToSave)
-                    .putInt("book_char_offset_$sha1", offsetToSave)
+                    .putInt("book_char_offset_$sha1", quickEffectiveOffset)
                     .putLong("book_last_timestamp_$sha1", now)
                     .apply()
                 coroutineScope.launch(Dispatchers.IO) {
@@ -643,9 +663,17 @@ fun ReaderComposeScreen(
                         } else {
                             database.bookDao().getBookBySha1(sha1)?.totalCharacters ?: 0
                         }
+                        val effectiveOffset = com.nightread.app.data.BookReadingStatus.computeEffectiveCharOffset(
+                            rawOffset = rawOffsetToSave,
+                            pageIndex = pageToSave,
+                            totalPages = totalToSave,
+                            totalChars = totalChars
+                        )
+                        if (effectiveOffset <= 0 && pageToSave <= 0) return@runCatching
+
                         database.bookDao().updateProgressAndPage(
                             sha1 = sha1,
-                            charOffset = offsetToSave,
+                            charOffset = effectiveOffset,
                             pageIndex = pageToSave,
                             totalChars = totalChars,
                             timestamp = now
@@ -654,14 +682,19 @@ fun ReaderComposeScreen(
                             bookId = sha1,
                             pageIndex = pageToSave,
                             totalPages = totalToSave,
-                            textOffset = offsetToSave,
+                            textOffset = effectiveOffset,
                             timestamp = now
                         )
-                        if (offsetToSave > 0 && com.nightread.app.data.YandexDiskManager.isAuthorized(context)) {
+                        context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
+                            .putInt("book_page_$sha1", pageToSave)
+                            .putInt("book_char_offset_$sha1", effectiveOffset)
+                            .putLong("book_last_timestamp_$sha1", now)
+                            .apply()
+                        if (com.nightread.app.data.YandexDiskManager.isAuthorized(context)) {
                             com.nightread.app.service.ProgressSyncWorker.scheduleProgressSync(
                                 context.applicationContext,
                                 sha1,
-                                offsetToSave
+                                effectiveOffset
                             )
                         }
                     }

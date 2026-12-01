@@ -34,6 +34,9 @@ object BookDeduplicator {
         RegexOption.IGNORE_CASE
     )
     private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{Nd}]+")
+    private val GENERIC_VOLUME_TITLE_REGEX = Regex(
+        "^(?:том|книга|часть|глава|выпуск|серия|сборник|эпизод|файл|book|vol|volume|part|chapter|tome|episode)\\s*\\d+$"
+    )
 
     private val UNKNOWN_AUTHORS = setOf(
         "",
@@ -193,6 +196,26 @@ object BookDeduplicator {
     }
 
     /**
+     * Защищает от ложного склеивания числовых или шаблонных названий/имён файлов
+     * вроде "18", "07 18", "Том 1", "Книга 2", "Часть 3".
+     */
+    fun isGenericOrNumericTitle(normalized: String): Boolean {
+        if (normalized.isBlank()) return true
+        val letterCount = normalized.count { it.isLetter() }
+        if (letterCount < 3) return true
+        return GENERIC_VOLUME_TITLE_REGEX.matches(normalized)
+    }
+
+    fun matchReasonLabel(reason: MatchReason): String = when (reason) {
+        MatchReason.SHA1 -> "Одинаковое содержимое (SHA-1)"
+        MatchReason.TITLE_AND_AUTHOR -> "Одинаковые название и автор"
+        MatchReason.AUTHOR_AND_SERIES_INDEX -> "Одинаковые автор, серия и номер"
+        MatchReason.AUTHOR_AND_ANNOTATION -> "Одинаковые автор и аннотация"
+        MatchReason.TITLE_AND_SECONDARY_SIGNAL -> "Одинаковое название и метаданные"
+        MatchReason.EXACT_SIZE_AND_FILENAME -> "Одинаковые имя файла и размер"
+    }
+
+    /**
      * Проверяет, являются ли две записи одной и той же книгой.
      * Возвращает причину совпадения или null, если книги разные.
      */
@@ -229,14 +252,18 @@ object BookDeduplicator {
             }
         }
 
-        // 4. Одинаковый автор + одинаковая серия и номер в серии + пересечение названий
+        // 4. Одинаковый автор + одинаковая серия и номер в серии (> 0) + пересечение названий без конфликта номеров
         val seriesA = normalizeSeries(candidate.series)
         val seriesB = normalizeSeries(existing.series)
         if (sameAuthor && seriesA.length >= 3 && seriesA == seriesB &&
-            candidate.seriesIndex != null && candidate.seriesIndex == existing.seriesIndex
+            candidate.seriesIndex != null && candidate.seriesIndex > 0 &&
+            candidate.seriesIndex == existing.seriesIndex
         ) {
             val shorterLen = minOf(titleA.length, titleB.length)
-            if (shorterLen >= 3 && (titleA == titleB || titleA.contains(titleB) || titleB.contains(titleA))) {
+            if (shorterLen >= 3 &&
+                (titleA == titleB || titleA.contains(titleB) || titleB.contains(titleA)) &&
+                extractNumbersSignature(titleA) == extractNumbersSignature(titleB)
+            ) {
                 return MatchReason.AUTHOR_AND_SERIES_INDEX
             }
         }
@@ -244,11 +271,12 @@ object BookDeduplicator {
         val annA = normalizeAnnotationPrefix(candidate.annotation)
         val annB = normalizeAnnotationPrefix(existing.annotation)
 
-        // 5. Одинаковый автор + совпадающая аннотация + одно название содержит другое (напр. "Книга (Иллюстрированное издание)")
+        // 5. Одинаковый автор + совпадающая аннотация + близкие названия без конфликта номеров
         if (sameAuthor && annA.length >= 60 && annA == annB) {
             val shorterLen = minOf(titleA.length, titleB.length)
+            val longerLen = maxOf(titleA.length, titleB.length)
             if (shorterLen >= 4 &&
-                (titleA.contains(titleB) || titleB.contains(titleA)) &&
+                (titleA == titleB || ((titleA.contains(titleB) || titleB.contains(titleA)) && shorterLen * 10 >= longerLen * 7)) &&
                 extractNumbersSignature(titleA) == extractNumbersSignature(titleB)
             ) {
                 return MatchReason.AUTHOR_AND_ANNOTATION
@@ -258,15 +286,16 @@ object BookDeduplicator {
         val stemA = normalizeFilenameStem(candidate.filePath)
         val stemB = normalizeFilenameStem(existing.filePath)
 
-        // 6. Если автор у одной или обеих книг не указан ("Неизвестен"), но название совпадает —
+        // 6. Если автор у одной или обеих книг не указан ("Неизвестен"), но название осмысленное и совпадает —
         // подтверждаем дополнительной проверкой (имя файла / размер / аннотация / серия / объём текста)
         val hasUnknownAuthor = isUnknownAuthor(candidate.author) || isUnknownAuthor(existing.author)
-        if (hasUnknownAuthor && titleA.length >= 4 && titleA == titleB) {
-            val sameStem = stemA.length >= 4 && stemA == stemB
+        if (hasUnknownAuthor && titleA.length >= 4 && titleA == titleB && !isGenericOrNumericTitle(titleA)) {
+            val sameStem = stemA.length >= 4 && stemA == stemB && !isGenericOrNumericTitle(stemA)
             val exactSize = candidate.fileSize > 1024L && candidate.fileSize == existing.fileSize
             val sameAnn = annA.length >= 40 && annA == annB
             val sameSeriesAndIdx = seriesA.length >= 3 && seriesA == seriesB &&
-                (candidate.seriesIndex == null || existing.seriesIndex == null || candidate.seriesIndex == existing.seriesIndex)
+                candidate.seriesIndex != null && candidate.seriesIndex > 0 &&
+                candidate.seriesIndex == existing.seriesIndex
             val similarCharCount = candidate.totalCharacters > 500 && existing.totalCharacters > 500 &&
                 kotlin.math.abs(candidate.totalCharacters - existing.totalCharacters) <=
                 maxOf(candidate.totalCharacters, existing.totalCharacters) * 0.02
@@ -276,10 +305,10 @@ object BookDeduplicator {
             }
         }
 
-        // 7. Дополнительная проверка: точное совпадение размера файла (>1 КБ) и имени файла (без копий/расширений)
+        // 7. Дополнительная проверка: точное совпадение размера файла (>1 КБ) и осмысленного имени файла
         // Поймает дубликат в другой папке, даже если у одной из копий сломался парсинг метаданных
         if (candidate.fileSize > 1024L && candidate.fileSize == existing.fileSize &&
-            stemA.length >= 4 && stemA == stemB &&
+            stemA.length >= 4 && stemA == stemB && !isGenericOrNumericTitle(stemA) &&
             (sameAuthor || hasUnknownAuthor)
         ) {
             return MatchReason.EXACT_SIZE_AND_FILENAME

@@ -74,15 +74,10 @@ class LibraryFragment : Fragment() {
                     val unique = searchedBooks.distinctBy { it.sha1 }
                     when (filterType) {
                         "reading" -> unique
-                            .filter { b ->
-                                val pct = if (b.totalCharacters > 0) (b.currentProgressChar.toFloat() * 100f / b.totalCharacters.toFloat()) else 0f
-                                (b.lastReadTime > 0L || b.currentProgressChar > 0) && pct < 98f
-                            }
+                            .filter { com.nightread.app.data.BookReadingStatus.isReading(it) }
                             .sortedByDescending { it.lastReadTime }
                         "read" -> unique
-                            .filter { b ->
-                                b.totalCharacters > 0 && (b.currentProgressChar.toFloat() * 100f / b.totalCharacters.toFloat()) >= 98f
-                            }
+                            .filter { com.nightread.app.data.BookReadingStatus.isFinished(it) }
                             .sortedByDescending { it.lastReadTime }
                         else -> viewModel.sortBooks(unique, sortOption)
                     }
