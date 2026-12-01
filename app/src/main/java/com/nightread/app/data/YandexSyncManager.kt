@@ -915,32 +915,51 @@ class YandexSyncManager(private val context: Context) {
                         val finalTitle = titleText?.takeIf { it.isNotBlank() } ?: originalName.substringBeforeLast(".")
                         val finalAuthor = authorText?.takeIf { it.isNotBlank() } ?: "Неизвестный автор"
 
-                        val localFile = File(booksDirectory, originalName)
-                        tempFile.copyTo(localFile, overwrite = true)
-                        
                         val downloadSyncKey = SyncKeyHelper.getSyncKey(originalName, finalSha1)
                         val progressPayload = cloudProgressMap[downloadSyncKey] ?: cloudProgressMap[finalSha1]
 
-                        val newBook = BookEntity(
+                        val localFile = File(booksDirectory, originalName)
+                        val candidateBook = BookEntity(
                             sha1 = finalSha1,
                             title = finalTitle,
                             author = finalAuthor,
-                                category = "Локальные",
-                                coverGradientStart = getRandomGradientStartColor(),
-                                coverGradientEnd = getRandomGradientEndColor(),
-                                filePath = localFile.absolutePath,
-                                series = seriesText,
-                                seriesIndex = seriesIdx,
-                                language = langText ?: "ru",
-                                annotation = truncatedAnnotation,
-                                fileSize = tempFile.length(),
-                                coverPath = coverPath,
-                                currentPageIndex = progressPayload?.page ?: 0,
-                                currentProgressChar = progressPayload?.charOffset ?: 0,
-                                totalCharacters = progressPayload?.totalChars ?: 0,
-                                lastReadTime = progressPayload?.lastReadTime ?: 0L
+                            category = "Локальные",
+                            coverGradientStart = getRandomGradientStartColor(),
+                            coverGradientEnd = getRandomGradientEndColor(),
+                            filePath = localFile.absolutePath,
+                            series = seriesText,
+                            seriesIndex = seriesIdx,
+                            language = langText ?: "ru",
+                            annotation = truncatedAnnotation,
+                            fileSize = tempFile.length(),
+                            coverPath = coverPath,
+                            currentPageIndex = progressPayload?.page ?: 0,
+                            currentProgressChar = progressPayload?.charOffset ?: 0,
+                            totalCharacters = progressPayload?.totalChars ?: 0,
+                            lastReadTime = progressPayload?.lastReadTime ?: 0L
+                        )
+
+                        val existingLocalBooks = try { database.bookDao().getAllBooksSync() } catch (_: Exception) { emptyList() }
+                        val dupMatch = BookDeduplicator.findDuplicate(candidateBook, existingLocalBooks)
+                        val existingValidFile = dupMatch?.existing?.filePath?.let { File(it).exists() } == true
+
+                        if (dupMatch != null && existingValidFile) {
+                            val merged = BookDeduplicator.mergeDuplicate(
+                                dupMatch.existing,
+                                candidateBook.copy(filePath = dupMatch.existing.filePath)
                             )
-                            if (repository.insertBookSafely(newBook)) {
+                            if (merged != dupMatch.existing) {
+                                database.bookDao().updateBook(merged)
+                            }
+                            try {
+                                cloudFileCache.save(merged.sha1, cloudItem.path, cloudItem.lastModified, cloudItem.size)
+                            } catch (e: Exception) {
+                                Log.e(TAG, "Ошибка обновления кэша для дубликата: $originalName", e)
+                            }
+                            Log.d(TAG, "Пропущен дубликат при скачивании (${dupMatch.reason}): '$finalTitle' уже есть как '${merged.title}' (${merged.sha1})")
+                        } else {
+                            tempFile.copyTo(localFile, overwrite = true)
+                            if (repository.insertBookSafely(candidateBook)) {
                                 downloadedCount++
                                 Log.d(TAG, "Успешно скачана и импортирована книга: $originalName (SHA-1: $finalSha1)")
                                 try {
@@ -952,6 +971,7 @@ class YandexSyncManager(private val context: Context) {
                             } else {
                                 Log.e(TAG, "Ошибка вставки книги '$originalName' в базу")
                             }
+                        }
                     } finally {
                         if (tempFile.exists()) tempFile.delete()
                         YandexSyncState.update {

@@ -8,6 +8,8 @@ import android.util.Log
 import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.BookCache
 import com.nightread.app.data.BookDao
+import com.nightread.app.data.BookDeduplicationIndex
+import com.nightread.app.data.BookDeduplicator
 import com.nightread.app.data.BookEntity
 import com.nightread.app.scanner.processors.*
 import kotlinx.coroutines.*
@@ -113,10 +115,16 @@ class LibraryScanner(
 
             val result = withTimeoutOrNull(TIMEOUT_PER_BOOK_MS) { processBook(file) }
             if (result is ProcessResult.Success) {
-                bookDao.importOrUpdateBook(result.entity)
+                val isNew = bookDao.importOrUpdateBookReturningIsNew(result.entity)
                 updateCache(listOf(result), listOf(file))
-                Log.d(TAG, "Fast single-file import succeeded: ${result.entity.title}")
-                return@withContext true
+                if (isNew) {
+                    Log.d(TAG, "Fast single-file import succeeded: ${result.entity.title}")
+                } else {
+                    val dupKey = "${normalizePathFast(file.absolutePath)}|${file.length()}|${file.lastModified()}"
+                    scanPrefs.addDuplicateSkippedEntries(listOf(dupKey))
+                    Log.d(TAG, "Fast single-file import skipped duplicate: ${result.entity.title} (${file.absolutePath})")
+                }
+                return@withContext isNew
             }
             false
         } catch (e: CancellationException) {
@@ -253,6 +261,11 @@ class LibraryScanner(
             }
         }
 
+        if (force) {
+            scanPrefs.clearDuplicateSkippedCache()
+        }
+        val duplicateSkippedCache = if (force) emptySet<String>() else scanPrefs.getDuplicateSkippedCache()
+
         val discoveredFiles = scanFilesWithProgress(
             fullScan = force,
             silent = silent,
@@ -263,7 +276,12 @@ class LibraryScanner(
         val booksToProcess = discoveredFiles.filter { file ->
             val path = file.absolutePath
             val norm = normalizePathFast(path)
-            path !in existingPaths && norm !in existingPaths
+            if (path in existingPaths || norm in existingPaths) return@filter false
+            if (duplicateSkippedCache.isNotEmpty()) {
+                val sig = "$norm|${file.length()}|${file.lastModified()}"
+                if (sig in duplicateSkippedCache) return@filter false
+            }
+            true
         }
 
         if (booksToProcess.isEmpty()) {
@@ -370,9 +388,93 @@ class LibraryScanner(
                 }
                 Log.d(TAG, "Quick startup cleanup removed ${invalidSha1s.size} invalid entries")
             }
-            invalidSha1s.size
+            val mergedDuplicates = deduplicateExistingLibrary()
+            invalidSha1s.size + mergedDuplicates
         } catch (e: Throwable) {
             Log.e(TAG, "Error during quickCleanupInvalidEntries", e)
+            0
+        }
+    }
+
+    /**
+     * Безопасно объединяет уже существующие дубликаты в Room БД (разные SHA-1 / разные папки,
+     * но одинаковые книга + автор / серия+номер / аннотация / размер+имя файла).
+     * Физические файлы на устройстве НЕ удаляются; прогресс чтения, избранное и обложки сохраняются.
+     */
+    suspend fun deduplicateExistingLibrary(): Int = withContext(Dispatchers.IO) {
+        try {
+            val allBooks = try { bookDao.getAllBooksSync() } catch (_: Throwable) { emptyList() }
+            if (allBooks.size < 2) return@withContext 0
+
+            // Сортируем по ценности записи: сначала книги с прогрессом чтения, избранные, с существующим файлом и обложкой
+            val prioritized = allBooks.sortedWith(
+                compareByDescending<BookEntity> { BookDeduplicator.survivorScore(it) }
+                    .thenByDescending { it.lastReadTime }
+                    .thenBy { it.dateAdded }
+            )
+
+            val index = BookDeduplicationIndex()
+            val survivorsToUpdate = LinkedHashMap<String, BookEntity>()
+            val duplicateSha1sToDelete = ArrayList<String>()
+            val skippedFileSignatures = ArrayList<String>()
+
+            for (book in prioritized) {
+                val match = index.findDuplicate(book)
+                if (match != null && match.existing.sha1 != book.sha1) {
+                    val currentSurvivor = survivorsToUpdate[match.existing.sha1] ?: match.existing
+                    val merged = BookDeduplicator.mergeDuplicate(currentSurvivor, book)
+                    if (merged != currentSurvivor) {
+                        survivorsToUpdate[merged.sha1] = merged
+                        index.addOrUpdate(merged)
+                    }
+                    duplicateSha1sToDelete.add(book.sha1)
+
+                    // Запоминаем путь дубликата, чтобы инкрементальное сканирование не парсило его снова
+                    val dupPath = book.filePath
+                    if (!dupPath.isNullOrBlank() && dupPath != merged.filePath) {
+                        try {
+                            val f = File(dupPath)
+                            if (f.exists() && f.isFile) {
+                                skippedFileSignatures.add("${normalizePathFast(f.absolutePath)}|${f.length()}|${f.lastModified()}")
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                    Log.d(
+                        TAG,
+                        "Deduplicating DB entry (${match.reason}): removing '${book.title}' (${book.sha1}, ${book.filePath}), keeping '${merged.title}' (${merged.sha1}, ${merged.filePath})"
+                    )
+                } else {
+                    index.addOrUpdate(book)
+                }
+            }
+
+            if (survivorsToUpdate.isNotEmpty()) {
+                for (updated in survivorsToUpdate.values) {
+                    try {
+                        bookDao.updateBook(updated)
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "Failed updating deduplicated survivor ${updated.sha1}", e)
+                    }
+                }
+            }
+
+            if (duplicateSha1sToDelete.isNotEmpty()) {
+                duplicateSha1sToDelete.chunked(200).forEach { chunk ->
+                    try {
+                        bookDao.deleteBooksBySha1s(chunk)
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "Failed deleting duplicate DB entries", e)
+                    }
+                }
+                if (skippedFileSignatures.isNotEmpty()) {
+                    scanPrefs.addDuplicateSkippedEntries(skippedFileSignatures)
+                }
+                Log.d(TAG, "Existing library deduplication merged and removed ${duplicateSha1sToDelete.size} duplicate rows")
+            }
+
+            duplicateSha1sToDelete.size
+        } catch (e: Throwable) {
+            Log.e(TAG, "Error during deduplicateExistingLibrary", e)
             0
         }
     }
@@ -417,6 +519,7 @@ class LibraryScanner(
     private suspend fun cleanupInvalidEntriesAndBackfillCovers(): Int {
         val repairedCovers = java.util.concurrent.atomic.AtomicInteger(0)
         try {
+            deduplicateExistingLibrary()
             val allBooks = withContext(Dispatchers.IO) {
                 try { bookDao.getAllBooksSync() } catch (_: Throwable) { emptyList() }
             }
@@ -883,6 +986,7 @@ class LibraryScanner(
         val totalBooks = books.size
         var processedCount = 0
         var addedCount = 0
+        var skippedCount = 0
 
         val sortedBooks = books.sortedBy { it.length() }
 
@@ -892,29 +996,53 @@ class LibraryScanner(
             }
 
             val batchResults = processBookBatch(batch)
-
-            batchResults.forEach { result ->
-                if (result is ProcessResult.Success) {
-                    addedCount++
-                }
-            }
-
+            val fileByPath = batch.associateBy { it.absolutePath }
             val entities = batchResults.mapNotNull { it.entity }
+            skippedCount += (batch.size - entities.size)
+
             if (entities.isNotEmpty()) {
                 try {
-                    bookDao.importOrUpdateBooks(entities)
-                } catch (e: Throwable) {
-                    Log.w(TAG, "Batch importOrUpdateBooks failed, falling back per book: ${e.message}")
-                    for (entity in entities) {
-                        try {
-                            bookDao.importOrUpdateBook(entity)
-                        } catch (e2: Throwable) {
-                            try {
-                                bookDao.insertBookSafely(entity)
-                            } catch (e3: Throwable) {
-                                Log.e(TAG, "Failed to insert: ${entity.title}", e3)
+                    val importResult = bookDao.importOrUpdateBooksWithResult(entities)
+                    addedCount += importResult.addedCount
+                    skippedCount += (entities.size - importResult.addedCount).coerceAtLeast(0)
+
+                    if (importResult.duplicateFilePaths.isNotEmpty()) {
+                        val dupSignatures = importResult.duplicateFilePaths.mapNotNull { path ->
+                            val f = fileByPath[path] ?: File(path)
+                            if (f.exists() && f.isFile) {
+                                "${normalizePathFast(f.absolutePath)}|${f.length()}|${f.lastModified()}"
+                            } else {
+                                null
                             }
                         }
+                        if (dupSignatures.isNotEmpty()) {
+                            scanPrefs.addDuplicateSkippedEntries(dupSignatures)
+                        }
+                    }
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Batch importOrUpdateBooksWithResult failed, falling back per book: ${e.message}")
+                    val dupSignatures = mutableListOf<String>()
+                    for (entity in entities) {
+                        try {
+                            val isNew = bookDao.importOrUpdateBookReturningIsNew(entity)
+                            if (isNew) {
+                                addedCount++
+                            } else {
+                                skippedCount++
+                                entity.filePath?.let { path ->
+                                    val f = fileByPath[path] ?: File(path)
+                                    if (f.exists() && f.isFile) {
+                                        dupSignatures.add("${normalizePathFast(f.absolutePath)}|${f.length()}|${f.lastModified()}")
+                                    }
+                                }
+                            }
+                        } catch (e2: Throwable) {
+                            Log.e(TAG, "Failed to import: ${entity.title}", e2)
+                            skippedCount++
+                        }
+                    }
+                    if (dupSignatures.isNotEmpty()) {
+                        scanPrefs.addDuplicateSkippedEntries(dupSignatures)
                     }
                 }
 
@@ -937,6 +1065,7 @@ class LibraryScanner(
                     booksFound = totalBooks,
                     booksProcessed = processedCount,
                     booksAdded = addedCount,
+                    booksSkipped = skippedCount,
                     currentFile = batch.lastOrNull()?.name ?: "",
                     eta = etaCalculator.calculate(processedCount, totalBooks),
                     speed = etaCalculator.getSpeed(),

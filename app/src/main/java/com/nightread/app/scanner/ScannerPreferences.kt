@@ -22,7 +22,9 @@ class ScannerPreferences(private val context: Context) {
         private const val KEY_LAST_SCAN_DURATION = "last_scan_duration"
         private const val KEY_CHECKED_NO_COVER = "checked_no_cover_sha1s"
         private const val KEY_NON_BOOK_ZIPS = "non_book_zip_cache"
+        private const val KEY_DUPLICATE_SKIPPED_FILES = "duplicate_skipped_files_cache"
         private const val MAX_NON_BOOK_ZIP_CACHE = 2000
+        private const val MAX_DUPLICATE_SKIPPED_CACHE = 3000
     }
     
     fun saveLastScanTime(time: Long) {
@@ -142,6 +144,38 @@ class ScannerPreferences(private val context: Context) {
             prefs.edit().putStringSet(KEY_NON_BOOK_ZIPS, trimmed).apply()
         } catch (e: Exception) {
             Log.e(TAG, "Error saving non-book zip cache", e)
+        }
+    }
+
+    fun getDuplicateSkippedCache(): MutableSet<String> {
+        return try {
+            HashSet(prefs.getStringSet(KEY_DUPLICATE_SKIPPED_FILES, emptySet()) ?: emptySet())
+        } catch (_: Exception) {
+            HashSet()
+        }
+    }
+
+    fun addDuplicateSkippedEntries(entries: Collection<String>) {
+        if (entries.isEmpty()) return
+        try {
+            val current = getDuplicateSkippedCache()
+            current.addAll(entries)
+            val trimmed = if (current.size > MAX_DUPLICATE_SKIPPED_CACHE) {
+                current.toList().takeLast(MAX_DUPLICATE_SKIPPED_CACHE).toSet()
+            } else {
+                current
+            }
+            prefs.edit().putStringSet(KEY_DUPLICATE_SKIPPED_FILES, trimmed).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving duplicate skipped cache", e)
+        }
+    }
+
+    fun clearDuplicateSkippedCache() {
+        try {
+            prefs.edit().remove(KEY_DUPLICATE_SKIPPED_FILES).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error clearing duplicate skipped cache", e)
         }
     }
     
