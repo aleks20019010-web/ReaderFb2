@@ -174,12 +174,11 @@ class YandexSyncManager(private val context: Context) {
             onProgress("Получение списка файлов из облака...")
             val cloudItems = YandexDiskManager.getAllFilesFromFolder(context, authHeader, syncFolder)
             
-            // Фильтруем только поддерживаемые форматы книг
+            // Фильтруем только поддерживаемые форматы книг (отсекаем не-книжные .zip архивы до скачивания)
             val cloudBooks = cloudItems.filter {
-                val name = it.name.lowercase()
-                val isSupported = com.nightread.app.data.BookFormatHelper.isSupported(name) || name.endsWith(".zip")
+                val isSupported = BookFormatHelper.isCloudBookCandidate(it.name, it.size)
                 if (!isSupported) {
-                    Log.d(TAG, "Файл не поддерживается: ${it.name}")
+                    Log.d(TAG, "Файл пропущен (не книга): ${it.name}")
                 }
                 isSupported
             }
@@ -226,11 +225,20 @@ class YandexSyncManager(private val context: Context) {
 
                 val cached = cachedMap[cleanPath]
                 val cachedSha = cached?.sha1 ?: ""
-                val isValidSha = cachedSha.isNotEmpty() && cachedSha != cloudNameLower && !cachedSha.endsWith(".epub", ignoreCase = true) && !cachedSha.contains("/")
                 val cachedSize = cached?.size ?: 0L
                 val cloudSize = cloudBook.size ?: 0L
                 val sizeMatches = cachedSize == 0L || cloudSize == 0L || cachedSize == cloudSize
                 val modMatches = cached?.lastModified.isNullOrEmpty() || cloudBook.modified.isNullOrEmpty() || cached?.lastModified == cloudBook.modified
+
+                if (cached != null && cachedSha == CloudFileCache.NON_BOOK_MARKER && sizeMatches && modMatches) {
+                    continue
+                }
+
+                val isValidSha = cachedSha.isNotEmpty() &&
+                    cachedSha != CloudFileCache.NON_BOOK_MARKER &&
+                    cachedSha != cloudNameLower &&
+                    !cachedSha.endsWith(".epub", ignoreCase = true) &&
+                    !cachedSha.contains("/")
 
                 if (cached != null && isValidSha && sizeMatches && modMatches) {
                     updatedCloudBooks.add(cached)
@@ -289,25 +297,38 @@ class YandexSyncManager(private val context: Context) {
                                         synchronized(this@YandexSyncManager) {
                                             onProgress("Анализ файлов Яндекс Диска: ${processedCount + 1} из $totalToProcess")
                                         }
-                                        val sha1 = if (EpubIdentifierHelper.isEpub(tempFile)) {
-                                            EpubIdentifierHelper.getEpubMetadata(tempFile)?.identifier
+                                        val lowerItemName = item.name.lowercase(java.util.Locale.ROOT)
+                                        val isGenericZip = lowerItemName.endsWith(".zip") &&
+                                            !lowerItemName.endsWith(".fb2.zip") &&
+                                            !lowerItemName.endsWith(".fb3.zip")
+
+                                        if (isGenericZip && !com.nightread.app.scanner.processors.ZipProcessor.hasSupportedBookInside(tempFile)) {
+                                            cloudFileCache.save(CloudFileCache.NON_BOOK_MARKER, cleanItemPath, item.modified ?: "", item.size ?: tempFile.length())
+                                            Log.d(TAG, "Skipped non-book cloud zip archive: ${item.name}")
                                         } else {
-                                            Sha1Helper.computeSha1FromContent(tempFile)
-                                        }
-                                        if (sha1 != null && sha1.isNotEmpty()) {
-                                            cloudFileCache.save(sha1, cleanItemPath, item.modified ?: "", item.size ?: 0L)
-                                            
-                                            val entity = CloudFileEntity(
-                                                path = cleanItemPath,
-                                                sha1 = sha1,
-                                                size = item.size ?: 0L,
-                                                lastModified = item.modified ?: ""
-                                            )
-                                            synchronized(updatedCloudBooks) {
-                                                updatedCloudBooks.add(entity)
+                                            val sha1 = if (EpubIdentifierHelper.isEpub(tempFile)) {
+                                                EpubIdentifierHelper.getEpubMetadata(tempFile)?.identifier
+                                            } else {
+                                                Sha1Helper.computeSha1FromContent(tempFile)
                                             }
-                                        } else {
-                                            Log.e(TAG, "Empty or missing FB2 in cloud file: ${item.name}")
+                                            if (sha1 != null && sha1.isNotEmpty()) {
+                                                cloudFileCache.save(sha1, cleanItemPath, item.modified ?: "", item.size ?: 0L)
+                                                
+                                                val entity = CloudFileEntity(
+                                                    path = cleanItemPath,
+                                                    sha1 = sha1,
+                                                    size = item.size ?: 0L,
+                                                    lastModified = item.modified ?: ""
+                                                )
+                                                synchronized(updatedCloudBooks) {
+                                                    updatedCloudBooks.add(entity)
+                                                }
+                                            } else {
+                                                if (isGenericZip) {
+                                                    cloudFileCache.save(CloudFileCache.NON_BOOK_MARKER, cleanItemPath, item.modified ?: "", item.size ?: tempFile.length())
+                                                }
+                                                Log.e(TAG, "Empty or missing book content in cloud file: ${item.name}")
+                                            }
                                         }
                                     } finally {
                                         if (tempFile.exists()) tempFile.delete()
@@ -520,10 +541,18 @@ class YandexSyncManager(private val context: Context) {
                 }
             }
 
-            // Книги для загрузки: локальные книги, SHA-1 или имя которых отсутствует в облаке
+            // Книги для загрузки: локальные валидные книги, SHA-1 или имя которых отсутствует в облаке
             val toUpload = localBooks.filter { book ->
+                val path = book.filePath ?: return@filter false
+                val localFile = File(path)
+                if (!localFile.exists() || !localFile.isFile) return@filter false
+                val fn = localFile.name.lowercase(java.util.Locale.ROOT)
+                if (fn.endsWith(".zip") && !fn.endsWith(".fb2.zip") && !fn.endsWith(".fb3.zip")) {
+                    if (!com.nightread.app.scanner.processors.ZipProcessor.hasSupportedBookInside(localFile)) {
+                        return@filter false
+                    }
+                }
                 val sha = book.sha1
-                val fn = book.filePath?.let { File(it).name.lowercase(java.util.Locale.ROOT) } ?: ""
                 val fnBase = fn.substringBeforeLast(".")
                 !cloudKeysSet.contains(sha) && (fn.isEmpty() || !cloudKeysSet.contains(fn)) && (fnBase.isEmpty() || !cloudKeysSet.contains(fnBase))
             }
@@ -800,118 +829,19 @@ class YandexSyncManager(private val context: Context) {
                             }
                         }
                         
-                        val isEpub = originalName.lowercase().endsWith(".epub") || EpubIdentifierHelper.isEpub(tempFile)
-                        
-                        var sha1: String? = null
-                        var titleText: String? = null
-                        var authorText: String? = null
-                        var seriesText: String? = null
-                        var seriesIdx: Int? = null
-                        var langText: String? = null
-                        var coverPath: String? = null
-                        var truncatedAnnotation: String? = null
-                        
-                        var processSuccess = false
-                        
-                        val extLower = originalName.lowercase(java.util.Locale.ROOT)
-                        val isFb3 = extLower.endsWith(".fb3") || extLower.endsWith(".fb3.zip") || com.nightread.app.service.Fb3Parser.isFb3(tempFile)
-                        val isMobi = extLower.endsWith(".mobi") || extLower.endsWith(".azw") || extLower.endsWith(".azw3")
-                        
-                        if (isFb3) {
-                            val parsed = com.nightread.app.service.Fb3Parser.parseFb3(tempFile, originalName.substringBeforeLast(".").removeSuffix(".fb3"))
-                            sha1 = Sha1Helper.computeSha1FromContent(tempFile) ?: computeSha1Stream(tempFile.inputStream())
-                            titleText = parsed.title
-                            authorText = parsed.author
-                            seriesText = parsed.series
-                            seriesIdx = parsed.seriesIndex
-                            langText = parsed.language
-                            truncatedAnnotation = parsed.annotation?.take(1000)
-                            if (parsed.coverBytes != null && parsed.coverBytes.isNotEmpty()) {
-                                coverPath = com.nightread.app.service.NewCoverExtractor.saveCoverBytes(parsed.coverBytes, sha1!!, context)
-                            }
-                            processSuccess = true
-                        } else if (isEpub) {
-                            val metadata = EpubIdentifierHelper.getEpubMetadata(tempFile)
-                            sha1 = metadata?.identifier?.takeIf { it.isNotBlank() } ?: computeSha1Stream(tempFile.inputStream())
-                            titleText = metadata?.title?.takeIf { it.isNotBlank() }
-                            authorText = metadata?.author?.takeIf { it.isNotBlank() }
-                            seriesText = null
-                            seriesIdx = null
-                            langText = "Unknown"
-                            truncatedAnnotation = metadata?.description?.take(1000)
-                            coverPath = metadata?.coverPath?.let { EpubIdentifierHelper.extractAndSaveEpubCover(tempFile, it, sha1!!, context) }
-                        } else if (isMobi) {
-                            val parsed = com.nightread.app.service.MobiParser.parse(tempFile, originalName.substringBeforeLast("."))
-                            sha1 = computeSha1Stream(tempFile.inputStream())
-                            titleText = parsed.title
-                            authorText = parsed.author
-                            seriesText = null
-                            seriesIdx = null
-                            langText = "Unknown"
-                            truncatedAnnotation = null
-                            if (parsed.coverBytes != null && parsed.coverBytes.isNotEmpty()) {
-                                try {
-                                    val coversDir = File(context.filesDir, "covers")
-                                    if (!coversDir.exists()) coversDir.mkdirs()
-                                    val coverFile = File(coversDir, "$sha1.jpg")
-                                    coverFile.writeBytes(parsed.coverBytes)
-                                    coverPath = coverFile.absolutePath
-                                } catch (ce: Exception) {
-                                    Log.e(TAG, "Failed saving cover for mobi", ce)
-                                }
-                            }
-                        } else {
-                            var innerName = originalName
-                            val fb2StreamAndDo = { action: (java.io.InputStream) -> Unit ->
-                                if (originalName.lowercase().endsWith(".zip") || originalName.lowercase().endsWith(".fb2.zip")) {
-                                    java.util.zip.ZipInputStream(tempFile.inputStream()).use { zis ->
-                                        var entry = zis.nextEntry
-                                        var found = false
-                                        while (entry != null) {
-                                            if (!entry.isDirectory && entry.name.lowercase().endsWith(".fb2")) {
-                                                innerName = entry.name
-                                                action(zis)
-                                                found = true
-                                                break
-                                            }
-                                            entry = zis.nextEntry
-                                        }
-                                        if (!found) {
-                                            action(tempFile.inputStream())
-                                        }
-                                    }
-                                } else {
-                                    tempFile.inputStream().use { action(it) }
-                                }
-                            }
-
-                            fb2StreamAndDo { input ->
-                                val meta = Fb2Parser.parse(input, innerName)
-                                if (meta.title.isNotBlank()) {
-                                    titleText = meta.title
-                                    authorText = meta.author
-                                    seriesText = meta.series
-                                    seriesIdx = meta.seriesIndex
-                                    langText = meta.language
-                                    truncatedAnnotation = meta.annotation?.take(1000)
-                                    processSuccess = true
-                                }
-                            }
-                            
-                            sha1 = Sha1Helper.computeSha1FromContent(tempFile) ?: computeSha1Stream(tempFile.inputStream())
-                            
-                            if (processSuccess) {
-                                fb2StreamAndDo { input ->
-                                    coverPath = com.nightread.app.service.Fb2CoverExtractor.extract(input, sha1!!, context)
-                                }
-                            }
+                        val parsed = CloudBookParser.parseDownloadedBook(tempFile, originalName, context)
+                        if (parsed == null) {
+                            Log.w(TAG, "Пропущен не-книжный или повреждённый файл из облака: $originalName")
+                            try {
+                                cloudFileCache.save(CloudFileCache.NON_BOOK_MARKER, cloudItem.path, cloudItem.lastModified, tempFile.length())
+                            } catch (_: Exception) {}
+                            completedTasks++
+                            continue
                         }
-                        
-                        val finalSha1 = sha1?.takeIf { it.isNotBlank() }
-                            ?: Sha1Helper.computeSha1FromContent(tempFile)
-                            ?: computeSha1Stream(tempFile.inputStream())
-                        val finalTitle = titleText?.takeIf { it.isNotBlank() } ?: originalName.substringBeforeLast(".")
-                        val finalAuthor = authorText?.takeIf { it.isNotBlank() } ?: "Неизвестный автор"
+
+                        val finalSha1 = parsed.sha1
+                        val finalTitle = parsed.title
+                        val finalAuthor = parsed.author
 
                         val localFile = File(booksDirectory, originalName)
                         val baseBook = BookEntity(
@@ -922,12 +852,12 @@ class YandexSyncManager(private val context: Context) {
                             coverGradientStart = getRandomGradientStartColor(),
                             coverGradientEnd = getRandomGradientEndColor(),
                             filePath = localFile.absolutePath,
-                            series = seriesText,
-                            seriesIndex = seriesIdx,
-                            language = langText ?: "ru",
-                            annotation = truncatedAnnotation,
+                            series = parsed.series,
+                            seriesIndex = parsed.seriesIndex,
+                            language = parsed.language,
+                            annotation = parsed.annotation,
                             fileSize = tempFile.length(),
-                            coverPath = coverPath
+                            coverPath = parsed.coverPath
                         )
                         val progressPayload = BookReadingStatus.findMatchingCloudProgress(baseBook, cloudProgressMap)
                         val resolvedCloud = if (progressPayload != null) {

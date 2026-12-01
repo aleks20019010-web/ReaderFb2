@@ -46,6 +46,10 @@ interface CloudFileDao {
  */
 class CloudFileCache(private val dao: CloudFileDao) {
 
+    companion object {
+        const val NON_BOOK_MARKER = "__NON_BOOK__"
+    }
+
     suspend fun save(sha1: String, fileName: String, modified: String) {
         save(sha1, fileName, modified, 0L)
     }
@@ -61,7 +65,7 @@ class CloudFileCache(private val dao: CloudFileDao) {
     }
 
     suspend fun getAllSha1s(): List<String> {
-        return dao.getAll().map { it.sha1 }
+        return dao.getAll().map { it.sha1 }.filter { it.isNotBlank() && it != NON_BOOK_MARKER }
     }
 
     suspend fun getByPath(path: String): CloudFileEntity? {
