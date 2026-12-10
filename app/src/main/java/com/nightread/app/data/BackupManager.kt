@@ -2,6 +2,7 @@ package com.nightread.app.data
 
 import android.content.Context
 import android.util.Log
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -16,7 +17,7 @@ object BackupManager {
 
     suspend fun createBackupJson(context: Context): String = withContext(Dispatchers.IO) {
         val db = AppDatabase.getDatabase(context)
-        val books = db.bookDao().getAllBooksSync()
+        val books = db.bookDao().getBooksForBackup()
         val notes = db.noteDao().getAllNotesSync()
 
         val root = JSONObject()
@@ -84,56 +85,64 @@ object BackupManager {
             var booksRestored = 0
             var notesRestored = 0
 
-            if (root.has("books")) {
-                val booksArray = root.getJSONArray("books")
-                for (i in 0 until booksArray.length()) {
-                    val obj = booksArray.getJSONObject(i)
-                    val sha1 = obj.optString("sha1", "")
-                    if (sha1.isNotEmpty()) {
-                        val existing = bookDao.getBookBySha1(sha1)
-                        if (existing != null) {
-                            val updated = existing.copy(
-                                currentProgressChar = obj.optInt("currentProgressChar", existing.currentProgressChar),
-                                currentPageIndex = obj.optInt("currentPageIndex", existing.currentPageIndex),
-                                totalCharacters = if (obj.optInt("totalCharacters", 0) > 0) obj.optInt("totalCharacters") else existing.totalCharacters,
-                                lastReadTime = maxOf(existing.lastReadTime, obj.optLong("lastReadTime", 0L)),
-                                isFavorite = obj.optBoolean("isFavorite", existing.isFavorite),
-                                isWantToRead = obj.optBoolean("isWantToRead", existing.isWantToRead)
-                            )
-                            bookDao.updateBook(updated)
-                            booksRestored++
+            db.withTransaction {
+                if (root.has("books")) {
+                    val booksArray = root.getJSONArray("books")
+                    val updates = ArrayList<BookEntity>(booksArray.length())
+                    val existingBySha1 = bookDao.getAllBooksSync().associateBy { it.sha1 }
+                    for (i in 0 until booksArray.length()) {
+                        val obj = booksArray.getJSONObject(i)
+                        val sha1 = obj.optString("sha1", "")
+                        if (sha1.isNotEmpty()) {
+                            val existing = existingBySha1[sha1]
+                            if (existing != null) {
+                                updates.add(
+                                    existing.copy(
+                                        currentProgressChar = obj.optInt("currentProgressChar", existing.currentProgressChar),
+                                        currentPageIndex = obj.optInt("currentPageIndex", existing.currentPageIndex),
+                                        totalCharacters = if (obj.optInt("totalCharacters", 0) > 0) obj.optInt("totalCharacters") else existing.totalCharacters,
+                                        lastReadTime = maxOf(existing.lastReadTime, obj.optLong("lastReadTime", 0L)),
+                                        isFavorite = obj.optBoolean("isFavorite", existing.isFavorite),
+                                        isWantToRead = obj.optBoolean("isWantToRead", existing.isWantToRead)
+                                    )
+                                )
+                            }
                         }
                     }
-                }
-            }
-
-            if (root.has("notes")) {
-                val notesArray = root.getJSONArray("notes")
-                val notesToInsert = mutableListOf<NoteEntity>()
-                for (i in 0 until notesArray.length()) {
-                    val obj = notesArray.getJSONObject(i)
-                    val bookId = obj.optString("bookId", "")
-                    val bookTitle = obj.optString("bookTitle", "Книга")
-                    val selectedText = obj.optString("selectedText", "")
-                    val noteText = obj.optString("noteText", "")
-                    if (bookId.isNotEmpty()) {
-                        notesToInsert.add(
-                            NoteEntity(
-                                bookId = bookId,
-                                bookTitle = bookTitle,
-                                selectedText = selectedText,
-                                noteText = noteText,
-                                timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
-                                charOffset = obj.optInt("charOffset", 0),
-                                locatorJson = obj.optString("locatorJson", null),
-                                color = obj.optInt("color", 0xFFFFEE58.toInt())
-                            )
-                        )
+                    if (updates.isNotEmpty()) {
+                        bookDao.updateBooks(updates)
+                        booksRestored = updates.size
                     }
                 }
-                if (notesToInsert.isNotEmpty()) {
-                    noteDao.insertNotes(notesToInsert)
-                    notesRestored = notesToInsert.size
+
+                if (root.has("notes")) {
+                    val notesArray = root.getJSONArray("notes")
+                    val notesToInsert = mutableListOf<NoteEntity>()
+                    for (i in 0 until notesArray.length()) {
+                        val obj = notesArray.getJSONObject(i)
+                        val bookId = obj.optString("bookId", "")
+                        val bookTitle = obj.optString("bookTitle", "Книга")
+                        val selectedText = obj.optString("selectedText", "")
+                        val noteText = obj.optString("noteText", "")
+                        if (bookId.isNotEmpty()) {
+                            notesToInsert.add(
+                                NoteEntity(
+                                    bookId = bookId,
+                                    bookTitle = bookTitle,
+                                    selectedText = selectedText,
+                                    noteText = noteText,
+                                    timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                                    charOffset = obj.optInt("charOffset", 0),
+                                    locatorJson = obj.optString("locatorJson", null),
+                                    color = obj.optInt("color", 0xFFFFEE58.toInt())
+                                )
+                            )
+                        }
+                    }
+                    if (notesToInsert.isNotEmpty()) {
+                        noteDao.insertNotes(notesToInsert)
+                        notesRestored = notesToInsert.size
+                    }
                 }
             }
 

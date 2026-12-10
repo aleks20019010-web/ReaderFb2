@@ -207,6 +207,55 @@ class SettingsFragment : Fragment() {
             }, hour, minute, true).show()
         }
 
+        // --- KARADAV СИНХРОНИЗАЦИЯ ---
+        val switchKaraDavAutoSync = view.findViewById<SwitchCompat>(R.id.switchKaraDavAutoSync)
+        switchKaraDavAutoSync.isChecked = SettingsManager.isKaraDavAutoSyncEnabled(ctx)
+        switchKaraDavAutoSync.setOnCheckedChangeListener { _, isChecked ->
+            SettingsManager.setKaraDavAutoSyncEnabled(ctx, isChecked)
+            com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(ctx)
+        }
+
+        val spinnerKaraDavPeriod = view.findViewById<Spinner>(R.id.spinnerKaraDavSyncPeriod)
+        val karaDavPeriodAdapter = ArrayAdapter(ctx, R.layout.spinner_item, periods)
+        karaDavPeriodAdapter.setDropDownViewResource(R.layout.spinner_dropdown_item)
+        spinnerKaraDavPeriod.adapter = karaDavPeriodAdapter
+
+        val currentKaraDavDays = SettingsManager.getKaraDavAutoSyncIntervalDays(ctx)
+        val karaDavSelectionIndex = periodValues.indexOf(currentKaraDavDays).coerceAtLeast(0)
+        spinnerKaraDavPeriod.setSelection(karaDavSelectionIndex)
+
+        spinnerKaraDavPeriod.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
+                val selectedDays = periodValues[position]
+                if (SettingsManager.getKaraDavAutoSyncIntervalDays(ctx) != selectedDays) {
+                    SettingsManager.setKaraDavAutoSyncIntervalDays(ctx, selectedDays)
+                    if (SettingsManager.isKaraDavAutoSyncEnabled(ctx)) {
+                        com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(ctx)
+                    }
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        val tvKaraDavSyncTimeValue = view.findViewById<TextView>(R.id.tvKaraDavSyncTimeValue)
+        val currentKaraDavStartTime = SettingsManager.getKaraDavAutoSyncStartTime(ctx)
+        tvKaraDavSyncTimeValue.text = currentKaraDavStartTime
+
+        view.findViewById<View>(R.id.layoutKaraDavSyncTime).setOnClickListener {
+            val parts = tvKaraDavSyncTimeValue.text.toString().split(":")
+            val hour = parts.getOrNull(0)?.toIntOrNull() ?: 3
+            val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
+
+            TimePickerDialog(ctx, { _, selectedHour, selectedMinute ->
+                val formattedTime = String.format("%02d:%02d", selectedHour, selectedMinute)
+                tvKaraDavSyncTimeValue.text = formattedTime
+                SettingsManager.setKaraDavAutoSyncStartTime(ctx, formattedTime)
+                if (SettingsManager.isKaraDavAutoSyncEnabled(ctx)) {
+                    com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(ctx)
+                }
+            }, hour, minute, true).show()
+        }
+
         // --- РЕЗЕРВНОЕ КОПИРОВАНИЕ И ОЧИСТКА ---
         view.findViewById<Button>(R.id.btnExportBackup)?.setOnClickListener {
             viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {

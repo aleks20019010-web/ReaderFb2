@@ -4,7 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.nightread.app.data.YandexDiskManager
+import com.nightread.app.data.CloudProgressSyncHelper
 
 /**
  * Background incremental reading progress synchronization worker.
@@ -23,7 +23,7 @@ class ProgressSyncWorker(
         Log.d(TAG, "Starting background progress sync for book: SHA1=$sha1, offset=$charOffset")
         
         try {
-            YandexDiskManager.pushProgressToCloud(applicationContext, sha1, charOffset)
+            CloudProgressSyncHelper.pushProgressToConfiguredBackends(applicationContext, sha1, charOffset)
             Log.d(TAG, "Background progress sync completed successfully for: SHA1=$sha1")
             return Result.success()
         } catch (e: Exception) {

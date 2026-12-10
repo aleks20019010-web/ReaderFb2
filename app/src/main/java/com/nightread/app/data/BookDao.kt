@@ -12,6 +12,36 @@ data class BookImportBatchResult(
     val duplicateFilePaths: List<String>
 )
 
+data class BookMaintenanceRow(
+    val sha1: String,
+    val title: String,
+    val author: String?,
+    val filePath: String?,
+    val fileSize: Long,
+    val coverPath: String?
+)
+
+data class BookBackupRow(
+    val sha1: String,
+    val title: String,
+    val author: String?,
+    val series: String?,
+    val seriesIndex: Int?,
+    val currentProgressChar: Int,
+    val currentPageIndex: Int,
+    val totalCharacters: Int,
+    val lastReadTime: Long,
+    val isFavorite: Boolean,
+    val isWantToRead: Boolean,
+    val category: String,
+    val language: String?
+)
+
+data class BookProgressOffsetRow(
+    val sha1: String,
+    val currentProgressChar: Int
+)
+
 @Dao
 interface BookDao {
     @Query("SELECT * FROM books ORDER BY lastReadTime DESC")
@@ -19,6 +49,18 @@ interface BookDao {
 
     @Query("SELECT * FROM books")
     suspend fun getAllBooksSync(): List<BookEntity>
+
+    @Query("SELECT sha1, title, author, filePath, fileSize, coverPath FROM books")
+    suspend fun getBooksForMaintenance(): List<BookMaintenanceRow>
+
+    @Query("SELECT sha1, title, author, series, seriesIndex, currentProgressChar, currentPageIndex, totalCharacters, lastReadTime, isFavorite, isWantToRead, category, language FROM books")
+    suspend fun getBooksForBackup(): List<BookBackupRow>
+
+    @Query("SELECT * FROM books WHERE currentProgressChar > 0 OR currentPageIndex > 0 OR lastReadTime > 0")
+    suspend fun getBooksWithProgressSync(): List<BookEntity>
+
+    @Query("SELECT sha1, currentProgressChar FROM books WHERE currentProgressChar > 0 OR currentPageIndex > 0")
+    suspend fun getStartedBookOffsets(): List<BookProgressOffsetRow>
 
     @Query("SELECT * FROM books WHERE title LIKE :query OR author LIKE :query ORDER BY lastReadTime DESC")
     fun searchBooks(query: String): Flow<List<BookEntity>>
@@ -158,6 +200,9 @@ interface BookDao {
     @Update
     suspend fun updateBook(book: BookEntity)
 
+    @Update
+    suspend fun updateBooks(books: List<BookEntity>)
+
     @Query("UPDATE books SET currentProgressChar = :charOffset, lastReadTime = :timestamp WHERE sha1 = :sha1")
     suspend fun updateProgress(sha1: String, charOffset: Int, timestamp: Long)
 
@@ -169,6 +214,21 @@ interface BookDao {
 
     @Query("DELETE FROM books WHERE sha1 IN (:sha1s)")
     suspend fun deleteBooksBySha1s(sha1s: List<String>)
+
+    @androidx.room.Transaction
+    suspend fun applyDeduplicationBatch(
+        survivorsToUpdate: List<BookEntity>,
+        duplicateSha1sToDelete: List<String>
+    ) {
+        if (survivorsToUpdate.isNotEmpty()) {
+            updateBooks(survivorsToUpdate)
+        }
+        if (duplicateSha1sToDelete.isNotEmpty()) {
+            duplicateSha1sToDelete.chunked(200).forEach { chunk ->
+                deleteBooksBySha1s(chunk)
+            }
+        }
+    }
 
     @Query("SELECT COUNT(*) FROM books")
     suspend fun getBooksCount(): Int

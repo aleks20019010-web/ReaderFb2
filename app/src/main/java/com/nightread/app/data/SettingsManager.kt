@@ -45,6 +45,9 @@ object SettingsManager {
     const val KEY_STATUS_BAR_ENABLED = "status_bar_enabled"
     const val KEY_DISTRACTION_FREE_MODE = "distraction_free_mode"
     const val KEY_SORT_OPTION = "library_sort_option"
+    const val KEY_KARADAV_AUTO_SYNC = "karadav_auto_sync"
+    const val KEY_KARADAV_AUTO_SYNC_INTERVAL_DAYS = "karadav_auto_sync_interval_days"
+    const val KEY_KARADAV_AUTO_SYNC_START_TIME = "karadav_auto_sync_start_time"
 
     const val SORT_TITLE_ASC = "TITLE_ASC"
     const val SORT_TITLE_DESC = "TITLE_DESC"
@@ -505,6 +508,33 @@ object SettingsManager {
 
     fun setAutoSyncStartTime(context: Context, time: String) {
         getPrefs(context).edit().putString(KEY_AUTO_SYNC_START_TIME, time).apply()
+        notifyChanged()
+    }
+
+    fun isKaraDavAutoSyncEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_KARADAV_AUTO_SYNC, false)
+    }
+
+    fun setKaraDavAutoSyncEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_KARADAV_AUTO_SYNC, enabled).apply()
+        notifyChanged()
+    }
+
+    fun getKaraDavAutoSyncIntervalDays(context: Context): Int {
+        return getPrefs(context).getInt(KEY_KARADAV_AUTO_SYNC_INTERVAL_DAYS, 1)
+    }
+
+    fun setKaraDavAutoSyncIntervalDays(context: Context, days: Int) {
+        getPrefs(context).edit().putInt(KEY_KARADAV_AUTO_SYNC_INTERVAL_DAYS, days).apply()
+        notifyChanged()
+    }
+
+    fun getKaraDavAutoSyncStartTime(context: Context): String {
+        return getPrefs(context).getString(KEY_KARADAV_AUTO_SYNC_START_TIME, "03:00") ?: "03:00"
+    }
+
+    fun setKaraDavAutoSyncStartTime(context: Context, time: String) {
+        getPrefs(context).edit().putString(KEY_KARADAV_AUTO_SYNC_START_TIME, time).apply()
         notifyChanged()
     }
 

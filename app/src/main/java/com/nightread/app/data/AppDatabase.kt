@@ -18,7 +18,7 @@ import java.io.File
         BookCache::class,
         ScannerCacheEntity::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -72,6 +72,7 @@ abstract class AppDatabase : RoomDatabase() {
             synchronized(this) {
                 INSTANCE?.close()
                 INSTANCE = null
+                DatabaseProvider.clearInstance()
                 DatabaseExecutors.shutdown()
             }
         }

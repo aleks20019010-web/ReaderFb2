@@ -13,6 +13,18 @@ object SyncSettingsManager {
     private const val KEY_DOWNLOAD_FOLDER_URI = "download_folder_uri"
     private const val KEY_IS_SYNCING = "is_syncing"
     private const val KEY_WAS_INTERRUPTED = "was_interrupted"
+    private const val KEY_SELECTED_PROVIDER = "selected_sync_provider"
+
+    fun getSelectedProvider(context: Context): SyncProvider {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_SELECTED_PROVIDER, SyncProvider.YANDEX_DISK.id)
+        return SyncProvider.fromId(raw)
+    }
+
+    fun setSelectedProvider(context: Context, provider: SyncProvider) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_SELECTED_PROVIDER, provider.id).apply()
+    }
 
     /**
      * Возвращает true, если синхронизация запущена

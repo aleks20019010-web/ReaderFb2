@@ -2,10 +2,24 @@ package com.nightread.app.data
 
 import androidx.compose.runtime.Immutable
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Immutable
-@Entity(tableName = "books")
+@Entity(
+    tableName = "books",
+    indices = [
+        Index(name = "index_books_lastReadTime", value = ["lastReadTime"]),
+        Index(name = "index_books_dateAdded", value = ["dateAdded"]),
+        Index(name = "index_books_author_title", value = ["author", "title"]),
+        Index(name = "index_books_series_seriesIndex", value = ["series", "seriesIndex"]),
+        Index(name = "index_books_isFavorite", value = ["isFavorite"]),
+        Index(name = "index_books_isWantToRead", value = ["isWantToRead"]),
+        Index(name = "index_books_isNew", value = ["isNew"]),
+        Index(name = "index_books_filePath", value = ["filePath"]),
+        Index(name = "index_books_title", value = ["title"])
+    ]
+)
 data class BookEntity(
     @PrimaryKey val sha1: String,
     val title: String,

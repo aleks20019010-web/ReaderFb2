@@ -2,6 +2,8 @@ package com.nightread.app.data
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * Провайдер базы данных с правильным управлением внутренним хранилищем.
@@ -23,6 +25,12 @@ class DatabaseProvider(private val context: Context) {
                 }
             }
         }
+
+        internal fun clearInstance() {
+            synchronized(LOCK) {
+                INSTANCE = null
+            }
+        }
     }
 
     private fun buildDatabase(): AppDatabase {
@@ -32,6 +40,14 @@ class DatabaseProvider(private val context: Context) {
             DATABASE_NAME
         )
             .addMigrations(*DatabaseMigrations.getAllMigrations())
+            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+            .addCallback(object : RoomDatabase.Callback() {
+                override fun onOpen(db: SupportSQLiteDatabase) {
+                    super.onOpen(db)
+                    runCatching { db.execSQL("PRAGMA temp_store = MEMORY") }
+                    runCatching { db.execSQL("PRAGMA cache_size = -8000") }
+                }
+            })
             .setQueryExecutor(DatabaseExecutors.queryExecutor)
             .setTransactionExecutor(DatabaseExecutors.transactionExecutor)
             .fallbackToDestructiveMigration()

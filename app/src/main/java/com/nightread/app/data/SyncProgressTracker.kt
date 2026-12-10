@@ -23,7 +23,10 @@ data class SyncState(
     val message: String = "Готов к синхронизации"
 )
 
-class SyncProgressTracker(private val context: Context) {
+class SyncProgressTracker(
+    private val context: Context,
+    private val providerLabel: String = "Яндекс Диск"
+) {
     private val _state = MutableStateFlow(SyncState())
     val state: StateFlow<SyncState> = _state.asStateFlow()
 
@@ -163,7 +166,7 @@ class SyncProgressTracker(private val context: Context) {
 
     private fun updateNotification(text: String, progress: Int, max: Int, indeterminate: Boolean) {
         val notification = NotificationCompat.Builder(context, channelId)
-            .setContentTitle("Синхронизация с Яндекс Диском")
+            .setContentTitle("Синхронизация ($providerLabel)")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)

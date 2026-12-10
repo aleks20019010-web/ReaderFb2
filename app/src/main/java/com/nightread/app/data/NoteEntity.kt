@@ -1,9 +1,16 @@
 package com.nightread.app.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "notes")
+@Entity(
+    tableName = "notes",
+    indices = [
+        Index(name = "index_notes_bookId_charOffset", value = ["bookId", "charOffset"]),
+        Index(name = "index_notes_timestamp", value = ["timestamp"])
+    ]
+)
 data class NoteEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val bookId: String,

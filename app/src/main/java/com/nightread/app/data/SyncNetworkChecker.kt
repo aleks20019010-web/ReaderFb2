@@ -21,4 +21,16 @@ class SyncNetworkChecker(private val context: Context) {
         if (!isConnected) Log.w(TAG, "No internet connection detected")
         return isConnected
     }
+
+    fun isLocalOrInternetConnected(): Boolean {
+        val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = connectivityManager.activeNetwork ?: return false
+        val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
+        val connected = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        if (!connected) Log.w(TAG, "No local network or internet connection detected")
+        return connected
+    }
 }

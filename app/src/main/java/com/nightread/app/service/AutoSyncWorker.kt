@@ -2,10 +2,10 @@ package com.nightread.app.service
 
 import android.content.Context
 import android.util.Log
+import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
-import androidx.core.app.NotificationCompat
 import com.nightread.app.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -13,7 +13,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 
 /**
- * WorkManager для фоновой авто-синхронизации с Яндекс Диском.
+ * WorkManager для фоновой авто-синхронизации со всеми настроенными источниками (Яндекс Диск и/или KaraDAV).
  */
 class AutoSyncWorker(
     context: Context,
@@ -24,7 +24,7 @@ class AutoSyncWorker(
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             try {
                 val name = "Авто-синхронизация"
-                val descriptionText = "Уведомления о процессе авто-синхронизации с Яндекс Диском"
+                val descriptionText = "Уведомления о процессе авто-синхронизации книг"
                 val importance = android.app.NotificationManager.IMPORTANCE_LOW
                 val channel = android.app.NotificationChannel("yandex_auto_sync_channel", name, importance).apply {
                     description = descriptionText
@@ -41,23 +41,20 @@ class AutoSyncWorker(
         Log.d("AUTO_SYNC_WORKER", "AutoSyncWorker: Начало выполнения фоновой авто-синхронизации")
         val context = applicationContext
 
-        // Проверяем, идет ли уже какая-то синхронизация
-        if (com.nightread.app.data.SyncSettingsManager.isSyncing(context)) {
+        if (SyncSettingsManager.isSyncing(context)) {
             Log.d("AUTO_SYNC_WORKER", "AutoSyncWorker: Синхронизация уже выполняется, пропускаем")
             return Result.success()
         }
 
-        // Предварительная проверка сети
-        val networkChecker = SyncNetworkChecker(context)
-        if (!networkChecker.isConnected()) {
-            Log.e("AUTO_SYNC_WORKER", "AutoSyncWorker: Нет интернета, авто-синхронизация прервана")
+        val backends = SyncBackendFactory.getConfiguredBackends(context)
+        if (backends.isEmpty()) {
+            Log.d("AUTO_SYNC_WORKER", "AutoSyncWorker: Нет настроенных провайдеров синхронизации")
             return Result.failure()
         }
 
-        // Предварительная проверка токена
-        val token = com.nightread.app.data.YandexDiskManager.getToken(context)
-        if (token.isNullOrBlank()) {
-            Log.e("AUTO_SYNC_WORKER", "AutoSyncWorker: Токен отсутствует, авторизуйтесь в приложении")
+        val reachableBackends = backends.filter { it.hasNetworkConnection(context) }
+        if (reachableBackends.isEmpty()) {
+            Log.e("AUTO_SYNC_WORKER", "AutoSyncWorker: Нет сетевого подключения, авто-синхронизация прервана")
             return Result.failure()
         }
 
@@ -68,44 +65,64 @@ class AutoSyncWorker(
             stateRepo.updateState(true, "STARTED", 0)
             createNotificationChannel(context)
 
-            // Commented out to prevent auto sync notifications as requested
-            /*
-            try {
-                setForeground(getForegroundInfo())
-            } catch (e: Throwable) {
-                Log.e("AUTO_SYNC_WORKER", "Не удалось запустить foreground режим для AutoSyncWorker", e)
-            }
-            */
-
             return withContext(Dispatchers.IO) {
                 var progressTracker: SyncProgressTracker? = null
                 try {
-                    com.nightread.app.data.SyncSettingsManager.setSyncing(context, true)
+                    SyncSettingsManager.setSyncing(context, true)
 
                     val cloudService = CloudFileService(context)
                     val sha1Extractor = Sha1Extractor()
                     val db = AppDatabase.getDatabase(context)
                     val cacheManager = SyncCacheManager(db.cloudFileDao())
-                    progressTracker = SyncProgressTracker(context)
 
-                    val orch = SyncOrchestrator(
-                        context,
-                        cloudService,
-                        sha1Extractor,
-                        cacheManager,
-                        progressTracker
-                    )
-
+                    var anySucceeded = false
+                    var lastError: Throwable? = null
+                    var totalUploaded = 0
+                    var totalDownloaded = 0
                     val job = coroutineContext[Job]
-                    job?.invokeOnCompletion {
-                        if (job.isCancelled) {
-                            orch.isCancelled = true
-                            SyncCancellationManager.setCancelled(true)
-                            Log.d("AUTO_SYNC_WORKER", "AutoSyncWorker coroutine job was cancelled.")
+
+                    for (backend in reachableBackends) {
+                        progressTracker?.stop()
+                        val tracker = SyncProgressTracker(context, backend.displayName)
+                        progressTracker = tracker
+
+                        val orch = SyncOrchestrator(
+                            context = context,
+                            cloudService = cloudService,
+                            sha1Extractor = sha1Extractor,
+                            cacheManager = cacheManager,
+                            progressTracker = tracker,
+                            backend = backend
+                        )
+
+                        job?.invokeOnCompletion {
+                            if (job.isCancelled) {
+                                orch.isCancelled = true
+                                SyncCancellationManager.setCancelled(true)
+                            }
+                        }
+
+                        try {
+                            val stats = orch.syncInternal(
+                                finalizeUiState = false,
+                                priorUploaded = totalUploaded,
+                                priorDownloaded = totalDownloaded
+                            )
+                            totalUploaded = stats.uploadedCount
+                            totalDownloaded = stats.downloadedCount
+                            anySucceeded = true
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (e: Exception) {
+                            Log.w("AUTO_SYNC_WORKER", "Auto-sync skipped/failed for ${backend.displayName}: ${e.message}")
+                            lastError = e
                         }
                     }
 
-                    orch.sync()
+                    if (!anySucceeded && lastError != null) {
+                        throw lastError
+                    }
+
                     stateRepo.updateState(false, "COMPLETED", 100)
                     Result.success()
                 } catch (e: CancellationException) {
@@ -118,11 +135,11 @@ class AutoSyncWorker(
                     Result.failure()
                 } finally {
                     progressTracker?.stop()
-                    com.nightread.app.data.SyncSettingsManager.setSyncing(context, false)
+                    SyncSettingsManager.setSyncing(context, false)
                     SyncCancellationManager.reset()
                     fileManager.cleanup()
                     if (SettingsManager.isAutoSyncEnabled(context)) {
-                        val lastSync = YandexDiskManager.getLastSyncTimestamp(context)
+                        val lastSync = SyncBackendFactory.getLastSyncTimestampAcrossProviders(context)
                         val intervalMs = SettingsManager.getAutoSyncIntervalDays(context) * 24 * 60 * 60 * 1000L
                         val isOverdue = lastSync == 0L || (System.currentTimeMillis() - lastSync) >= intervalMs
                         if (isOverdue) {
@@ -136,7 +153,7 @@ class AutoSyncWorker(
         } catch (e: Throwable) {
             SyncErrorHandler.logError("AutoSyncWorker Fatal", e, false)
             try {
-                com.nightread.app.data.SyncSettingsManager.setSyncing(context, false)
+                SyncSettingsManager.setSyncing(context, false)
             } catch (ex: Throwable) {
                 Log.e("AUTO_SYNC_WORKER", "Failed to reset syncing flag on fatal error", ex)
             }
@@ -149,7 +166,7 @@ class AutoSyncWorker(
         createNotificationChannel(context)
 
         val notification = NotificationCompat.Builder(context, "yandex_auto_sync_channel")
-            .setContentTitle("Авто-синхронизация с Яндекс Диском")
+            .setContentTitle("Авто-синхронизация книг")
             .setContentText("Выполняется автоматическая синхронизация книг...")
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)

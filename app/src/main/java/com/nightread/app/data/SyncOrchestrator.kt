@@ -3,90 +3,101 @@ package com.nightread.app.data
 import android.content.Context
 import android.os.Environment
 import android.util.Log
-import com.nightread.app.service.NewCoverExtractor
-import com.nightread.app.service.Fb2Parser
-import com.nightread.app.data.Sha1Helper.computeSha1Stream
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import java.io.File
-import java.nio.charset.StandardCharsets
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
+
+data class SyncRunStats(
+    val uploadedCount: Int = 0,
+    val downloadedCount: Int = 0
+)
 
 /**
- * Оркестратор синхронизации с Яндекс Диском.
- * Отвечает за координацию шагов: получение списка файлов, сопоставление хэшей, скачивание и загрузку книг.
+ * Оркестратор двусторонней синхронизации с облачным/удалённым провайдером (Яндекс Диск или KaraDAV).
+ * Отвечает за координацию шагов: прогресс чтения, список файлов, сопоставление SHA-1, скачивание и загрузку книг.
  */
 class SyncOrchestrator(
     private val context: Context,
     private val cloudService: CloudFileService,
     private val sha1Extractor: Sha1Extractor,
     private val cacheManager: SyncCacheManager,
-    private val progressTracker: SyncProgressTracker
+    private val progressTracker: SyncProgressTracker,
+    private val backend: SyncBackend = YandexSyncBackend(context)
 ) {
     private val TAG = "SYNC_ORCHESTRATOR"
-    
+
     var isCancelled: Boolean
         get() = SyncCancellationManager.isCancelled()
         set(value) { SyncCancellationManager.setCancelled(value) }
 
     suspend fun sync() {
+        syncInternal(finalizeUiState = true, priorUploaded = 0, priorDownloaded = 0)
+    }
+
+    suspend fun syncInternal(
+        finalizeUiState: Boolean = true,
+        priorUploaded: Int = 0,
+        priorDownloaded: Int = 0
+    ): SyncRunStats {
         SyncCancellationManager.setCancelled(false)
-        val rawSyncFolder = try {
-            YandexDiskManager.getSyncFolder(context)
+        val providerLabel = backend.displayName
+
+        val syncFolder = try {
+            backend.resolveSyncFolder(context)
         } catch (e: Exception) {
             SyncErrorHandler.logError("SyncOrchestrator", e, false)
-            throw Exception("Не удалось получить путь папки синхронизации: ${e.localizedMessage}", e)
+            throw Exception("Не удалось получить путь папки синхронизации ($providerLabel): ${e.localizedMessage}", e)
         }
-        val syncFolder = try {
-            val resolved = YandexDiskManager.resolveCaseInsensitivePath(context, rawSyncFolder)
-            if (resolved != rawSyncFolder) {
-                YandexDiskManager.setSyncFolder(context, resolved)
+
+        Log.d(TAG, "Starting sync for $providerLabel in folder: $syncFolder")
+
+        if (!backend.hasNetworkConnection(context)) {
+            SyncErrorHandler.logError("SyncOrchestrator Network", Exception("No network connection for $providerLabel"), false)
+            val errMsg = if (backend.provider == SyncProvider.KARADAV) {
+                "Нет подключения к домашней сети (Wi-Fi / LAN)"
+            } else {
+                "Отсутствует подключение к интернету"
             }
-            resolved
-        } catch (e: Exception) {
-            rawSyncFolder
-        }
-        
-        Log.d(TAG, "Starting sync in folder: $syncFolder")
-
-        val syncManager = YandexSyncManager(context)
-        if (!syncManager.hasInternetConnection()) {
-            SyncErrorHandler.logError("SyncOrchestrator Internet", Exception("No internet connection during synchronization initialization."), false)
-            throw Exception("Отсутствует подключение к интернету")
-        }
-        
-        val token = YandexDiskManager.getToken(context)
-        if (token.isNullOrEmpty()) {
-            SyncErrorHandler.logError("SyncOrchestrator Token", Exception("Yandex Disk token is empty or null."), false)
-            throw Exception("Ошибка авторизации Яндекс Диска: отсутствует токен")
+            throw Exception(errMsg)
         }
 
-        val authHeader = "OAuth $token"
-        val progressFolder = "$syncFolder/Progress"
+        if (!backend.isConfigured(context)) {
+            SyncErrorHandler.logError("SyncOrchestrator Config", Exception("$providerLabel is not configured"), false)
+            val errMsg = if (backend.provider == SyncProvider.KARADAV) {
+                "KaraDAV не настроен: укажите адрес сервера"
+            } else {
+                "Ошибка авторизации Яндекс Диска: отсутствует токен"
+            }
+            throw Exception(errMsg)
+        }
+
+        val progressFolder = backend.normalizePath("$syncFolder/Progress")
         val cloudProgressMap = java.util.concurrent.ConcurrentHashMap<String, BookProgressPayload>()
         val progressAdapter = YandexDiskManager.moshi.adapter(BookProgressPayload::class.java)
+        val manifestAdapter = YandexDiskManager.moshi.adapter(SyncManifestPayload::class.java)
 
         try {
-            // Ensure sync and progress directories exist on Yandex Disk
-            val pathsToCreate = listOf(syncFolder, progressFolder)
-            for (path in pathsToCreate) {
-                try {
-                    YandexDiskManager.api.createDirectory(authHeader, path)
-                } catch (e: Exception) {
-                    Log.d(TAG, "Directory already exists: $path")
-                }
-            }
+            // Ensure sync and progress directories exist on the remote server
+            backend.ensureDirectory(context, syncFolder)
+            backend.ensureDirectory(context, progressFolder)
 
-            // Obtain local BookDao
             val db = AppDatabase.getDatabase(context)
             val bookDao = db.bookDao()
 
-            val cloudManifest = try { YandexDiskManager.fetchSyncManifestFromCloud(context) } catch (e: Exception) { null }
-            val allLocalBooks = try { bookDao.getAllBooksSync() } catch (e: Exception) { emptyList() }
+            val manifestPath = backend.normalizePath("$syncFolder/sync_index.json")
+            val cloudManifest = try {
+                val manifestStr = backend.downloadText(context, manifestPath)
+                if (!manifestStr.isNullOrBlank()) manifestAdapter.fromJson(manifestStr) else null
+            } catch (_: Exception) {
+                null
+            }
+
+            val allLocalBooks = try { bookDao.getAllBooksSync() } catch (_: Exception) { emptyList() }
             val localBooksBySyncKey = HashMap<String, BookEntity>()
             val localBooksBySha1 = HashMap<String, BookEntity>()
             for (b in allLocalBooks) {
@@ -95,14 +106,14 @@ class SyncOrchestrator(
                 if (syncKey.isNotEmpty()) {
                     localBooksBySyncKey[syncKey] = b
                 }
-                if (!b.sha1.isNullOrEmpty()) {
+                if (b.sha1.isNotEmpty()) {
                     localBooksBySha1[b.sha1] = b
                 }
             }
 
             val hasManifest = cloudManifest != null && cloudManifest.items.isNotEmpty()
             if (hasManifest && cloudManifest != null) {
-                Log.d(TAG, "Fast sync: Loaded cloud sync manifest with ${cloudManifest.items.size} items in 1 HTTP request.")
+                Log.d(TAG, "[$providerLabel] Fast sync: Loaded cloud sync manifest with ${cloudManifest.items.size} items.")
                 for (cloudProgress in cloudManifest.items) {
                     val existing = cloudProgressMap[cloudProgress.sha1]
                     if (existing == null || cloudProgress.lastReadTime > existing.lastReadTime) {
@@ -111,20 +122,19 @@ class SyncOrchestrator(
                 }
             }
 
-            // Also check Progress/ folder for incremental progress files newer than the manifest (or all if no manifest)
             val progressItems = try {
-                YandexDiskManager.getAllFilesFromFolder(context, authHeader, progressFolder)
+                backend.listFiles(context, progressFolder)
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to fetch progress files list", e)
+                Log.e(TAG, "[$providerLabel] Failed to fetch progress files list", e)
                 emptyList()
             }
 
             val manifestCutoff = if (hasManifest && cloudManifest != null) cloudManifest.lastUpdated - 60_000L else 0L
             val itemsToFetch = progressItems.filter { item ->
-                if (!item.name.endsWith(".json")) return@filter false
+                if (!item.name.endsWith(".json", ignoreCase = true)) return@filter false
                 if (!hasManifest) return@filter true
                 val keyFromName = item.name.removeSuffix(".json")
-                val modifiedMs = parseIsoTimestamp(item.modified)
+                val modifiedMs = parseTimestamp(item.modified)
                 !cloudProgressMap.containsKey(keyFromName) || modifiedMs == 0L || modifiedMs > manifestCutoff
             }
 
@@ -133,7 +143,7 @@ class SyncOrchestrator(
                 progressTracker.startStage(
                     "Синхронизация прогресса",
                     totalProgressStage,
-                    if (itemsToFetch.isEmpty()) "Быстрая синхронизация прогресса..." else "Синхронизация прогресса чтения..."
+                    if (itemsToFetch.isEmpty()) "Быстрая синхронизация прогресса ($providerLabel)..." else "Синхронизация прогресса ($providerLabel)..."
                 )
             }
 
@@ -145,18 +155,16 @@ class SyncOrchestrator(
                             progressSemaphore.withPermit {
                                 if (isCancelled) return@async
                                 try {
-                                    val cleanPath = YandexDiskManager.normalizePath(item.path ?: "$progressFolder/${item.name}")
-                                    val linkResponse = YandexDiskManager.api.getDownloadLink(authHeader, cleanPath)
-                                    val body = YandexDiskManager.api.downloadFile(linkResponse.href)
-                                    val jsonStr = body.string()
-                                    val cloudProgress = progressAdapter.fromJson(jsonStr)
+                                    val cleanPath = backend.normalizePath(item.path.ifBlank { "$progressFolder/${item.name}" })
+                                    val jsonStr = backend.downloadText(context, cleanPath)
+                                    val cloudProgress = if (!jsonStr.isNullOrBlank()) progressAdapter.fromJson(jsonStr) else null
                                     if (cloudProgress != null) {
                                         cloudProgressMap.merge(cloudProgress.sha1, cloudProgress) { old, incoming ->
                                             if (incoming.lastReadTime >= old.lastReadTime) incoming else old
                                         }
                                     }
                                 } catch (e: Exception) {
-                                    Log.e(TAG, "Error downloading progress for ${item.name}", e)
+                                    Log.e(TAG, "[$providerLabel] Error downloading progress for ${item.name}", e)
                                 }
                             }
                         }
@@ -166,7 +174,7 @@ class SyncOrchestrator(
             }
 
             // Apply merged cloud progress to local DB, SharedPreferences, and SafeProgressManager
-            val readerPrefs = context.getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
+            val readerPrefs = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
             val safeProgressManager = SafeProgressManager.getInstance(context)
             for (cloudProgress in cloudProgressMap.values) {
                 val localBook = BookReadingStatus.findMatchingLocalBook(
@@ -185,6 +193,15 @@ class SyncOrchestrator(
                             totalChars = resolved.totalChars,
                             timestamp = resolved.lastReadTime
                         )
+                        val updatedLocalBook = localBook.copy(
+                            currentProgressChar = resolved.charOffset,
+                            currentPageIndex = resolved.pageIndex,
+                            totalCharacters = resolved.totalChars,
+                            lastReadTime = resolved.lastReadTime
+                        )
+                        if (localBook.sha1.isNotEmpty()) {
+                            localBooksBySha1[localBook.sha1] = updatedLocalBook
+                        }
                         readerPrefs.edit()
                             .putInt("book_page_${localBook.sha1}", resolved.pageIndex)
                             .putInt("book_char_offset_${localBook.sha1}", resolved.charOffset)
@@ -197,49 +214,49 @@ class SyncOrchestrator(
                             textOffset = resolved.charOffset,
                             timestamp = resolved.lastReadTime
                         )
-                        Log.d(TAG, "Updated local progress for: ${localBook.title} (offset: ${resolved.charOffset}/${resolved.totalChars}, page: ${resolved.pageIndex})")
+                        Log.d(TAG, "[$providerLabel] Updated local progress for: ${localBook.title} (offset: ${resolved.charOffset}/${resolved.totalChars})")
                     }
                 }
             }
 
-            // Stage 1: Получение списка файлов с диска
-            progressTracker.startStage("Получение списка файлов", 0, "Получение списка файлов с диска...")
-            if (isCancelled) return
+            // Stage 1: Получение списка файлов
+            progressTracker.startStage("Получение списка файлов", 0, "Получение списка файлов ($providerLabel)...")
+            if (isCancelled) return SyncRunStats(priorUploaded, priorDownloaded)
             val cloudFiles = try {
-                cloudService.getFileList(syncFolder)
+                backend.listFiles(context, syncFolder).filter { item ->
+                    val name = item.name.lowercase()
+                    BookFormatHelper.isSupported(name) || name.endsWith(".zip")
+                }
             } catch (e: Exception) {
-                Log.e(TAG, "Stage 1: Failed to retrieve file list from $syncFolder", e)
-                throw Exception("Не удалось получить список файлов с Яндекс Диска: ${e.localizedMessage}", e)
+                Log.e(TAG, "[$providerLabel] Stage 1: Failed to retrieve file list from $syncFolder", e)
+                throw Exception("Не удалось получить список файлов ($providerLabel): ${e.localizedMessage}", e)
             }
-            Log.d(TAG, "Found ${cloudFiles.size} files in $syncFolder")
+            Log.d(TAG, "[$providerLabel] Found ${cloudFiles.size} candidate files in $syncFolder")
 
-            // Filter for supported e-books (rejecting obvious non-book .zip archives before downloading)
             val filteredCloudFiles = cloudFiles.filter {
                 BookFormatHelper.isCloudBookCandidate(it.name, it.size)
             }
-            val cloudFileByPath = filteredCloudFiles.associateBy { YandexDiskManager.normalizePath(it.path) }
-            Log.d(TAG, "Filtered ${filteredCloudFiles.size} books to process (from ${cloudFiles.size} cloud files)")
+            val cloudFileByPath = filteredCloudFiles.associateBy { backend.normalizePath(it.path) }
 
             if (filteredCloudFiles.isEmpty()) {
-                progressTracker.finishStage("Сравнение с библиотекой", "Книг на диске не найдено.")
+                progressTracker.finishStage("Сравнение с библиотекой", "Книг в папке $providerLabel не найдено.")
             }
 
-            // Stage 2: Анализ файлов с диска (вычисление или получение SHA-1 из кэша)
-            progressTracker.startStage("Анализ файлов", filteredCloudFiles.size, "Анализ файлов на Яндекс Диске...")
-            val cloudSha1Map = java.util.concurrent.ConcurrentHashMap<String, String>() // cloudPath -> sha1
-            val cloudSha1ToPath = java.util.concurrent.ConcurrentHashMap<String, String>() // sha1 -> cloudPath
+            // Stage 2: Анализ файлов (вычисление или получение SHA-1 из кэша)
+            progressTracker.startStage("Анализ файлов", filteredCloudFiles.size, "Анализ файлов ($providerLabel)...")
+            val cloudSha1Map = java.util.concurrent.ConcurrentHashMap<String, String>()
+            val cloudSha1ToPath = java.util.concurrent.ConcurrentHashMap<String, String>()
             val nonBookCloudPaths = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-            
+
             val processedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val semaphore = Semaphore(8)
 
-            // Предварительная загрузка локальных книг для сопоставления
-            val localBooks = try { bookDao.getAllBooksSync() } catch (e: Exception) { emptyList() }
-            val localBooksMapByName = HashMap<String, String>()
+            val localBooks = allLocalBooks
+            val localBooksMapByName = HashMap<String, String>(localBooks.size * 2)
             for (b in localBooks) {
                 val sha = b.sha1
                 val fn = b.filePath?.let { File(it).name.lowercase(java.util.Locale.ROOT) } ?: ""
-                if (fn.isNotEmpty() && !sha.isNullOrEmpty()) {
+                if (fn.isNotEmpty() && sha.isNotEmpty()) {
                     localBooksMapByName[fn] = sha
                     val fnNoExt = fn.substringBeforeLast(".")
                     localBooksMapByName[fnNoExt] = sha
@@ -254,17 +271,18 @@ class SyncOrchestrator(
                     async {
                         semaphore.withPermit {
                             if (isCancelled) return@async
-                            
-                            val normalizedPath = YandexDiskManager.normalizePath(file.path)
+
+                            val normalizedPath = backend.normalizePath(file.path)
+                            val cacheKey = backend.cachePathKey(normalizedPath)
                             val fileLowerName = file.name.lowercase(java.util.Locale.ROOT)
                             val fileBaseName = fileLowerName.substringBeforeLast(".")
                             val fileBaseNoFb2 = if (fileBaseName.endsWith(".fb2")) fileBaseName.substringBeforeLast(".fb2") else fileBaseName
 
                             try {
                                 var sha1: String? = null
-                                
+
                                 // 1. Проверяем кэш
-                                val cachedEntry = cacheManager.getByPath(normalizedPath)
+                                val cachedEntry = cacheManager.getByPath(cacheKey)
                                 val cachedSha = cachedEntry?.sha1 ?: ""
                                 val cachedSize = cachedEntry?.size ?: 0L
                                 val cloudSize = file.size ?: 0L
@@ -288,63 +306,62 @@ class SyncOrchestrator(
                                     val matchedSha1 = localBooksMapByName[fileLowerName]
                                         ?: localBooksMapByName[fileBaseName]
                                         ?: localBooksMapByName[fileBaseNoFb2]
-                                        
+
                                     if (matchedSha1 != null) {
                                         sha1 = matchedSha1
-                                        cacheManager.save(sha1, normalizedPath, file.modified ?: "", file.size ?: 0L)
-                                        Log.d(TAG, "Matched local book by filename for ${file.name}: $sha1")
+                                        cacheManager.save(sha1, cacheKey, file.modified ?: "", file.size ?: 0L)
+                                        Log.d(TAG, "[$providerLabel] Matched local book by filename for ${file.name}: $sha1")
                                     }
                                 }
 
-                                // 3. Скачиваем временно для вычисления SHA-1 только при отсутствии в кэше и локальной базе
+                                // 3. Скачиваем временно для вычисления SHA-1
                                 if (sha1 == null) {
-                                        Log.d(TAG, "Analyzing cloud file SHA-1: ${file.name}")
-                                        val tempFile = File(context.cacheDir, "temp_sha_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}_${file.name}")
-                                        try {
-                                            val success = cloudService.downloadFile(normalizedPath, tempFile)
-                                            if (success) {
-                                                val isGenericZip = fileLowerName.endsWith(".zip") &&
-                                                    !fileLowerName.endsWith(".fb2.zip") &&
-                                                    !fileLowerName.endsWith(".fb3.zip")
-                                                val finalSize = if ((file.size ?: 0L) > 0L) file.size!! else tempFile.length()
-                                                if (isGenericZip && !com.nightread.app.scanner.processors.ZipProcessor.hasSupportedBookInside(tempFile)) {
+                                    Log.d(TAG, "[$providerLabel] Analyzing cloud file SHA-1: ${file.name}")
+                                    val tempFile = File(context.cacheDir, "temp_sha_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}_${file.name}")
+                                    try {
+                                        val success = backend.downloadFile(context, normalizedPath, tempFile)
+                                        if (success) {
+                                            val isGenericZip = fileLowerName.endsWith(".zip") &&
+                                                !fileLowerName.endsWith(".fb2.zip") &&
+                                                !fileLowerName.endsWith(".fb3.zip")
+                                            val finalSize = if ((file.size ?: 0L) > 0L) file.size!! else tempFile.length()
+                                            if (isGenericZip && !com.nightread.app.scanner.processors.ZipProcessor.hasSupportedBookInside(tempFile)) {
+                                                nonBookCloudPaths.add(normalizedPath)
+                                                cacheManager.save(CloudFileCache.NON_BOOK_MARKER, cacheKey, file.modified ?: "", finalSize)
+                                            } else {
+                                                sha1 = sha1Extractor.extractSha1(tempFile)
+                                                if (!sha1.isNullOrEmpty()) {
+                                                    cacheManager.save(sha1, cacheKey, file.modified ?: "", finalSize)
+                                                } else if (isGenericZip) {
                                                     nonBookCloudPaths.add(normalizedPath)
-                                                    cacheManager.save(CloudFileCache.NON_BOOK_MARKER, normalizedPath, file.modified ?: "", finalSize)
-                                                    Log.d(TAG, "Marked cloud archive as non-book: ${file.name}")
-                                                } else {
-                                                    sha1 = sha1Extractor.extractSha1(tempFile)
-                                                    if (sha1 != null && sha1.isNotEmpty()) {
-                                                        cacheManager.save(sha1, normalizedPath, file.modified ?: "", finalSize)
-                                                        Log.d(TAG, "Calculated SHA-1 for ${file.name}: $sha1")
-                                                    } else if (isGenericZip) {
-                                                        nonBookCloudPaths.add(normalizedPath)
-                                                        cacheManager.save(CloudFileCache.NON_BOOK_MARKER, normalizedPath, file.modified ?: "", finalSize)
-                                                    }
+                                                    cacheManager.save(CloudFileCache.NON_BOOK_MARKER, cacheKey, file.modified ?: "", finalSize)
                                                 }
-                                            }
-                                        } catch (e: Exception) {
-                                            Log.e(TAG, "Error calculating SHA-1 for ${file.name}", e)
-                                        } finally {
-                                            try {
-                                                if (tempFile.exists()) {
-                                                    tempFile.delete()
-                                                }
-                                            } catch (e: Exception) {
-                                                Log.e(TAG, "Failed to delete temp SHA-1 file: ${tempFile.absolutePath}", e)
                                             }
                                         }
+                                    } catch (e: Exception) {
+                                        Log.e(TAG, "[$providerLabel] Error calculating SHA-1 for ${file.name}", e)
+                                    } finally {
+                                        try {
+                                            if (tempFile.exists()) tempFile.delete()
+                                        } catch (_: Exception) {
+                                        }
                                     }
+                                }
 
                                 if (!sha1.isNullOrEmpty() && sha1 != CloudFileCache.NON_BOOK_MARKER) {
                                     cloudSha1Map[normalizedPath] = sha1
                                     cloudSha1ToPath[sha1] = normalizedPath
                                 }
                             } catch (e: Exception) {
-                                SyncErrorHandler.logError("SyncOrchestrator Stage 2", e, true)
+                                SyncErrorHandler.logError("SyncOrchestrator Stage 2 ($providerLabel)", e, true)
                             } finally {
                                 val processed = processedCount.incrementAndGet()
                                 synchronized(progressTracker) {
-                                    progressTracker.updateProgress(processed, filteredCloudFiles.size, "Анализ файлов Яндекс Диска: $processed из ${filteredCloudFiles.size}")
+                                    progressTracker.updateProgress(
+                                        processed,
+                                        filteredCloudFiles.size,
+                                        "Анализ файлов ($providerLabel): $processed из ${filteredCloudFiles.size}"
+                                    )
                                 }
                             }
                         }
@@ -353,12 +370,18 @@ class SyncOrchestrator(
                 jobs.awaitAll()
             }
 
-            // Stage 3: Получение локальных ключей и сравнение
-            progressTracker.startStage("Сравнение с библиотекой", 0, "Сравнение с библиотекой...")
-            if (isCancelled) return
-            val repository = BookRepository(bookDao, db.noteDao())
-            
-            val localBooksList = try { bookDao.getAllBooksSync() } catch (e: Exception) { emptyList() }
+            // Stage 3: Сравнение с локальной библиотекой
+            progressTracker.startStage("Сравнение с библиотекой", 0, "Сравнение с библиотекой ($providerLabel)...")
+            if (isCancelled) return SyncRunStats(priorUploaded, priorDownloaded)
+
+            val localBooksList = allLocalBooks
+            val localBooksByLowerFileName = HashMap<String, BookEntity>(localBooksList.size)
+            for (b in localBooksList) {
+                val fn = b.filePath?.let { File(it).name.lowercase(java.util.Locale.ROOT) }
+                if (!fn.isNullOrEmpty() && !localBooksByLowerFileName.containsKey(fn)) {
+                    localBooksByLowerFileName[fn] = b
+                }
+            }
             val toDownloadPaths = mutableListOf<String>()
             val cloudKeysSet = mutableSetOf<String>()
             val matchedLocalSha1s = mutableSetOf<String>()
@@ -366,14 +389,14 @@ class SyncOrchestrator(
             val cloudNamesRaw = mutableListOf<String>()
 
             for (cloudFile in filteredCloudFiles) {
-                val normalizedPath = YandexDiskManager.normalizePath(cloudFile.path)
+                val normalizedPath = backend.normalizePath(cloudFile.path)
+                val cacheKey = backend.cachePathKey(normalizedPath)
                 if (normalizedPath in nonBookCloudPaths) continue
                 val cloudSha1 = cloudSha1Map[normalizedPath]
                 if (!cloudSha1.isNullOrEmpty()) cloudKeysSet.add(cloudSha1)
 
                 val cloudName = cloudFile.name
                 val cloudNameLower = cloudName.lowercase(java.util.Locale.ROOT)
-                // If Stage 2 couldn't verify a generic .zip as a book, do not download it
                 val isUnverifiedGenericZip = cloudSha1.isNullOrEmpty() &&
                     cloudNameLower.endsWith(".zip") &&
                     !cloudNameLower.endsWith(".fb2.zip") &&
@@ -382,40 +405,20 @@ class SyncOrchestrator(
                 cloudNamesLower.add(cloudNameLower)
                 cloudNamesRaw.add(cloudName)
 
-                var matchedBy = "NONE"
                 var matchedBook: BookEntity? = null
 
-                // 1. SHA-1 match
                 if (!cloudSha1.isNullOrEmpty()) {
-                    matchedBook = localBooksList.firstOrNull { it.sha1 == cloudSha1 }
-                    if (matchedBook != null) {
-                        matchedBy = "SHA1"
-                    }
+                    matchedBook = localBooksBySha1[cloudSha1]
                 }
-
-                // 2. Exact Filename match (case-insensitive)
                 if (matchedBook == null) {
-                    matchedBook = localBooksList.firstOrNull { b ->
-                        val fn = b.filePath?.let { File(it).name.lowercase(java.util.Locale.ROOT) }
-                        fn != null && fn == cloudNameLower
-                    }
-                    if (matchedBook != null) {
-                        matchedBy = "NAME_EXACT"
-                    }
+                    matchedBook = localBooksByLowerFileName[cloudNameLower]
                 }
-
-                // 3. Compatible FB2/FB3/ZIP match
                 if (matchedBook == null) {
                     matchedBook = localBooksList.firstOrNull { b ->
                         val fn = b.filePath?.let { File(it).name } ?: ""
                         fn.isNotEmpty() && isFb2OrFb3ZipCompatible(cloudName, fn)
                     }
-                    if (matchedBook != null) {
-                        matchedBy = "FB2_ZIP_COMPATIBLE"
-                    }
                 }
-
-                // 4. Normalized Title match
                 if (matchedBook == null) {
                     val cloudTitleNorm = cloudName.substringBeforeLast(".").lowercase(java.util.Locale.ROOT).trim()
                     if (cloudTitleNorm.isNotEmpty()) {
@@ -423,37 +426,16 @@ class SyncOrchestrator(
                             val bTitle = b.title.lowercase(java.util.Locale.ROOT).trim()
                             bTitle.isNotEmpty() && (bTitle == cloudTitleNorm || cloudTitleNorm.contains(bTitle) || bTitle.contains(cloudTitleNorm))
                         }
-                        if (matchedBook != null) {
-                            matchedBy = "TITLE_MATCH"
-                        }
                     }
                 }
-
-                val action = if (matchedBook != null) "SKIP" else "DOWNLOAD"
-                val ext = cloudName.substringAfterLast(".", "")
-
-                Log.d("SYNC_DIAGNOSTIC", """
-                    ================[ SYNC_DIAGNOSTIC ]================
-                    CLOUD FILE:
-                      name: $cloudName
-                      extension: $ext
-                      size: ${cloudFile.size ?: 0}
-                      sha1: ${cloudSha1 ?: "NONE"}
-                    LOCAL MATCH:
-                      matchedBy: $matchedBy
-                      localPath: ${matchedBook?.filePath ?: "NONE"}
-                      localSha1: ${matchedBook?.sha1 ?: "NONE"}
-                    ACTION: $action
-                    ===================================================
-                """.trimIndent())
 
                 if (matchedBook != null) {
                     matchedLocalSha1s.add(matchedBook.sha1)
                     if (cloudSha1 != matchedBook.sha1) {
                         try {
-                            cacheManager.save(matchedBook.sha1, normalizedPath, cloudFile.modified ?: "", cloudFile.size ?: 0L)
+                            cacheManager.save(matchedBook.sha1, cacheKey, cloudFile.modified ?: "", cloudFile.size ?: 0L)
                         } catch (e: Exception) {
-                            Log.e(TAG, "Error updating cacheManager for matched book ${cloudName}", e)
+                            Log.e(TAG, "Error updating cacheManager for matched book $cloudName", e)
                         }
                     }
                 } else {
@@ -461,7 +443,6 @@ class SyncOrchestrator(
                 }
             }
 
-            // Книги для загрузки: локальные валидные книги, не сопоставленные ни с одним файлом в облаке
             val toUploadBooks = localBooksList.filter { book ->
                 val path = book.filePath ?: return@filter false
                 val localFile = File(path)
@@ -478,25 +459,21 @@ class SyncOrchestrator(
                 val nameInCloud = fnRaw.isNotEmpty() && (cloudNamesLower.contains(fnLower) || cloudNamesRaw.any { isFb2OrFb3ZipCompatible(it, fnRaw) })
                 !alreadyMatched && !nameInCloud
             }
-            
-            toDownloadPaths.take(10).forEach { path ->
-                Log.d(TAG, "Book to download: $path")
-            }
 
             progressTracker.updateStats(
                 toUpload = toUploadBooks.size,
                 toDownload = toDownloadPaths.size,
-                uploaded = 0,
-                downloaded = 0
+                uploaded = priorUploaded,
+                downloaded = priorDownloaded
             )
 
-            Log.d(TAG, "To upload: ${toUploadBooks.size}, To download: ${toDownloadPaths.size}")
+            Log.d(TAG, "[$providerLabel] To upload: ${toUploadBooks.size}, To download: ${toDownloadPaths.size}")
 
-            // Stage 4: Загрузка на диск (Upload)
+            // Stage 4: Загрузка на сервер/диск (Upload)
             val uploadedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val uploadProcessedCount = java.util.concurrent.atomic.AtomicInteger(0)
             if (toUploadBooks.isNotEmpty()) {
-                progressTracker.startStage("Загрузка на диск", toUploadBooks.size, "Загрузка книг на Яндекс Диск...")
+                progressTracker.startStage("Загрузка на диск", toUploadBooks.size, "Загрузка книг ($providerLabel)...")
                 val uploadSemaphore = Semaphore(8)
                 coroutineScope {
                     val jobs = toUploadBooks.map { book ->
@@ -507,8 +484,9 @@ class SyncOrchestrator(
                                     val localFile = book.filePath?.let { File(it) }
                                     val originalName = localFile?.name ?: "${book.title}.fb2"
                                     if (localFile != null && localFile.exists()) {
-                                        val remotePath = YandexDiskManager.normalizePath("$syncFolder/$originalName")
-                                        
+                                        val remotePath = backend.normalizePath("$syncFolder/$originalName")
+                                        val cacheKey = backend.cachePathKey(remotePath)
+
                                         YandexSyncState.update {
                                             it.copy(
                                                 currentFileName = originalName,
@@ -517,7 +495,7 @@ class SyncOrchestrator(
                                             )
                                         }
 
-                                        val success = cloudService.uploadFile(localFile, remotePath) { written, total ->
+                                        val success = backend.uploadFile(context, localFile, remotePath) { written, total ->
                                             YandexSyncState.update {
                                                 it.copy(
                                                     currentFileName = originalName,
@@ -528,31 +506,28 @@ class SyncOrchestrator(
                                         }
                                         if (success) {
                                             uploadedCount.incrementAndGet()
-                                            // Cache the SHA-1 for the uploaded file by querying Yandex Disk's metadata
                                             try {
-                                                val tokenVal = YandexDiskManager.getToken(context)
-                                                if (tokenVal != null) {
-                                                    val response = YandexDiskManager.api.getResource("OAuth $tokenVal", remotePath, limit = 1)
-                                                    val modified = response.modified ?: ""
-                                                    cacheManager.save(book.sha1 ?: "", remotePath, modified, response.size ?: localFile.length())
-                                                }
+                                                val meta = backend.getFileMetadata(context, remotePath)
+                                                val modified = meta?.modified ?: ""
+                                                val size = meta?.size ?: localFile.length()
+                                                cacheManager.save(book.sha1, cacheKey, modified, size)
                                             } catch (e: Exception) {
-                                                Log.e(TAG, "Error caching metadata after upload", e)
+                                                Log.e(TAG, "[$providerLabel] Error caching metadata after upload", e)
                                             }
                                         }
                                     }
                                 } catch (e: Exception) {
-                                    SyncErrorHandler.logError("SyncOrchestrator Upload", e, true)
+                                    SyncErrorHandler.logError("SyncOrchestrator Upload ($providerLabel)", e, true)
                                 } finally {
                                     val processed = uploadProcessedCount.incrementAndGet()
-                                    val currentUploaded = uploadedCount.get()
+                                    val currentUploaded = priorUploaded + uploadedCount.get()
                                     synchronized(progressTracker) {
-                                        progressTracker.updateProgress(processed, toUploadBooks.size, "Загрузка на диск: $processed из ${toUploadBooks.size}")
+                                        progressTracker.updateProgress(processed, toUploadBooks.size, "Загрузка ($providerLabel): $processed из ${toUploadBooks.size}")
                                         progressTracker.updateStats(
                                             toUpload = toUploadBooks.size,
                                             toDownload = toDownloadPaths.size,
                                             uploaded = currentUploaded,
-                                            downloaded = 0
+                                            downloaded = priorDownloaded
                                         )
                                     }
                                 }
@@ -563,7 +538,6 @@ class SyncOrchestrator(
                 }
             }
 
-            // Clean file progress status in YandexSyncState
             YandexSyncState.update {
                 it.copy(
                     currentFileName = null,
@@ -572,15 +546,16 @@ class SyncOrchestrator(
                 )
             }
 
-            // Stage 5: Скачивание с диска (Download)
+            // Stage 5: Скачивание (Download)
             val downloadedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val downloadProcessedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val booksDirectory = getLocalBooksDirectory()
-            Log.d(TAG, "Local download directory: ${booksDirectory.absolutePath}")
 
             if (toDownloadPaths.isNotEmpty()) {
-                progressTracker.startStage("Скачивание с диска", toDownloadPaths.size, "Скачивание новых книг...")
+                progressTracker.startStage("Скачивание с диска", toDownloadPaths.size, "Скачивание книг ($providerLabel)...")
                 val downloadSemaphore = Semaphore(8)
+                val downloadDedupIndex = BookDeduplicationIndex(localBooksBySha1.values)
+                val dedupMutex = Mutex()
                 coroutineScope {
                     val jobs = toDownloadPaths.map { remotePath ->
                         async {
@@ -588,17 +563,19 @@ class SyncOrchestrator(
                                 if (isCancelled) return@async
 
                                 val originalName = File(remotePath).name
+                                val cacheKey = backend.cachePathKey(remotePath)
                                 val tempFile = File(context.cacheDir, "temp_down_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}_$originalName")
                                 try {
-                                    val success = cloudService.downloadFile(remotePath, tempFile)
+                                    val success = backend.downloadFile(context, remotePath, tempFile)
                                     if (success && tempFile.exists()) {
                                         val parsed = CloudBookParser.parseDownloadedBook(tempFile, originalName, context)
                                         if (parsed == null) {
-                                            Log.w(TAG, "Skipping downloaded non-book/invalid file: $originalName")
+                                            Log.w(TAG, "[$providerLabel] Skipping downloaded non-book file: $originalName")
                                             try {
                                                 val cloudModified = cloudFileByPath[remotePath]?.modified ?: ""
-                                                cacheManager.save(CloudFileCache.NON_BOOK_MARKER, remotePath, cloudModified, tempFile.length())
-                                            } catch (_: Exception) {}
+                                                cacheManager.save(CloudFileCache.NON_BOOK_MARKER, cacheKey, cloudModified, tempFile.length())
+                                            } catch (_: Exception) {
+                                            }
                                             return@withPermit
                                         }
 
@@ -641,57 +618,64 @@ class SyncOrchestrator(
                                                 baseBook
                                             }
 
-                                            val existingLocalBooks = try { bookDao.getAllBooksSync() } catch (_: Exception) { emptyList() }
-                                            val dupMatch = BookDeduplicator.findDuplicate(candidateBook, existingLocalBooks)
-                                            val existingValidFile = dupMatch?.existing?.filePath?.let { File(it).exists() } == true
+                                            dedupMutex.withLock {
+                                                val dupMatch = downloadDedupIndex.findDuplicate(candidateBook)
+                                                val existingValidFile = dupMatch?.existing?.filePath?.let { File(it).exists() } == true
 
-                                            if (dupMatch != null && existingValidFile) {
-                                                val merged = BookDeduplicator.mergeDuplicate(
-                                                    dupMatch.existing,
-                                                    candidateBook.copy(filePath = dupMatch.existing.filePath)
-                                                )
-                                                if (merged != dupMatch.existing) {
-                                                    bookDao.updateBook(merged)
-                                                    if (merged.lastReadTime > dupMatch.existing.lastReadTime && BookReadingStatus.hasStartedReading(merged)) {
-                                                        readerPrefs.edit()
-                                                            .putInt("book_page_${merged.sha1}", merged.currentPageIndex)
-                                                            .putInt("book_char_offset_${merged.sha1}", merged.currentProgressChar)
-                                                            .putLong("book_last_timestamp_${merged.sha1}", merged.lastReadTime)
-                                                            .apply()
-                                                        safeProgressManager.saveProgressWithTimestamp(
-                                                            bookId = merged.sha1,
-                                                            pageIndex = merged.currentPageIndex,
-                                                            totalPages = 0,
-                                                            textOffset = merged.currentProgressChar,
-                                                            timestamp = merged.lastReadTime
-                                                        )
+                                                if (dupMatch != null && existingValidFile) {
+                                                    val merged = BookDeduplicator.mergeDuplicate(
+                                                        dupMatch.existing,
+                                                        candidateBook.copy(filePath = dupMatch.existing.filePath)
+                                                    )
+                                                    if (merged != dupMatch.existing) {
+                                                        bookDao.updateBook(merged)
+                                                        downloadDedupIndex.addOrUpdate(merged)
+                                                        if (merged.lastReadTime > dupMatch.existing.lastReadTime && BookReadingStatus.hasStartedReading(merged)) {
+                                                            readerPrefs.edit()
+                                                                .putInt("book_page_${merged.sha1}", merged.currentPageIndex)
+                                                                .putInt("book_char_offset_${merged.sha1}", merged.currentProgressChar)
+                                                                .putLong("book_last_timestamp_${merged.sha1}", merged.lastReadTime)
+                                                                .apply()
+                                                            safeProgressManager.saveProgressWithTimestamp(
+                                                                bookId = merged.sha1,
+                                                                pageIndex = merged.currentPageIndex,
+                                                                totalPages = 0,
+                                                                textOffset = merged.currentProgressChar,
+                                                                timestamp = merged.lastReadTime
+                                                            )
+                                                        }
                                                     }
-                                                }
-                                                try {
-                                                    val cloudModified = cloudFileByPath[remotePath]?.modified ?: ""
-                                                    cacheManager.save(merged.sha1, remotePath, cloudModified, tempFile.length())
-                                                } catch (e: Exception) {
-                                                    Log.e(TAG, "Error caching duplicate cloud mapping", e)
-                                                }
-                                                Log.d(TAG, "Skipped duplicate cloud download (${dupMatch.reason}): '$finalTitle' already exists as '${merged.title}' (${merged.sha1})")
-                                            } else {
-                                                val localFile = File(booksDirectory, originalName)
-                                                tempFile.copyTo(localFile, overwrite = true)
+                                                    try {
+                                                        val cloudModified = cloudFileByPath[remotePath]?.modified ?: ""
+                                                        cacheManager.save(merged.sha1, cacheKey, cloudModified, tempFile.length())
+                                                    } catch (e: Exception) {
+                                                        Log.e(TAG, "Error caching duplicate cloud mapping", e)
+                                                    }
+                                                } else {
+                                                    val localFile = File(booksDirectory, originalName)
+                                                    tempFile.copyTo(localFile, overwrite = true)
 
-                                                val newBook = candidateBook.copy(filePath = localFile.absolutePath)
-                                                val inserted = bookDao.insertBookSafely(newBook)
-
-                                                if (inserted) {
-                                                    Log.d(TAG, "Successfully inserted book: $finalTitle ($finalSha1)")
+                                                    val newBook = candidateBook.copy(filePath = localFile.absolutePath)
+                                                    val savedBook = if (dupMatch != null) {
+                                                        val merged = BookDeduplicator.mergeDuplicate(dupMatch.existing, newBook)
+                                                        bookDao.updateBook(merged)
+                                                        downloadDedupIndex.addOrUpdate(merged)
+                                                        merged
+                                                    } else {
+                                                        bookDao.insertBook(newBook)
+                                                        downloadDedupIndex.addOrUpdate(newBook)
+                                                        newBook
+                                                    }
+                                                    val savedSha1 = savedBook.sha1
                                                     downloadedCount.incrementAndGet()
                                                     if (resolvedCloud != null) {
                                                         readerPrefs.edit()
-                                                            .putInt("book_page_$finalSha1", resolvedCloud.pageIndex)
-                                                            .putInt("book_char_offset_$finalSha1", resolvedCloud.charOffset)
-                                                            .putLong("book_last_timestamp_$finalSha1", resolvedCloud.lastReadTime)
+                                                            .putInt("book_page_$savedSha1", resolvedCloud.pageIndex)
+                                                            .putInt("book_char_offset_$savedSha1", resolvedCloud.charOffset)
+                                                            .putLong("book_last_timestamp_$savedSha1", resolvedCloud.lastReadTime)
                                                             .apply()
                                                         safeProgressManager.saveProgressWithTimestamp(
-                                                            bookId = finalSha1,
+                                                            bookId = savedSha1,
                                                             pageIndex = resolvedCloud.pageIndex,
                                                             totalPages = 0,
                                                             textOffset = resolvedCloud.charOffset,
@@ -700,12 +684,10 @@ class SyncOrchestrator(
                                                     }
                                                     try {
                                                         val cloudModified = cloudFileByPath[remotePath]?.modified ?: ""
-                                                        cacheManager.save(finalSha1, remotePath, cloudModified, tempFile.length())
+                                                        cacheManager.save(savedSha1, cacheKey, cloudModified, tempFile.length())
                                                     } catch (e: Exception) {
                                                         Log.e(TAG, "Error caching after download", e)
                                                     }
-                                                } else {
-                                                    Log.e(TAG, "Failed to insert book: $finalTitle ($finalSha1)")
                                                 }
                                             }
                                         } catch (e: Exception) {
@@ -713,20 +695,17 @@ class SyncOrchestrator(
                                         }
                                     }
                                 } catch (e: Exception) {
-                                    SyncErrorHandler.logError("SyncOrchestrator Download", e, true)
+                                    SyncErrorHandler.logError("SyncOrchestrator Download ($providerLabel)", e, true)
                                 } finally {
                                     try {
-                                        if (tempFile.exists()) {
-                                            tempFile.delete()
-                                        }
-                                    } catch (e: Exception) {
-                                        Log.e(TAG, "Failed to delete temp downloaded file: ${tempFile.absolutePath}", e)
+                                        if (tempFile.exists()) tempFile.delete()
+                                    } catch (_: Exception) {
                                     }
                                     val processed = downloadProcessedCount.incrementAndGet()
-                                    val currentDownloaded = downloadedCount.get()
-                                    val currentUploaded = uploadedCount.get()
+                                    val currentDownloaded = priorDownloaded + downloadedCount.get()
+                                    val currentUploaded = priorUploaded + uploadedCount.get()
                                     synchronized(progressTracker) {
-                                        progressTracker.updateProgress(processed, toDownloadPaths.size, "Скачивание с диска: $processed из ${toDownloadPaths.size}")
+                                        progressTracker.updateProgress(processed, toDownloadPaths.size, "Скачивание ($providerLabel): $processed из ${toDownloadPaths.size}")
                                         progressTracker.updateStats(
                                             toUpload = toUploadBooks.size,
                                             toDownload = toDownloadPaths.size,
@@ -743,35 +722,33 @@ class SyncOrchestrator(
             }
 
             if (isCancelled) {
-                progressTracker.finishStage("Отмена", "Синхронизация отменена пользователем")
-                progressTracker.showFinalNotification(
-                    "Синхронизация отменена",
-                    "Операция была отменена пользователем.",
-                    false
-                )
-                YandexSyncState.update {
-                    it.copy(
-                        isRunning = false,
-                        stage = YandexSyncState.Stage.IDLE,
-                        statusText = "Синхронизация отменена",
-                        finished = true,
-                        success = false,
-                        error = "Синхронизация отменена"
-                    )
+                if (finalizeUiState) {
+                    progressTracker.finishStage("Отмена", "Синхронизация отменена пользователем")
+                    progressTracker.showFinalNotification("Синхронизация отменена", "Операция была отменена пользователем.", false)
+                    YandexSyncState.update {
+                        it.copy(
+                            isRunning = false,
+                            stage = YandexSyncState.Stage.IDLE,
+                            statusText = "Синхронизация отменена",
+                            finished = true,
+                            success = false,
+                            error = "Синхронизация отменена"
+                        )
+                    }
                 }
-                return
+                return SyncRunStats(priorUploaded + uploadedCount.get(), priorDownloaded + downloadedCount.get())
             }
 
-            // Upload local reading progress to Yandex Disk
+            // Upload local reading progress to remote
             val updatedLocalBooks = try {
-                bookDao.getAllBooksSync()
+                bookDao.getBooksWithProgressSync()
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to get local books for progress upload", e)
                 emptyList()
             }
 
             if (updatedLocalBooks.isNotEmpty() && !isCancelled) {
-                progressTracker.startStage("Отправка прогресса", updatedLocalBooks.size, "Отправка прогресса чтения...")
+                progressTracker.startStage("Отправка прогресса", updatedLocalBooks.size, "Отправка прогресса чтения ($providerLabel)...")
                 val uploadProgressSemaphore = Semaphore(10)
                 coroutineScope {
                     val progressUploadJobs = updatedLocalBooks.map { localBook ->
@@ -782,7 +759,6 @@ class SyncOrchestrator(
 
                             val cloudProgressName = "$syncKey.json"
                             val cloudProgress = BookReadingStatus.findMatchingCloudProgress(localBook, cloudProgressMap)
-
                             val shouldUploadProgress = BookReadingStatus.shouldUploadLocalProgress(localBook, cloudProgress)
 
                             if (shouldUploadProgress) {
@@ -791,20 +767,12 @@ class SyncOrchestrator(
                                     try {
                                         val payload = BookReadingStatus.buildCloudPayload(localBook, syncKey)
                                         val json = progressAdapter.toJson(payload)
-                                        val cleanPath = YandexDiskManager.normalizePath("$progressFolder/$cloudProgressName")
-                                        val link = YandexDiskManager.api.getUploadLink(authHeader, cleanPath)
-                                        
-                                        val requestBody = json.toByteArray(StandardCharsets.UTF_8).toRequestBody("application/json".toMediaType())
-                                        val uploadResp = YandexDiskManager.api.uploadFile(link.href, requestBody)
-                                        if (uploadResp.isSuccessful) {
+                                        val cleanPath = backend.normalizePath("$progressFolder/$cloudProgressName")
+                                        if (backend.uploadJson(context, cleanPath, json)) {
                                             cloudProgressMap[syncKey] = payload
-                                            Log.d(TAG, "Uploaded progress to cloud for book: ${localBook.title} (offset: ${payload.charOffset}/${payload.totalChars}, pct: ${payload.progress}%, page: ${payload.page})")
-                                        } else {
-                                            if (uploadResp.code() == 401) YandexDiskManager.clearToken(context)
-                                            Log.e(TAG, "Failed uploading progress for '${localBook.title}': HTTP ${uploadResp.code()}")
                                         }
                                     } catch (e: Exception) {
-                                        Log.e(TAG, "Error uploading progress for '${localBook.title}'", e)
+                                        Log.e(TAG, "[$providerLabel] Error uploading progress for '${localBook.title}'", e)
                                     }
                                 }
                             }
@@ -814,73 +782,125 @@ class SyncOrchestrator(
                 }
             }
 
-            // Finish
-            val finishMsg = "Синхронизация завершена! Загружено: ${uploadedCount.get()}, скачано: ${downloadedCount.get()}"
-            progressTracker.finishStage("Завершено", finishMsg)
-            progressTracker.showFinalNotification("Синхронизация завершена", finishMsg, true)
-
-            YandexSyncState.update {
-                it.copy(
-                    isRunning = false,
-                    stage = YandexSyncState.Stage.COMPLETED,
-                    statusText = finishMsg,
-                    finished = true,
-                    success = true,
-                    downloadedCount = downloadedCount.get(),
-                    uploadedCount = uploadedCount.get()
+            // Push manifest sync_index.json
+            try {
+                val mergedMap = LinkedHashMap<String, BookProgressPayload>(cloudProgressMap)
+                for (book in updatedLocalBooks) {
+                    if (!BookReadingStatus.hasStartedReading(book)) continue
+                    val fileName = book.filePath?.let { File(it).name } ?: "${book.title}.fb2"
+                    val syncKey = SyncKeyHelper.getSyncKey(fileName, book.sha1)
+                    if (syncKey.isEmpty()) continue
+                    val existing = mergedMap[syncKey]
+                    if (BookReadingStatus.shouldUploadLocalProgress(book, existing)) {
+                        mergedMap[syncKey] = BookReadingStatus.buildCloudPayload(book, syncKey)
+                    }
+                }
+                val manifest = SyncManifestPayload(
+                    version = 1,
+                    lastUpdated = System.currentTimeMillis(),
+                    items = mergedMap.values.toList()
                 )
+                val manifestJson = manifestAdapter.toJson(manifest)
+                backend.uploadJson(context, manifestPath, manifestJson)
+            } catch (e: Exception) {
+                Log.e(TAG, "[$providerLabel] Failed pushing manifest", e)
             }
-            try { YandexDiskManager.pushSyncManifestToCloud(context, cloudProgressMap) } catch (e: Exception) { Log.e(TAG, "Failed pushing manifest", e) }
-            YandexDiskManager.saveSyncTimestamp(context)
 
+            backend.saveSyncTimestamp(context)
+
+            val totalUploaded = priorUploaded + uploadedCount.get()
+            val totalDownloaded = priorDownloaded + downloadedCount.get()
+
+            if (finalizeUiState) {
+                val finishMsg = "Синхронизация завершена! Загружено: $totalUploaded, скачано: $totalDownloaded"
+                progressTracker.finishStage("Завершено", finishMsg)
+                progressTracker.showFinalNotification("Синхронизация завершена", finishMsg, true)
+
+                YandexSyncState.update {
+                    it.copy(
+                        isRunning = false,
+                        stage = YandexSyncState.Stage.COMPLETED,
+                        statusText = finishMsg,
+                        finished = true,
+                        success = true,
+                        downloadedCount = totalDownloaded,
+                        uploadedCount = totalUploaded,
+                        providerTitle = providerLabel
+                    )
+                }
+            }
+
+            return SyncRunStats(uploadedCount = totalUploaded, downloadedCount = totalDownloaded)
         } catch (e: kotlinx.coroutines.CancellationException) {
-            Log.d(TAG, "Sync orchestrator cancelled")
-            progressTracker.finishStage("Отмена", "Синхронизация отменена пользователем")
-            progressTracker.showFinalNotification("Синхронизация отменена", "Операция была отменена пользователем.", false)
-            YandexSyncState.update {
-                it.copy(
-                    isRunning = false,
-                    stage = YandexSyncState.Stage.IDLE,
-                    statusText = "Синхронизация отменена",
-                    finished = true,
-                    success = false,
-                    error = "Синхронизация отменена"
-                )
+            Log.d(TAG, "[$providerLabel] Sync orchestrator cancelled")
+            if (finalizeUiState) {
+                progressTracker.finishStage("Отмена", "Синхронизация отменена пользователем")
+                progressTracker.showFinalNotification("Синхронизация отменена", "Операция была отменена пользователем.", false)
+                YandexSyncState.update {
+                    it.copy(
+                        isRunning = false,
+                        stage = YandexSyncState.Stage.IDLE,
+                        statusText = "Синхронизация отменена",
+                        finished = true,
+                        success = false,
+                        error = "Синхронизация отменена"
+                    )
+                }
             }
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Sync orchestrator exception", e)
-            val errorMsg = e.localizedMessage ?: "Неизвестная ошибка"
-            progressTracker.finishStage("Ошибка", errorMsg)
-            progressTracker.showFinalNotification("Синхронизация прервана", errorMsg, false)
+            Log.e(TAG, "[$providerLabel] Sync orchestrator exception", e)
+            if (finalizeUiState) {
+                val errorMsg = SyncErrorHandler.getUserFriendlyMessage(e)
+                progressTracker.finishStage("Ошибка", errorMsg)
+                progressTracker.showFinalNotification("Синхронизация прервана", errorMsg, false)
 
-            YandexSyncState.update {
-                it.copy(
-                    isRunning = false,
-                    stage = YandexSyncState.Stage.ERROR,
-                    statusText = errorMsg,
-                    finished = true,
-                    success = false,
-                    error = errorMsg
-                )
+                YandexSyncState.update {
+                    it.copy(
+                        isRunning = false,
+                        stage = YandexSyncState.Stage.ERROR,
+                        statusText = errorMsg,
+                        finished = true,
+                        success = false,
+                        error = errorMsg
+                    )
+                }
             }
             throw e
         }
     }
 
-    private fun parseIsoTimestamp(isoDate: String?): Long {
-        if (isoDate.isNullOrBlank()) return 0L
-        val patterns = listOf(
+    private fun parseTimestamp(dateStr: String?): Long {
+        if (dateStr.isNullOrBlank()) return 0L
+        dateStr.toLongOrNull()?.let { return it }
+
+        val isoPatterns = listOf(
             "yyyy-MM-dd'T'HH:mm:ssXXX",
             "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
             "yyyy-MM-dd'T'HH:mm:ssZ",
             "yyyy-MM-dd'T'HH:mm:ss'Z'"
         )
-        for (pattern in patterns) {
+        for (pattern in isoPatterns) {
             try {
                 val sdf = java.text.SimpleDateFormat(pattern, java.util.Locale.US)
                 sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
-                val parsed = sdf.parse(isoDate)
+                val parsed = sdf.parse(dateStr)
+                if (parsed != null) return parsed.time
+            } catch (_: Exception) {
+            }
+        }
+
+        // RFC 1123 HTTP-date used by WebDAV getlastmodified (e.g. "Thu, 10 Dec 2026 12:00:00 GMT")
+        val rfcPatterns = listOf(
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "EEE, dd-MMM-yy HH:mm:ss zzz",
+            "EEE MMM d HH:mm:ss yyyy"
+        )
+        for (pattern in rfcPatterns) {
+            try {
+                val sdf = java.text.SimpleDateFormat(pattern, java.util.Locale.US)
+                sdf.timeZone = java.util.TimeZone.getTimeZone("GMT")
+                val parsed = sdf.parse(dateStr)
                 if (parsed != null) return parsed.time
             } catch (_: Exception) {
             }
@@ -896,12 +916,8 @@ class SyncOrchestrator(
                 val path = SyncSettingsManager.resolveUriToPath(context, uri)
                 if (path != null) {
                     val customDir = File(path)
-                    if (!customDir.exists()) {
-                        customDir.mkdirs()
-                    }
-                    if (customDir.exists() && customDir.canWrite()) {
-                        return customDir
-                    }
+                    if (!customDir.exists()) customDir.mkdirs()
+                    if (customDir.exists() && customDir.canWrite()) return customDir
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Cannot write to custom folder: ${e.message}")
@@ -910,12 +926,8 @@ class SyncOrchestrator(
 
         val externalBooksDir = File(Environment.getExternalStorageDirectory(), "Books")
         try {
-            if (!externalBooksDir.exists()) {
-                externalBooksDir.mkdirs()
-            }
-            if (externalBooksDir.exists() && externalBooksDir.canWrite()) {
-                return externalBooksDir
-            }
+            if (!externalBooksDir.exists()) externalBooksDir.mkdirs()
+            if (externalBooksDir.exists() && externalBooksDir.canWrite()) return externalBooksDir
         } catch (e: Exception) {
             Log.w(TAG, "Cannot write to public Books folder: ${e.message}")
         }
@@ -926,9 +938,7 @@ class SyncOrchestrator(
         }
 
         val internalBooksDir = File(context.filesDir, "books")
-        if (!internalBooksDir.exists()) {
-            internalBooksDir.mkdirs()
-        }
+        if (!internalBooksDir.exists()) internalBooksDir.mkdirs()
         return internalBooksDir
     }
 

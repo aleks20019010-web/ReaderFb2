@@ -128,32 +128,41 @@ class SyncService : Service() {
                 val sha1Extractor = Sha1Extractor()
                 val db = AppDatabase.getDatabase(context)
                 val cacheManager = SyncCacheManager(db.cloudFileDao())
-                progressTracker = SyncProgressTracker(context)
+                val backends = com.nightread.app.data.SyncBackendFactory.getConfiguredBackends(context)
+                    .ifEmpty { listOf(com.nightread.app.data.YandexSyncBackend(context)) }
+                var totalUploaded = 0
+                var totalDownloaded = 0
 
-                val orch = SyncOrchestrator(
-                    context,
-                    cloudService,
-                    sha1Extractor,
-                    cacheManager,
-                    progressTracker
-                )
-                orchestrator = orch
+                for ((index, backend) in backends.withIndex()) {
+                    progressTracker?.stop()
+                    val tracker = SyncProgressTracker(context, backend.displayName)
+                    progressTracker = tracker
+                    val orch = SyncOrchestrator(
+                        context = context,
+                        cloudService = cloudService,
+                        sha1Extractor = sha1Extractor,
+                        cacheManager = cacheManager,
+                        progressTracker = tracker,
+                        backend = backend
+                    )
+                    orchestrator = orch
 
-                // Запускаем синхронизацию (в IO диспетчере)
-                runCatching {
-                    orch.sync()
-                }.onFailure { error ->
-                    when (error) {
-                        is CancellationException -> {
-                            Log.d(TAG, "Sync cancelled by user")
+                    val stats = runCatching {
+                        orch.syncInternal(
+                            finalizeUiState = backends.size == 1 || index == backends.lastIndex,
+                            priorUploaded = totalUploaded,
+                            priorDownloaded = totalDownloaded
+                        )
+                    }.onFailure { error ->
+                        when (error) {
+                            is CancellationException -> Log.d(TAG, "Sync cancelled by user")
+                            is IOException -> Log.e(TAG, "IO error during sync", error)
+                            else -> Log.e(TAG, "Sync failed with unexpected error", error)
                         }
-                        is IOException -> {
-                            Log.e(TAG, "IO error during sync", error)
-                        }
-                        else -> {
-                            Log.e(TAG, "Sync failed with unexpected error", error)
-                        }
-                    }
+                    }.getOrNull() ?: break
+                    totalUploaded = stats.uploadedCount
+                    totalDownloaded = stats.downloadedCount
+                    if (orch.isCancelled) break
                 }
                 
                 Log.d(TAG, "Sync completed")

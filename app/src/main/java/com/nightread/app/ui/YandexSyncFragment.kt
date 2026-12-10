@@ -1,60 +1,78 @@
 package com.nightread.app.ui
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.text.format.Formatter
 import android.util.Log
 import android.view.LayoutInflater
-import com.nightread.app.data.SettingsManager
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.fragment.app.Fragment
-import androidx.lifecycle.lifecycleScope
-import android.os.Build
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.appcompat.app.AlertDialog
 import androidx.compose.runtime.getValue
-import com.nightread.app.ui.theme.MyApplicationTheme
-import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.core.content.ContextCompat
+import androidx.core.widget.NestedScrollView
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.nightread.app.MainActivity
 import com.nightread.app.R
+import com.nightread.app.data.CloudProgressSyncHelper
+import com.nightread.app.data.KaraDavConfig
+import com.nightread.app.data.KaraDavManager
+import com.nightread.app.data.KaraDavSyncBackend
+import com.nightread.app.data.SyncBackendFactory
+import com.nightread.app.data.SyncCancellationManager
+import com.nightread.app.data.SyncNetworkChecker
+import com.nightread.app.data.SyncProvider
+import com.nightread.app.data.SyncSettingsManager
 import com.nightread.app.data.YandexDiskManager
-import com.nightread.app.data.YandexSyncManager
 import com.nightread.app.data.YandexSyncState
+import com.nightread.app.service.SyncWorker
+import com.nightread.app.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * Фрагмент синхронизации с Яндекс Диском.
- * Отображает статус подключения к диску, параметры и подробный интерактивный прогресс синхронизации,
- * выполняющейся в фоновом режиме через WorkManager.
+ * Экран синхронизации книг и прогресса чтения.
+ * Поддерживает два источника в паре: Яндекс Диск и KaraDAV на домашнем ПК (WebDAV).
  */
 class YandexSyncFragment : Fragment() {
 
     companion object {
         private const val TAG = "YandexSyncFragment"
-        private const val WORK_NAME = "YandexDiskSync"
 
-        fun newInstance(): YandexSyncFragment {
-            return YandexSyncFragment()
-        }
+        fun newInstance(): YandexSyncFragment = YandexSyncFragment()
     }
 
     private lateinit var btnMenu: ImageButton
+    private lateinit var btnProviderYandex: MaterialButton
+    private lateinit var btnProviderKaraDav: MaterialButton
+
+    // Yandex Disk views
+    private lateinit var cardConnection: View
     private lateinit var statusValue: TextView
     private lateinit var layoutStorage: LinearLayout
     private lateinit var txtUsername: TextView
@@ -63,15 +81,28 @@ class YandexSyncFragment : Fragment() {
     private lateinit var btnConnect: Button
     private lateinit var btnDisconnect: Button
 
+    // KaraDAV views
+    private lateinit var cardKaraDavConnection: View
+    private lateinit var karaDavStatusValue: TextView
+    private lateinit var layoutKaraDavInfo: LinearLayout
+    private lateinit var txtKaraDavUrl: TextView
+    private lateinit var txtKaraDavAuth: TextView
+    private lateinit var btnKaraDavConfigure: Button
+    private lateinit var btnKaraDavTest: Button
+    private lateinit var btnKaraDavDisconnect: Button
+
+    // Sync controls views
     private lateinit var cardSync: View
+    private lateinit var txtSyncParamsDesc: TextView
     private lateinit var txtSyncFolder: TextView
     private lateinit var btnSelectFolder: Button
     private lateinit var btnSyncNow: Button
-    
+    private lateinit var btnSyncBoth: Button
+
     private lateinit var txtLocalDownloadFolder: TextView
     private lateinit var btnSelectLocalFolder: Button
-    
-    // Элементы прогресса
+
+    // Progress views
     private lateinit var layoutSyncProgress: LinearLayout
     private lateinit var txtSyncStatus: TextView
     private lateinit var progressSync: ProgressBar
@@ -84,10 +115,16 @@ class YandexSyncFragment : Fragment() {
     private lateinit var txtCurrentFileName: TextView
     private lateinit var progressIndividual: ProgressBar
     private lateinit var txtIndividualProgressCount: TextView
-    
-    private lateinit var composeSyncAnimation: androidx.compose.ui.platform.ComposeView
-    
+
+    private lateinit var composeSyncAnimation: ComposeView
     private lateinit var txtLastSync: TextView
+
+    private var selectedProvider: SyncProvider = SyncProvider.YANDEX_DISK
+    private var pendingSyncMode: String = SyncWorker.PROVIDER_YANDEX
+
+    private var duplicatesDialogShowing = false
+    private var duplicatesDialog: AlertDialog? = null
+    private var activeDialog: AlertDialog? = null
 
     private val authLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (!isAdded) return@registerForActivityResult
@@ -100,18 +137,16 @@ class YandexSyncFragment : Fragment() {
 
     private val selectLocalFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
-            val context = requireContext()
+            val ctx = requireContext()
             try {
-                val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                context.contentResolver.takePersistableUriPermission(uri, takeFlags)
-                
-                com.nightread.app.data.SyncSettingsManager.setDownloadFolderUri(context, uri.toString())
+                val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                ctx.contentResolver.takePersistableUriPermission(uri, takeFlags)
+                SyncSettingsManager.setDownloadFolderUri(ctx, uri.toString())
                 updateLocalFolderDisplay()
-                CustomToast.show(context, "Локальная папка успешно изменена!")
+                CustomToast.show(ctx, "Локальная папка успешно изменена!")
             } catch (e: Exception) {
                 Log.e(TAG, "Error taking persistable permission for uri: $uri", e)
-                CustomToast.show(context, "Не удалось получить доступ к папке. Попробуйте другую.")
+                CustomToast.show(ctx, "Не удалось получить доступ к папке. Попробуйте другую.")
             }
         }
     }
@@ -119,14 +154,12 @@ class YandexSyncFragment : Fragment() {
     private val requestNotificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
-        if (isGranted) {
-            startForegroundSync()
-        } else {
+        if (!isGranted) {
             context?.let { ctx ->
                 CustomToast.show(ctx, "Разрешение отклонено. Синхронизация запустится без уведомлений.")
             }
-            startForegroundSync()
         }
+        startForegroundSync(pendingSyncMode)
     }
 
     override fun onCreateView(
@@ -135,12 +168,15 @@ class YandexSyncFragment : Fragment() {
         savedInstanceState: Bundle?
     ): View? {
         val view = inflater.inflate(R.layout.fragment_sync, container, false)
-
         GalaxyBgHelper.applyBackground(view)
 
-        // Инициализация view элементов
         btnMenu = view.findViewById(R.id.header_btn_left)
         view.findViewById<TextView>(R.id.header_title)?.text = getString(R.string.drawer_sync)
+
+        btnProviderYandex = view.findViewById(R.id.btnProviderYandex)
+        btnProviderKaraDav = view.findViewById(R.id.btnProviderKaraDav)
+
+        cardConnection = view.findViewById(R.id.cardConnection)
         statusValue = view.findViewById(R.id.statusValue)
         layoutStorage = view.findViewById(R.id.layoutStorage)
         txtUsername = view.findViewById(R.id.txtUsername)
@@ -149,14 +185,25 @@ class YandexSyncFragment : Fragment() {
         btnConnect = view.findViewById(R.id.btnConnect)
         btnDisconnect = view.findViewById(R.id.btnDisconnect)
 
+        cardKaraDavConnection = view.findViewById(R.id.cardKaraDavConnection)
+        karaDavStatusValue = view.findViewById(R.id.karaDavStatusValue)
+        layoutKaraDavInfo = view.findViewById(R.id.layoutKaraDavInfo)
+        txtKaraDavUrl = view.findViewById(R.id.txtKaraDavUrl)
+        txtKaraDavAuth = view.findViewById(R.id.txtKaraDavAuth)
+        btnKaraDavConfigure = view.findViewById(R.id.btnKaraDavConfigure)
+        btnKaraDavTest = view.findViewById(R.id.btnKaraDavTest)
+        btnKaraDavDisconnect = view.findViewById(R.id.btnKaraDavDisconnect)
+
         cardSync = view.findViewById(R.id.cardSync)
+        txtSyncParamsDesc = view.findViewById(R.id.txtSyncParamsDesc)
         btnSyncNow = view.findViewById(R.id.btnSyncNow)
+        btnSyncBoth = view.findViewById(R.id.btnSyncBoth)
         txtSyncFolder = view.findViewById(R.id.txtSyncFolder)
         btnSelectFolder = view.findViewById(R.id.btnSelectFolder)
-        
+
         txtLocalDownloadFolder = view.findViewById(R.id.txtLocalDownloadFolder)
         btnSelectLocalFolder = view.findViewById(R.id.btnSelectLocalFolder)
-        
+
         layoutSyncProgress = view.findViewById(R.id.layoutSyncProgress)
         txtSyncStatus = view.findViewById(R.id.txtSyncStatus)
         progressSync = view.findViewById(R.id.progressSync)
@@ -169,7 +216,7 @@ class YandexSyncFragment : Fragment() {
         txtCurrentFileName = view.findViewById(R.id.txtCurrentFileName)
         progressIndividual = view.findViewById(R.id.progressIndividual)
         txtIndividualProgressCount = view.findViewById(R.id.txtIndividualProgressCount)
-        
+
         composeSyncAnimation = view.findViewById(R.id.composeSyncAnimation)
         composeSyncAnimation.apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -180,12 +227,25 @@ class YandexSyncFragment : Fragment() {
                 }
             }
         }
-        
+
         txtLastSync = view.findViewById(R.id.txtLastSync)
 
-        // Навешивание слушателей событий
+        selectedProvider = SyncSettingsManager.getSelectedProvider(requireContext())
+
         btnMenu.setOnClickListener {
             (activity as? MainActivity)?.openDrawer()
+        }
+
+        btnProviderYandex.setOnClickListener {
+            selectedProvider = SyncProvider.YANDEX_DISK
+            SyncSettingsManager.setSelectedProvider(requireContext(), selectedProvider)
+            updateUi()
+        }
+
+        btnProviderKaraDav.setOnClickListener {
+            selectedProvider = SyncProvider.KARADAV
+            SyncSettingsManager.setSelectedProvider(requireContext(), selectedProvider)
+            updateUi()
         }
 
         btnConnect.setOnClickListener {
@@ -195,23 +255,47 @@ class YandexSyncFragment : Fragment() {
 
         btnDisconnect.setOnClickListener {
             YandexDiskManager.clearToken(requireContext())
-            CustomToast.show(requireContext(), "Вы успешно вышли из аккаунта")
+            CustomToast.show(requireContext(), "Вы успешно вышли из аккаунта Яндекс")
+            updateUi()
+        }
+
+        btnKaraDavConfigure.setOnClickListener {
+            showKaraDavConfigDialog()
+        }
+
+        btnKaraDavTest.setOnClickListener {
+            testSavedKaraDavConnection()
+        }
+
+        btnKaraDavDisconnect.setOnClickListener {
+            KaraDavManager.clearConfig(requireContext())
+            CustomToast.show(requireContext(), "Подключение KaraDAV отключено")
             updateUi()
         }
 
         btnSelectFolder.setOnClickListener {
-            showFolderSelectionDialog()
+            if (selectedProvider == SyncProvider.KARADAV) {
+                showKaraDavFolderDialog()
+            } else {
+                showYandexFolderSelectionDialog()
+            }
         }
 
         btnSelectLocalFolder.setOnClickListener {
             selectLocalFolderLauncher.launch(null)
         }
 
-        btnSyncNow.isEnabled = true
-        btnSyncNow.alpha = 1.0f
-
         btnSyncNow.setOnClickListener {
-            startSyncWithPermissionsCheck()
+            val mode = if (selectedProvider == SyncProvider.KARADAV) {
+                SyncWorker.PROVIDER_KARADAV
+            } else {
+                SyncWorker.PROVIDER_YANDEX
+            }
+            startSyncWithPermissionsCheck(mode)
+        }
+
+        btnSyncBoth.setOnClickListener {
+            startSyncWithPermissionsCheck(SyncWorker.PROVIDER_ALL)
         }
 
         btnCancelSync.setOnClickListener {
@@ -223,29 +307,25 @@ class YandexSyncFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        
         val context = requireContext().applicationContext
         val workManager = androidx.work.WorkManager.getInstance(context)
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                // Verify if any background sync job (manual or auto) is actually active in WorkManager
                 val isWorkerActive = withContext(Dispatchers.IO) {
                     val manualInfos = workManager.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
                     val autoInfos = workManager.getWorkInfosForUniqueWork("YandexAutoSyncWork").get()
                     manualInfos.any { !it.state.isFinished } || autoInfos.any { !it.state.isFinished }
                 }
                 if (!isWorkerActive) {
-                    if (com.nightread.app.data.SyncSettingsManager.isSyncing(context) || com.nightread.app.data.YandexSyncState.state.value.isRunning) {
-                        Log.w("SYNC_FRAGMENT_ERROR", "Sync state mismatch detected on screen load: isSyncing is true but background Worker is inactive. Resetting stale state.")
-                        com.nightread.app.data.SyncSettingsManager.setSyncing(context, false)
-                        com.nightread.app.data.YandexSyncState.reset()
+                    if (SyncSettingsManager.isSyncing(context) || YandexSyncState.state.value.isRunning) {
+                        Log.w("SYNC_FRAGMENT_ERROR", "Resetting stale sync state on load.")
+                        SyncSettingsManager.setSyncing(context, false)
+                        YandexSyncState.reset()
                     }
                 }
             } catch (e: Exception) {
-                Log.e("SYNC_FRAGMENT_ERROR", "Error during active WorkManager check in onViewCreated", e)
+                Log.e("SYNC_FRAGMENT_ERROR", "Error checking WorkManager state", e)
             }
-            
-            // Safe initialization of progress state subscription
             observeSyncState()
         }
     }
@@ -254,10 +334,11 @@ class YandexSyncFragment : Fragment() {
         super.onResume()
         try {
             updateUi()
-            val ctx = context
-            if (ctx != null && YandexDiskManager.isAuthorized(ctx)) {
-                lifecycleScope.launch(Dispatchers.IO) {
-                    YandexDiskManager.downloadProgressFromCloud(ctx)
+            val ctx = context ?: return
+            lifecycleScope.launch(Dispatchers.IO) {
+                val activeBackend = SyncBackendFactory.create(ctx, selectedProvider)
+                if (activeBackend.isConfigured(ctx)) {
+                    CloudProgressSyncHelper.downloadProgressFromBackend(ctx, activeBackend)
                 }
             }
         } catch (e: Exception) {
@@ -268,27 +349,103 @@ class YandexSyncFragment : Fragment() {
     private fun updateUi() {
         if (!isAdded) return
         val ctx = context ?: return
-        val authorized = YandexDiskManager.isAuthorized(ctx)
 
+        val yandexAuthorized = YandexDiskManager.isAuthorized(ctx)
+        val karaDavConfigured = KaraDavManager.isConfigured(ctx)
+
+        updateProviderTabsUi(yandexAuthorized, karaDavConfigured)
+
+        if (selectedProvider == SyncProvider.YANDEX_DISK) {
+            cardConnection.visibility = View.VISIBLE
+            cardKaraDavConnection.visibility = View.GONE
+            updateYandexCardUi(ctx, yandexAuthorized)
+        } else {
+            cardConnection.visibility = View.GONE
+            cardKaraDavConnection.visibility = View.VISIBLE
+            updateKaraDavCardUi(ctx, karaDavConfigured)
+        }
+
+        val activeConfigured = if (selectedProvider == SyncProvider.KARADAV) karaDavConfigured else yandexAuthorized
+        val isRunning = YandexSyncState.state.value.isRunning
+
+        if (activeConfigured || isRunning) {
+            cardSync.visibility = View.VISIBLE
+            if (selectedProvider == SyncProvider.KARADAV) {
+                txtSyncParamsDesc.text = getString(R.string.sync_karadav_params_desc)
+                txtSyncFolder.text = getString(R.string.sync_folder_prefix, KaraDavManager.getSyncFolder(ctx))
+                if (!isRunning) {
+                    btnSyncNow.text = getString(R.string.sync_btn_sync_karadav)
+                }
+            } else {
+                txtSyncParamsDesc.text = getString(R.string.sync_params_desc)
+                txtSyncFolder.text = getString(R.string.sync_folder_prefix, YandexDiskManager.getSyncFolder(ctx))
+                if (!isRunning) {
+                    btnSyncNow.text = getString(R.string.sync_btn_sync_yandex)
+                }
+            }
+
+            btnSyncBoth.visibility = if (yandexAuthorized && karaDavConfigured && !isRunning) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+
+            refreshLastSyncTime()
+        } else {
+            cardSync.visibility = View.GONE
+            layoutSyncProgress.visibility = View.GONE
+        }
+
+        updateLocalFolderDisplay()
+    }
+
+    private fun updateProviderTabsUi(yandexAuthorized: Boolean, karaDavConfigured: Boolean) {
+        val goldColor = Color.parseColor("#E5C07B")
+        val darkText = Color.parseColor("#12141A")
+        val inactiveBg = ContextCompat.getColor(requireContext(), R.color.accent_light)
+        val inactiveText = ContextCompat.getColor(requireContext(), R.color.text_secondary)
+
+        val yandexLabel = if (yandexAuthorized) {
+            "${getString(R.string.sync_provider_yandex)} ✓"
+        } else {
+            getString(R.string.sync_provider_yandex)
+        }
+        val karaDavLabel = if (karaDavConfigured) {
+            "${getString(R.string.sync_provider_karadav)} ✓"
+        } else {
+            getString(R.string.sync_provider_karadav)
+        }
+        btnProviderYandex.text = yandexLabel
+        btnProviderKaraDav.text = karaDavLabel
+
+        if (selectedProvider == SyncProvider.YANDEX_DISK) {
+            btnProviderYandex.backgroundTintList = ColorStateList.valueOf(goldColor)
+            btnProviderYandex.setTextColor(darkText)
+            btnProviderKaraDav.backgroundTintList = ColorStateList.valueOf(inactiveBg)
+            btnProviderKaraDav.setTextColor(inactiveText)
+        } else {
+            btnProviderKaraDav.backgroundTintList = ColorStateList.valueOf(goldColor)
+            btnProviderKaraDav.setTextColor(darkText)
+            btnProviderYandex.backgroundTintList = ColorStateList.valueOf(inactiveBg)
+            btnProviderYandex.setTextColor(inactiveText)
+        }
+    }
+
+    private fun updateYandexCardUi(ctx: android.content.Context, authorized: Boolean) {
         if (authorized) {
             statusValue.text = getString(R.string.sync_status_connected)
-            statusValue.setTextColor(resources.getColor(R.color.accent, null))
+            statusValue.setTextColor(Color.parseColor("#E5C07B"))
             btnConnect.visibility = View.GONE
             btnDisconnect.visibility = View.VISIBLE
             layoutStorage.visibility = View.VISIBLE
-            cardSync.visibility = View.VISIBLE
 
-            val currentFolder = YandexDiskManager.getSyncFolder(ctx)
-            txtSyncFolder.text = getString(R.string.sync_folder_prefix, currentFolder)
-
-            // Загрузка информации о диске
             lifecycleScope.launch {
                 try {
                     val info = YandexDiskManager.getDiskInfo(ctx)
                     if (!isAdded) return@launch
                     val userName = info.user?.displayName ?: info.user?.login ?: getString(R.string.unknown_title)
                     txtUsername.text = getString(R.string.sync_user_prefix, userName)
-                    
+
                     val usedStr = Formatter.formatFileSize(ctx, info.usedSpace)
                     val totalStr = Formatter.formatFileSize(ctx, info.totalSpace)
                     txtStorage.text = getString(R.string.sync_storage_format, usedStr, totalStr)
@@ -303,25 +460,48 @@ class YandexSyncFragment : Fragment() {
                     Log.e("SYNC_FRAGMENT_ERROR", "Error loading disk info in updateUi", e)
                 }
             }
-
-            // Обновление метки последней синхронизации
-            refreshLastSyncTime()
         } else {
             statusValue.text = getString(R.string.sync_status_not_authorized)
-            statusValue.setTextColor(resources.getColor(R.color.text_secondary, null))
+            statusValue.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
             btnConnect.visibility = View.VISIBLE
             btnDisconnect.visibility = View.GONE
             layoutStorage.visibility = View.GONE
-            cardSync.visibility = View.GONE
-            layoutSyncProgress.visibility = View.GONE
         }
-        updateLocalFolderDisplay()
+    }
+
+    private fun updateKaraDavCardUi(ctx: android.content.Context, configured: Boolean) {
+        val config = KaraDavManager.getConfig(ctx)
+        if (configured) {
+            karaDavStatusValue.text = getString(R.string.sync_status_connected)
+            karaDavStatusValue.setTextColor(Color.parseColor("#E5C07B"))
+            layoutKaraDavInfo.visibility = View.VISIBLE
+            txtKaraDavUrl.text = getString(R.string.sync_karadav_server_prefix, config.serverUrl)
+            txtKaraDavAuth.text = if (config.username.isNotBlank()) {
+                getString(R.string.sync_karadav_auth_user, config.username)
+            } else {
+                getString(R.string.sync_karadav_auth_anonymous)
+            }
+            btnKaraDavConfigure.text = getString(R.string.sync_karadav_btn_edit)
+            btnKaraDavTest.visibility = View.VISIBLE
+            btnKaraDavDisconnect.visibility = View.VISIBLE
+        } else {
+            karaDavStatusValue.text = getString(R.string.sync_status_not_configured)
+            karaDavStatusValue.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+            layoutKaraDavInfo.visibility = View.GONE
+            btnKaraDavConfigure.text = getString(R.string.sync_karadav_btn_configure)
+            btnKaraDavTest.visibility = View.GONE
+            btnKaraDavDisconnect.visibility = View.GONE
+        }
     }
 
     private fun refreshLastSyncTime() {
         if (!isAdded) return
         val ctx = context ?: return
-        val lastSync = YandexDiskManager.getLastSyncTimestamp(ctx)
+        val lastSync = if (selectedProvider == SyncProvider.KARADAV) {
+            KaraDavManager.getLastSyncTimestamp(ctx)
+        } else {
+            YandexDiskManager.getLastSyncTimestamp(ctx)
+        }
         if (lastSync > 0L) {
             val sdf = SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.getDefault())
             txtLastSync.text = getString(R.string.sync_last_time_format, sdf.format(Date(lastSync)))
@@ -330,71 +510,273 @@ class YandexSyncFragment : Fragment() {
         }
     }
 
-    /**
-     * Запуск фоновой синхронизации через WorkManager.
-     */
-    private fun startSyncWithPermissionsCheck() {
+    private fun showKaraDavConfigDialog() {
+        val ctx = context ?: return
+        val current = KaraDavManager.getConfig(ctx)
+        val density = resources.displayMetrics.density
+        val pad = (16 * density).toInt()
+        val smallGap = (10 * density).toInt()
+
+        val textPrimary = ContextCompat.getColor(ctx, R.color.text_primary)
+        val textSecondary = ContextCompat.getColor(ctx, R.color.text_secondary)
+        val goldColor = Color.parseColor("#E5C07B")
+
+        val container = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+
+        fun addFieldLabel(label: String): TextView {
+            return TextView(ctx).apply {
+                text = label
+                textSize = 12f
+                setTextColor(textSecondary)
+                setPadding(0, smallGap, 0, (4 * density).toInt())
+            }.also { container.addView(it) }
+        }
+
+        fun makeInput(initialValue: String, hintText: String, inputTypeFlags: Int = InputType.TYPE_CLASS_TEXT): EditText {
+            return EditText(ctx).apply {
+                setText(initialValue)
+                hint = hintText
+                inputType = inputTypeFlags
+                setTextColor(textPrimary)
+                setHintTextColor(textSecondary)
+                textSize = 15f
+                setSingleLine(true)
+            }.also { container.addView(it) }
+        }
+
+        addFieldLabel("Адрес сервера KaraDAV (URL)")
+        val etUrl = makeInput(
+            initialValue = current.serverUrl,
+            hintText = "http://192.168.1.100:8080",
+            inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        )
+        TextView(ctx).apply {
+            text = "Укажите IP и порт ПК в домашней сети Wi-Fi/LAN"
+            textSize = 11f
+            setTextColor(textSecondary)
+        }.also { container.addView(it) }
+
+        addFieldLabel("Папка на сервере")
+        val etFolder = makeInput(
+            initialValue = current.syncFolder.ifBlank { "/Books" },
+            hintText = "/Books"
+        )
+
+        addFieldLabel("Логин (если требуется)")
+        val etUser = makeInput(
+            initialValue = current.username,
+            hintText = "Оставьте пустым для анонимного доступа"
+        )
+
+        addFieldLabel("Пароль (если требуется)")
+        val etPass = makeInput(
+            initialValue = current.password,
+            hintText = "Пароль",
+            inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        )
+
+        val cbInsecureSsl = CheckBox(ctx).apply {
+            text = "Разрешить самоподписанный HTTPS (SSL)"
+            isChecked = current.allowInsecureSsl
+            setTextColor(textPrimary)
+            buttonTintList = ColorStateList.valueOf(goldColor)
+            setPadding(0, smallGap, 0, 0)
+        }
+        container.addView(cbInsecureSsl)
+
+        val txtTestResult = TextView(ctx).apply {
+            textSize = 13f
+            visibility = View.GONE
+            setPadding(0, smallGap, 0, smallGap / 2)
+        }
+        container.addView(txtTestResult)
+
+        val btnTest = Button(ctx).apply {
+            text = getString(R.string.sync_karadav_btn_test)
+            setTextColor(goldColor)
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+        container.addView(btnTest)
+
+        val scrollView = NestedScrollView(ctx).apply {
+            addView(container)
+        }
+
+        fun collectConfig(): KaraDavConfig {
+            return KaraDavConfig(
+                serverUrl = etUrl.text.toString().trim(),
+                username = etUser.text.toString().trim(),
+                password = etPass.text.toString(),
+                syncFolder = etFolder.text.toString().trim().ifEmpty { "/Books" },
+                allowInsecureSsl = cbInsecureSsl.isChecked
+            )
+        }
+
+        btnTest.setOnClickListener {
+            val testCfg = collectConfig()
+            txtTestResult.visibility = View.VISIBLE
+            txtTestResult.setTextColor(textSecondary)
+            txtTestResult.text = "Проверка подключения..."
+            btnTest.isEnabled = false
+            viewLifecycleOwner.lifecycleScope.launch {
+                val res = KaraDavManager.testConnection(testCfg)
+                if (!isAdded) return@launch
+                btnTest.isEnabled = true
+                txtTestResult.text = res.message
+                txtTestResult.setTextColor(
+                    if (res.success) Color.parseColor("#81C784") else Color.parseColor("#EF5350")
+                )
+            }
+        }
+
+        activeDialog?.dismiss()
+        val dialog = MaterialAlertDialogBuilder(ctx)
+            .setTitle("Настройка KaraDAV (WebDAV)")
+            .setView(scrollView)
+            .setPositiveButton("Сохранить", null)
+            .setNegativeButton("Отмена", null)
+            .create()
+
+        dialog.setOnShowListener {
+            val saveBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            saveBtn.setOnClickListener {
+                val cfg = collectConfig()
+                val normalizedUrl = KaraDavManager.normalizeServerUrl(cfg.serverUrl)
+                if (normalizedUrl.isBlank()) {
+                    txtTestResult.visibility = View.VISIBLE
+                    txtTestResult.setTextColor(Color.parseColor("#EF5350"))
+                    txtTestResult.text = "Введите адрес сервера KaraDAV"
+                    return@setOnClickListener
+                }
+                KaraDavManager.saveConfig(ctx, cfg)
+                CustomToast.show(ctx, "Настройки KaraDAV сохранены")
+                dialog.dismiss()
+                updateUi()
+            }
+        }
+
+        dialog.applyStarryBackground()
+        dialog.show()
+        activeDialog = dialog
+    }
+
+    private fun testSavedKaraDavConnection() {
+        val ctx = context ?: return
+        val cfg = KaraDavManager.getConfig(ctx)
+        if (!cfg.isConfigured) {
+            showKaraDavConfigDialog()
+            return
+        }
+        if (!SyncNetworkChecker(ctx).isLocalOrInternetConnected()) {
+            CustomToast.show(ctx, "Нет подключения к сети Wi-Fi / LAN")
+            return
+        }
+        btnKaraDavTest.isEnabled = false
+        btnKaraDavTest.text = "Проверка..."
+        viewLifecycleOwner.lifecycleScope.launch {
+            val res = KaraDavManager.testConnection(cfg)
+            if (!isAdded) return@launch
+            btnKaraDavTest.isEnabled = true
+            btnKaraDavTest.text = getString(R.string.sync_karadav_btn_test)
+            CustomToast.show(ctx, res.message)
+        }
+    }
+
+    private fun startSyncWithPermissionsCheck(providerMode: String) {
+        pendingSyncMode = providerMode
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (androidx.core.content.ContextCompat.checkSelfPermission(
+            if (ContextCompat.checkSelfPermission(
                     requireContext(),
                     android.Manifest.permission.POST_NOTIFICATIONS
                 ) == android.content.pm.PackageManager.PERMISSION_GRANTED
             ) {
-                startForegroundSync()
+                startForegroundSync(providerMode)
             } else {
                 requestNotificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
         } else {
-            startForegroundSync()
+            startForegroundSync(providerMode)
         }
     }
 
-    private fun startForegroundSync() {
-        val context = requireContext()
+    private fun startForegroundSync(providerMode: String) {
+        val ctx = requireContext()
         try {
-            if (com.nightread.app.data.SyncSettingsManager.isSyncing(context) || com.nightread.app.data.YandexSyncState.state.value.isRunning) {
-                CustomToast.show(context, "Синхронизация уже выполняется!")
-                return
-            }
-            
-            // Check for token
-            val token = YandexDiskManager.getToken(context)
-            if (token.isNullOrBlank()) {
-                CustomToast.show(context, "Ошибка: Авторизуйтесь на Яндекс Диске")
+            if (SyncSettingsManager.isSyncing(ctx) || YandexSyncState.state.value.isRunning) {
+                CustomToast.show(ctx, "Синхронизация уже выполняется!")
                 return
             }
 
-            val syncManager = YandexSyncManager(context)
-
-            if (!syncManager.hasInternetConnection()) {
-                CustomToast.show(context, "Отсутствует подключение к интернету")
-                return
+            val networkChecker = SyncNetworkChecker(ctx)
+            when (providerMode) {
+                SyncWorker.PROVIDER_YANDEX -> {
+                    if (!YandexDiskManager.isAuthorized(ctx)) {
+                        CustomToast.show(ctx, "Ошибка: Авторизуйтесь на Яндекс Диске")
+                        return
+                    }
+                    if (!networkChecker.isConnected()) {
+                        CustomToast.show(ctx, "Отсутствует подключение к интернету")
+                        return
+                    }
+                }
+                SyncWorker.PROVIDER_KARADAV -> {
+                    if (!KaraDavManager.isConfigured(ctx)) {
+                        CustomToast.show(ctx, "Настройте подключение к KaraDAV")
+                        return
+                    }
+                    if (!networkChecker.isLocalOrInternetConnected()) {
+                        CustomToast.show(ctx, "Нет подключения к домашней сети (Wi-Fi / LAN)")
+                        return
+                    }
+                }
+                SyncWorker.PROVIDER_ALL -> {
+                    val configured = SyncBackendFactory.getConfiguredBackends(ctx)
+                    if (configured.isEmpty()) {
+                        CustomToast.show(ctx, "Подключите хотя бы один источник синхронизации")
+                        return
+                    }
+                    if (configured.none { it.hasNetworkConnection(ctx) }) {
+                        CustomToast.show(ctx, "Отсутствует подключение к сети")
+                        return
+                    }
+                }
             }
 
-            // Immediately switch UI to active syncing state
+            val titleLabel = when (providerMode) {
+                SyncWorker.PROVIDER_KARADAV -> "KaraDAV"
+                SyncWorker.PROVIDER_ALL -> "Яндекс Диск и KaraDAV"
+                else -> "Яндекс Диск"
+            }
+
             YandexSyncState.update {
                 it.copy(
                     isRunning = true,
                     stage = YandexSyncState.Stage.PREPARING,
-                    statusText = "Запуск синхронизации...",
+                    statusText = "Запуск синхронизации ($titleLabel)...",
                     finished = false,
-                    error = null
+                    error = null,
+                    providerTitle = titleLabel
                 )
             }
 
-            val workRequest = androidx.work.OneTimeWorkRequestBuilder<com.nightread.app.service.SyncWorker>()
+            val inputData = androidx.work.workDataOf(SyncWorker.KEY_SYNC_PROVIDER to providerMode)
+            val workRequest = androidx.work.OneTimeWorkRequestBuilder<SyncWorker>()
+                .setInputData(inputData)
                 .addTag("YandexSyncWork")
                 .build()
 
-            androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
+            androidx.work.WorkManager.getInstance(ctx).enqueueUniqueWork(
                 "YandexSyncUniqueWork",
                 androidx.work.ExistingWorkPolicy.REPLACE,
                 workRequest
             )
-            CustomToast.show(context, "Синхронизация запущена в фоновом режиме")
+            CustomToast.show(ctx, "Синхронизация ($titleLabel) запущена")
         } catch (e: Throwable) {
             Log.e("SYNC_UI", "Error starting sync", e)
-            CustomToast.show(context, "Ошибка при запуске синхронизации")
+            CustomToast.show(ctx, "Ошибка при запуске синхронизации")
             YandexSyncState.update {
                 it.copy(
                     isRunning = false,
@@ -407,85 +789,22 @@ class YandexSyncFragment : Fragment() {
         }
     }
 
-    /**
-     * Запускает предварительный анализ и отображает сводный отчет в диалоге.
-     */
-    private fun runAnalysisAndShowReport() {
-        val context = requireContext()
-        val syncManager = YandexSyncManager(context)
-
-        if (!syncManager.hasInternetConnection()) {
-            CustomToast.show(context, "Отсутствует подключение к интернету")
-            return
-        }
-
-        val progressDialog = android.app.ProgressDialog(context).apply {
-            setTitle("Анализ Яндекс Диска")
-            setMessage("Подготовка...")
-            setCancelable(false)
-            show()
-            applyStarryBackground()
-        }
-
-        lifecycleScope.launch {
-            try {
-                val report = withContext(Dispatchers.IO) {
-                    syncManager.analyzeAndReport { progressText ->
-                        lifecycleScope.launch(Dispatchers.Main) {
-                            if (progressDialog.isShowing) {
-                                progressDialog.setMessage(progressText)
-                            }
-                        }
-                    }
-                }
-
-                progressDialog.dismiss()
-
-                if (isAdded) {
-                    if (report != null) {
-                        SyncReportDialog(context, report) {
-                            startSyncWithPermissionsCheck()
-                        }.show()
-                    } else {
-                        CustomToast.show(context, "Не удалось выполнить анализ диска. Проверьте авторизацию.")
-                    }
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Ошибка во время анализа", e)
-                progressDialog.dismiss()
-                if (isAdded) {
-                    CustomToast.show(context, "Ошибка анализа: ${e.localizedMessage}")
-                }
-            }
-        }
-    }
-
-    /**
-     * Отмена фоновой синхронизации в WorkManager.
-     */
     private fun cancelForegroundSync() {
-        val context = requireContext()
-        com.nightread.app.data.SyncCancellationManager.setCancelled(true)
-        val wm = androidx.work.WorkManager.getInstance(context)
+        val ctx = requireContext()
+        SyncCancellationManager.setCancelled(true)
+        val wm = androidx.work.WorkManager.getInstance(ctx)
         wm.cancelUniqueWork("YandexSyncUniqueWork")
         wm.cancelUniqueWork("YandexAutoSyncWork")
-        CustomToast.show(context, "Запрос на отмену отправлен")
+        CustomToast.show(ctx, "Запрос на отмену отправлен")
     }
 
-    private var duplicatesDialogShowing = false
-    private var duplicatesDialog: androidx.appcompat.app.AlertDialog? = null
-
-    /**
-     * Подписка на обновление состояния фоновой синхронизации в реальном времени.
-     */
     private fun observeSyncState() {
         viewLifecycleOwner.lifecycleScope.launch {
             YandexSyncState.state.collectLatest { state ->
                 if (!isAdded) return@collectLatest
                 val ctx = context ?: return@collectLatest
 
-                // Отображение диалога разрешения дубликатов
-                if (state.duplicatesToResolve != null && state.duplicatesToResolve.isNotEmpty()) {
+                if (!state.duplicatesToResolve.isNullOrEmpty()) {
                     if (!duplicatesDialogShowing) {
                         duplicatesDialogShowing = true
                         showDuplicatesResolutionDialog(state.duplicatesToResolve)
@@ -498,17 +817,21 @@ class YandexSyncFragment : Fragment() {
                 }
 
                 if (state.isRunning) {
+                    cardSync.visibility = View.VISIBLE
                     layoutSyncProgress.visibility = View.VISIBLE
                     btnSyncNow.text = "Отмена"
                     btnSyncNow.isEnabled = true
                     btnSyncNow.setOnClickListener {
                         cancelForegroundSync()
                     }
+                    btnSyncBoth.visibility = View.GONE
                     btnSelectFolder.isEnabled = false
                     btnSelectLocalFolder.isEnabled = false
+                    btnProviderYandex.isEnabled = false
+                    btnProviderKaraDav.isEnabled = false
 
                     txtSyncStatus.text = state.statusText
-                    
+
                     if (state.stage == YandexSyncState.Stage.PREPARING || (state.stage == YandexSyncState.Stage.SCANNING && state.total == 0)) {
                         progressSync.isIndeterminate = true
                         txtSyncProgressCount.text = ""
@@ -519,11 +842,10 @@ class YandexSyncFragment : Fragment() {
                         txtSyncProgressCount.text = "${state.completed} / ${state.total} (${state.percent}%)"
                     }
 
-                    // Обновление индивидуального прогресса файла
                     if (state.currentFileName != null) {
                         layoutIndividualProgress.visibility = View.VISIBLE
                         txtCurrentFileName.text = "Файл: ${state.currentFileName}"
-                        
+
                         val filePercent = if (state.currentFileTotalBytes > 0) {
                             ((state.currentFileBytesTransferred * 100) / state.currentFileTotalBytes).toInt()
                         } else {
@@ -531,7 +853,7 @@ class YandexSyncFragment : Fragment() {
                         }
                         progressIndividual.max = 100
                         progressIndividual.progress = filePercent
-                        
+
                         val transferredStr = Formatter.formatFileSize(ctx, state.currentFileBytesTransferred)
                         val totalStr = Formatter.formatFileSize(ctx, state.currentFileTotalBytes)
                         txtIndividualProgressCount.text = "$transferredStr из $totalStr ($filePercent%)"
@@ -539,11 +861,8 @@ class YandexSyncFragment : Fragment() {
                         layoutIndividualProgress.visibility = View.GONE
                     }
 
-                    // Отображение оставшегося времени
                     if (state.remainingTimeSeconds >= 0L) {
-                        val timeStr = if (state.remainingTimeSeconds < 30L) {
-                            "Меньше минуты"
-                        } else if (state.remainingTimeSeconds < 60L) {
+                        val timeStr = if (state.remainingTimeSeconds < 60L) {
                             "Меньше минуты"
                         } else {
                             val mins = state.remainingTimeSeconds / 60
@@ -553,28 +872,28 @@ class YandexSyncFragment : Fragment() {
                         txtRemainingTime.text = "Оставшееся время: $timeStr"
                         txtRemainingTime.visibility = View.VISIBLE
                     } else {
-                        if (state.stage == YandexSyncState.Stage.PROGRESS_SYNC) {
-                            txtRemainingTime.text = "Обмен прогрессом чтения..."
+                        txtRemainingTime.text = if (state.stage == YandexSyncState.Stage.PROGRESS_SYNC) {
+                            "Обмен прогрессом чтения..."
                         } else {
-                            txtRemainingTime.text = "Оставшееся время: Расчёт..."
+                            "Оставшееся время: Расчёт..."
                         }
                         txtRemainingTime.visibility = View.VISIBLE
                     }
 
-                    // Сводная статистика
                     txtSyncStatsDetail.text = "Скачано: ${state.downloadedCount} книг | Загружено: ${state.uploadedCount} книг"
                     txtSyncStatsDetail.visibility = View.VISIBLE
                     btnCancelSync.visibility = View.VISIBLE
                 } else {
-                    // Синхронизация не запущена или только что завершилась
                     if (state.finished) {
-                        // Показываем отчет при завершении
                         if (state.success) {
-                            val syncDialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(ctx)
+                            val targetLabel = state.providerTitle.ifBlank { "облаком" }
+                            val syncDialog = MaterialAlertDialogBuilder(ctx)
                                 .setTitle("Синхронизация завершена")
-                                .setMessage("Синхронизация с Яндекс Диском успешно выполнена!\n\n" +
+                                .setMessage(
+                                    "Синхронизация ($targetLabel) успешно выполнена!\n\n" +
                                         "Скачано новых книг: ${state.downloadedCount}\n" +
-                                        "Загружено книг в облако: ${state.uploadedCount}")
+                                        "Загружено книг: ${state.uploadedCount}"
+                                )
                                 .setPositiveButton("Отлично", null)
                                 .create()
                             syncDialog.applyStarryBackground()
@@ -585,74 +904,74 @@ class YandexSyncFragment : Fragment() {
                                 CustomToast.show(ctx, errorMsg)
                             }
                         }
-                        
-                        // Сбрасываем завершенное состояние, чтобы уведомление не показывалось повторно
                         YandexSyncState.reset()
-                        refreshLastSyncTime()
                     }
 
-                    // Возвращаем стандартный UI
-                    btnSyncNow.text = "Синхронизировать"
                     btnSyncNow.isEnabled = true
                     btnSyncNow.alpha = 1.0f
-
                     btnSyncNow.setOnClickListener {
-                        startSyncWithPermissionsCheck()
+                        val mode = if (selectedProvider == SyncProvider.KARADAV) {
+                            SyncWorker.PROVIDER_KARADAV
+                        } else {
+                            SyncWorker.PROVIDER_YANDEX
+                        }
+                        startSyncWithPermissionsCheck(mode)
                     }
                     btnSelectFolder.isEnabled = true
                     btnSelectLocalFolder.isEnabled = true
+                    btnProviderYandex.isEnabled = true
+                    btnProviderKaraDav.isEnabled = true
                     layoutSyncProgress.visibility = View.GONE
+                    updateUi()
                 }
             }
         }
     }
 
     private fun showDuplicatesResolutionDialog(groups: List<com.nightread.app.data.DuplicateGroup>) {
-        val context = requireContext()
-        
+        val ctx = requireContext()
         duplicatesDialog?.dismiss()
 
-        val container = android.widget.LinearLayout(context).apply {
-            orientation = android.widget.LinearLayout.VERTICAL
+        val container = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
             val padding = (16 * resources.displayMetrics.density).toInt()
             setPadding(padding, padding, padding, padding)
         }
 
-        val scrollView = androidx.core.widget.NestedScrollView(context).apply {
+        val scrollView = NestedScrollView(ctx).apply {
             addView(container)
         }
 
-        val checkedPaths = mutableMapOf<String, android.widget.CheckBox>()
+        val checkedPaths = mutableMapOf<String, CheckBox>()
 
         for (group in groups) {
-            val groupHeader = android.widget.TextView(context).apply {
+            val groupHeader = TextView(ctx).apply {
                 text = "Книга: ${group.title}"
                 textSize = 16f
                 setTypeface(null, android.graphics.Typeface.BOLD)
-                setTextColor(resources.getColor(R.color.accent, null))
+                setTextColor(ContextCompat.getColor(ctx, R.color.accent))
                 val topMargin = (12 * resources.displayMetrics.density).toInt()
                 val bottomMargin = (4 * resources.displayMetrics.density).toInt()
                 setPadding(0, topMargin, 0, bottomMargin)
             }
             container.addView(groupHeader)
 
-            val shaText = android.widget.TextView(context).apply {
+            val shaText = TextView(ctx).apply {
                 text = "SHA-1: ${group.sha1.take(10)}..."
                 textSize = 12f
-                setTextColor(resources.getColor(R.color.text_sync_secondary, null))
+                setTextColor(ContextCompat.getColor(ctx, R.color.text_sync_secondary))
                 setPadding(0, 0, 0, (4 * resources.displayMetrics.density).toInt())
             }
             container.addView(shaText)
 
             for (file in group.files) {
-                val checkBox = android.widget.CheckBox(context).apply {
-                    val sizeStr = android.text.format.Formatter.formatFileSize(context, file.size)
+                val checkBox = CheckBox(ctx).apply {
+                    val sizeStr = Formatter.formatFileSize(ctx, file.size)
                     val label = if (file.isRecommended) " [Основной]" else " [Дубликат]"
-                    val fileName = java.io.File(file.filePath).name
+                    val fileName = File(file.filePath).name
                     text = "$fileName ($sizeStr)$label"
-                    isChecked = !file.isRecommended // по умолчанию все дубликаты, кроме основного, отмечены
-                    setTextColor(resources.getColor(R.color.text_sync_primary, null))
-                    
+                    isChecked = !file.isRecommended
+                    setTextColor(ContextCompat.getColor(ctx, R.color.text_sync_primary))
                     if (file.isRecommended) {
                         setTypeface(null, android.graphics.Typeface.ITALIC)
                     }
@@ -662,22 +981,22 @@ class YandexSyncFragment : Fragment() {
             }
         }
 
-        val d = com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
+        val d = MaterialAlertDialogBuilder(ctx)
             .setTitle("Обнаружены дубликаты книг")
             .setView(scrollView)
             .setCancelable(false)
             .setPositiveButton("Удалить выбранные") { _, _ ->
                 val pathsToDelete = checkedPaths.filter { it.value.isChecked }.keys.toList()
-                com.nightread.app.data.YandexSyncState.duplicateResolution?.complete(pathsToDelete)
+                YandexSyncState.duplicateResolution?.complete(pathsToDelete)
                 duplicatesDialogShowing = false
             }
             .setNegativeButton("Отмена") { dialog, _ ->
-                com.nightread.app.data.YandexSyncState.duplicateResolution?.complete(emptyList())
+                YandexSyncState.duplicateResolution?.complete(emptyList())
                 duplicatesDialogShowing = false
                 dialog.dismiss()
             }
             .setOnCancelListener {
-                com.nightread.app.data.YandexSyncState.duplicateResolution?.complete(emptyList())
+                YandexSyncState.duplicateResolution?.complete(emptyList())
                 duplicatesDialogShowing = false
             }
             .create()
@@ -690,61 +1009,140 @@ class YandexSyncFragment : Fragment() {
         super.onDestroyView()
         duplicatesDialog?.dismiss()
         duplicatesDialog = null
+        activeDialog?.dismiss()
+        activeDialog = null
     }
 
-    private fun showFolderSelectionDialog() {
-        val context = requireContext()
-        val syncManager = YandexSyncManager(context)
-        if (!syncManager.hasInternetConnection()) {
-            CustomToast.show(context, "Отсутствует подключение к интернету")
+    private fun showYandexFolderSelectionDialog() {
+        val ctx = requireContext()
+        if (!SyncNetworkChecker(ctx).isConnected()) {
+            CustomToast.show(ctx, "Отсутствует подключение к интернету")
             return
         }
 
         lifecycleScope.launch {
-            val pd = android.app.ProgressDialog(context)
-            pd.setMessage("Загрузка папок...")
-            pd.setCancelable(false)
-            pd.show()
-            pd.applyStarryBackground()
-            
+            val pd = android.app.ProgressDialog(ctx).apply {
+                setMessage("Загрузка папок...")
+                setCancelable(false)
+                show()
+                applyStarryBackground()
+            }
+
             val folders = withContext(Dispatchers.IO) {
-                YandexDiskManager.getFolders(context, "/")
+                YandexDiskManager.getFolders(ctx, "/")
             }
             pd.dismiss()
-            
+            if (!isAdded) return@launch
+
             val folderNames = folders.map { it.name }.toMutableList()
-            folderNames.add(0, "/") // Корневая папка
-            
-            val builder = com.google.android.material.dialog.MaterialAlertDialogBuilder(context)
-            builder.setTitle("Выберите папку на диске")
-            builder.setItems(folderNames.toTypedArray()) { _, which ->
-                val selectedPath = if (which == 0) "/" else folders[which - 1].path ?: "/Books"
-                YandexDiskManager.setSyncFolder(context, selectedPath)
-                updateUi()
-            }
-            builder.setNegativeButton("Отмена", null)
-            val d = builder.create()
+            folderNames.add(0, "/")
+
+            activeDialog?.dismiss()
+            val d = MaterialAlertDialogBuilder(ctx)
+                .setTitle("Выберите папку на Яндекс Диске")
+                .setItems(folderNames.toTypedArray()) { _, which ->
+                    val selectedPath = if (which == 0) "/" else folders[which - 1].path
+                    YandexDiskManager.setSyncFolder(ctx, selectedPath)
+                    updateUi()
+                }
+                .setNegativeButton("Отмена", null)
+                .create()
             d.applyStarryBackground()
             d.show()
+            activeDialog = d
         }
+    }
+
+    private fun showKaraDavFolderDialog() {
+        val ctx = requireContext()
+        if (!SyncNetworkChecker(ctx).isLocalOrInternetConnected()) {
+            CustomToast.show(ctx, "Нет подключения к домашней сети (Wi-Fi / LAN)")
+            return
+        }
+
+        lifecycleScope.launch {
+            val pd = android.app.ProgressDialog(ctx).apply {
+                setMessage("Чтение папок KaraDAV...")
+                setCancelable(false)
+                show()
+                applyStarryBackground()
+            }
+
+            val folders = withContext(Dispatchers.IO) {
+                KaraDavSyncBackend(ctx).listFolders(ctx, "/")
+            }
+            pd.dismiss()
+            if (!isAdded) return@launch
+
+            val folderPaths = folders.map { it.path }.toMutableList()
+            if (!folderPaths.contains("/")) folderPaths.add(0, "/")
+
+            val labels = folderPaths.toTypedArray()
+
+            activeDialog?.dismiss()
+            val d = MaterialAlertDialogBuilder(ctx)
+                .setTitle("Папка на сервере KaraDAV")
+                .setItems(labels) { _, which ->
+                    KaraDavManager.setSyncFolder(ctx, folderPaths[which])
+                    updateUi()
+                }
+                .setNeutralButton("Указать путь вручную") { _, _ ->
+                    showManualKaraDavFolderInputDialog()
+                }
+                .setNegativeButton("Отмена", null)
+                .create()
+            d.applyStarryBackground()
+            d.show()
+            activeDialog = d
+        }
+    }
+
+    private fun showManualKaraDavFolderInputDialog() {
+        val ctx = requireContext()
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val input = EditText(ctx).apply {
+            setText(KaraDavManager.getSyncFolder(ctx))
+            hint = "/Books"
+            setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
+            setSingleLine(true)
+        }
+        val wrapper = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, pad / 2)
+            addView(input)
+        }
+        activeDialog?.dismiss()
+        val d = MaterialAlertDialogBuilder(ctx)
+            .setTitle("Путь к папке на KaraDAV")
+            .setView(wrapper)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val raw = input.text.toString().trim().ifEmpty { "/Books" }
+                KaraDavManager.setSyncFolder(ctx, raw)
+                updateUi()
+            }
+            .setNegativeButton("Отмена", null)
+            .create()
+        d.applyStarryBackground()
+        d.show()
+        activeDialog = d
     }
 
     private fun updateLocalFolderDisplay() {
         if (!isAdded) return
         val ctx = context ?: return
-        val displayName = com.nightread.app.data.SyncSettingsManager.getDownloadFolderDisplayName(ctx)
+        val displayName = SyncSettingsManager.getDownloadFolderDisplayName(ctx)
         txtLocalDownloadFolder.text = displayName
-        
-        // Проверка доступности выбранной папки
-        if (com.nightread.app.data.SyncSettingsManager.getDownloadFolderUri(ctx) != null) {
-            if (!com.nightread.app.data.SyncSettingsManager.isFolderAccessible(ctx)) {
-                txtLocalDownloadFolder.setTextColor(0xFFFF4D4D.toInt()) // Red warning color
+
+        if (SyncSettingsManager.getDownloadFolderUri(ctx) != null) {
+            if (!SyncSettingsManager.isFolderAccessible(ctx)) {
+                txtLocalDownloadFolder.setTextColor(0xFFFF4D4D.toInt())
                 CustomToast.show(ctx, "Выбранная папка недоступна. Выберите папку заново.")
             } else {
-                txtLocalDownloadFolder.setTextColor(resources.getColor(R.color.text_primary, null))
+                txtLocalDownloadFolder.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
             }
         } else {
-            txtLocalDownloadFolder.setTextColor(resources.getColor(R.color.text_primary, null))
+            txtLocalDownloadFolder.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
         }
     }
 }

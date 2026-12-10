@@ -690,7 +690,9 @@ fun ReaderComposeScreen(
                             .putInt("book_char_offset_$sha1", effectiveOffset)
                             .putLong("book_last_timestamp_$sha1", now)
                             .apply()
-                        if (com.nightread.app.data.YandexDiskManager.isAuthorized(context)) {
+                        if (com.nightread.app.data.YandexDiskManager.isAuthorized(context) ||
+                            com.nightread.app.data.KaraDavManager.isConfigured(context)
+                        ) {
                             com.nightread.app.service.ProgressSyncWorker.scheduleProgressSync(
                                 context.applicationContext,
                                 sha1,

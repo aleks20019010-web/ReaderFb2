@@ -2,10 +2,10 @@ package com.nightread.app.service
 
 import android.content.Context
 import android.util.Log
+import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
-import androidx.core.app.NotificationCompat
 import com.nightread.app.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -13,99 +13,120 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 
 /**
- * WorkManager для фоновой синхронизации с Яндекс Диском.
- * Позволяет выполнять надежную и независимую фоновую операцию с использованием ForegroundInfo.
+ * WorkManager для фоновой синхронизации с Яндекс Диском и/или KaraDAV.
  */
 class SyncWorker(
     context: Context,
     workerParams: WorkerParameters
 ) : CoroutineWorker(context, workerParams) {
 
+    companion object {
+        const val KEY_SYNC_PROVIDER = "SYNC_PROVIDER"
+        const val PROVIDER_YANDEX = "YANDEX_DISK"
+        const val PROVIDER_KARADAV = "KARADAV"
+        const val PROVIDER_ALL = "ALL"
+        private const val TAG = "SYNC_WORKER"
+    }
+
     private fun createNotificationChannel(context: Context) {
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
             try {
                 val name = "Синхронизация"
-                val descriptionText = "Уведомления о процессе синхронизации с Яндекс Диском"
+                val descriptionText = "Уведомления о процессе синхронизации книг"
                 val importance = android.app.NotificationManager.IMPORTANCE_LOW
                 val channel = android.app.NotificationChannel("yandex_sync_channel", name, importance).apply {
                     description = descriptionText
                 }
                 val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
                 notificationManager.createNotificationChannel(channel)
-                Log.d("SYNC_WORKER", "Notification channel 'yandex_sync_channel' successfully created/verified.")
             } catch (e: Exception) {
-                Log.e("SYNC_WORKER", "Failed to create notification channel", e)
+                Log.e(TAG, "Failed to create notification channel", e)
             }
         }
     }
 
+    private fun resolveBackends(context: Context, mode: String): List<SyncBackend> {
+        return when (mode) {
+            PROVIDER_YANDEX -> listOf(YandexSyncBackend(context)).filter { it.isConfigured(context) }
+            PROVIDER_KARADAV -> listOf(KaraDavSyncBackend(context)).filter { it.isConfigured(context) }
+            else -> SyncBackendFactory.getConfiguredBackends(context)
+        }
+    }
+
     override suspend fun doWork(): Result {
-        Log.d("SYNC_WORKER", "SyncWorker: Начало выполнения фоновой синхронизации")
+        Log.d(TAG, "SyncWorker: Начало выполнения фоновой синхронизации")
         val context = applicationContext
-        
+        val providerMode = inputData.getString(KEY_SYNC_PROVIDER) ?: PROVIDER_ALL
+
         val isAuto = inputData.getBoolean("is_auto", false)
         if (isAuto) {
-            // 1. Проверяем, идет ли уже ручная синхронизация
             val workManager = androidx.work.WorkManager.getInstance(context)
             val manualWorkInfos = try {
                 workManager.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 emptyList()
             }
             val isManualRunning = manualWorkInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING }
-            if (isManualRunning || com.nightread.app.data.SyncSettingsManager.isSyncing(context)) {
-                Log.d("SYNC_WORKER", "SyncWorker: Ручная синхронизация уже выполняется, пропускаем авто-синхронизацию")
+            if (isManualRunning || SyncSettingsManager.isSyncing(context)) {
+                Log.d(TAG, "SyncWorker: Ручная синхронизация уже выполняется, пропускаем")
                 return Result.success()
             }
 
-            // 2. Проверяем наличие книг в базе данных
-            val db = com.nightread.app.data.AppDatabase.getDatabase(context)
-            val bookDao = db.bookDao()
+            val db = AppDatabase.getDatabase(context)
             val hasBooks = try {
-                bookDao.getAllSha1s().isNotEmpty()
-            } catch (e: Exception) {
+                db.bookDao().getAllSha1s().isNotEmpty()
+            } catch (_: Exception) {
                 false
             }
             if (!hasBooks) {
-                Log.d("SYNC_WORKER", "SyncWorker: В базе данных нет книг, пропускаем авто-синхронизацию")
+                Log.d(TAG, "SyncWorker: В базе данных нет книг, пропускаем авто-синхронизацию")
                 return Result.success()
             }
         }
 
-        // Предварительная проверка токена
-        val token = com.nightread.app.data.YandexDiskManager.getToken(context)
-        if (token.isNullOrBlank()) {
-            Log.e("SYNC_WORKER", "SyncWorker: Токен отсутствует, авторизуйтесь в приложении")
+        val backends = resolveBackends(context, providerMode)
+        if (backends.isEmpty()) {
+            val err = when (providerMode) {
+                PROVIDER_KARADAV -> "Ошибка: Настройте подключение к KaraDAV"
+                PROVIDER_YANDEX -> "Ошибка: Авторизуйтесь на Яндекс Диске"
+                else -> "Нет настроенных источников синхронизации"
+            }
+            Log.e(TAG, "SyncWorker: $err")
             YandexSyncState.update {
                 it.copy(
                     isRunning = false,
                     stage = YandexSyncState.Stage.ERROR,
-                    statusText = "Ошибка: Авторизуйтесь на Яндекс Диске",
+                    statusText = err,
                     finished = true,
                     success = false,
-                    error = "Ошибка: Авторизуйтесь на Яндекс Диске"
+                    error = err
                 )
             }
             return Result.failure()
         }
 
-        // Предварительная проверка сети
-        val networkChecker = SyncNetworkChecker(context)
-        if (!networkChecker.isConnected()) {
-            Log.e("SYNC_WORKER", "SyncWorker: Нет интернета, синхронизация прервана")
+        val reachableBackends = backends.filter { it.hasNetworkConnection(context) }
+        if (reachableBackends.isEmpty()) {
+            val err = if (backends.size == 1 && backends.first().provider == SyncProvider.KARADAV) {
+                "Нет подключения к домашней сети (Wi-Fi / LAN)"
+            } else {
+                "Отсутствует подключение к сети"
+            }
+            Log.e(TAG, "SyncWorker: $err")
             YandexSyncState.update {
                 it.copy(
                     isRunning = false,
                     stage = YandexSyncState.Stage.ERROR,
-                    statusText = "Отсутствует подключение к интернету",
+                    statusText = err,
                     finished = true,
                     success = false,
-                    error = "Отсутствует подключение к интернету"
+                    error = err
                 )
             }
             return Result.failure()
         }
 
+        val combinedTitle = backends.joinToString(" и ") { it.displayName }
         val fileManager = SyncFileManager(context)
         val stateRepo = SyncStateRepository(context)
 
@@ -115,54 +136,90 @@ class SyncWorker(
                 it.copy(
                     isRunning = true,
                     stage = YandexSyncState.Stage.PREPARING,
-                    statusText = "Подготовка к синхронизации...",
+                    statusText = "Подготовка к синхронизации ($combinedTitle)...",
                     finished = false,
-                    error = null
+                    error = null,
+                    providerTitle = combinedTitle
                 )
             }
-            
-            // Убедиться, что канал уведомлений создаётся до показа уведомления
-            createNotificationChannel(context)
 
+            createNotificationChannel(context)
             try {
                 setForeground(getForegroundInfo())
             } catch (e: Throwable) {
-                Log.w("SYNC_WORKER", "Не удалось запустить foreground режим для WorkManager (продолжаем в фоне)", e)
+                Log.w(TAG, "Не удалось запустить foreground режим для WorkManager", e)
             }
 
             return withContext(Dispatchers.IO) {
                 var progressTracker: SyncProgressTracker? = null
                 try {
-                    com.nightread.app.data.SyncSettingsManager.setSyncing(context, true)
+                    SyncSettingsManager.setSyncing(context, true)
 
                     val cloudService = CloudFileService(context)
                     val sha1Extractor = Sha1Extractor()
                     val db = AppDatabase.getDatabase(context)
                     val cacheManager = SyncCacheManager(db.cloudFileDao())
-                    progressTracker = SyncProgressTracker(context)
 
-                    val orch = SyncOrchestrator(
-                        context,
-                        cloudService,
-                        sha1Extractor,
-                        cacheManager,
-                        progressTracker
-                    )
-
+                    var totalUploaded = 0
+                    var totalDownloaded = 0
                     val job = coroutineContext[Job]
-                    job?.invokeOnCompletion {
-                        if (job.isCancelled) {
-                            orch.isCancelled = true
-                            SyncCancellationManager.setCancelled(true)
-                            Log.d("SYNC_WORKER", "SyncWorker coroutine job was cancelled, cancelling orchestrator.")
+
+                    val isMulti = reachableBackends.size > 1
+                    for ((index, backend) in reachableBackends.withIndex()) {
+                        progressTracker?.stop()
+                        val tracker = SyncProgressTracker(context, backend.displayName)
+                        progressTracker = tracker
+
+                        val orch = SyncOrchestrator(
+                            context = context,
+                            cloudService = cloudService,
+                            sha1Extractor = sha1Extractor,
+                            cacheManager = cacheManager,
+                            progressTracker = tracker,
+                            backend = backend
+                        )
+
+                        job?.invokeOnCompletion {
+                            if (job.isCancelled) {
+                                orch.isCancelled = true
+                                SyncCancellationManager.setCancelled(true)
+                            }
+                        }
+
+                        val isLast = index == reachableBackends.lastIndex
+                        val stats = orch.syncInternal(
+                            finalizeUiState = !isMulti || isLast,
+                            priorUploaded = totalUploaded,
+                            priorDownloaded = totalDownloaded
+                        )
+                        totalUploaded = stats.uploadedCount
+                        totalDownloaded = stats.downloadedCount
+
+                        if (orch.isCancelled) break
+                    }
+
+                    if (isMulti && !SyncCancellationManager.isCancelled()) {
+                        val finishMsg = "Синхронизация завершена! Загружено: $totalUploaded, скачано: $totalDownloaded"
+                        progressTracker?.finishStage("Завершено", finishMsg)
+                        progressTracker?.showFinalNotification("Синхронизация завершена", finishMsg, true)
+                        YandexSyncState.update {
+                            it.copy(
+                                isRunning = false,
+                                stage = YandexSyncState.Stage.COMPLETED,
+                                statusText = finishMsg,
+                                finished = true,
+                                success = true,
+                                downloadedCount = totalDownloaded,
+                                uploadedCount = totalUploaded,
+                                providerTitle = combinedTitle
+                            )
                         }
                     }
 
-                    orch.sync()
                     stateRepo.updateState(false, "COMPLETED", 100)
                     Result.success()
                 } catch (e: CancellationException) {
-                    Log.d("SYNC_WORKER", "SyncWorker cancelled", e)
+                    Log.d(TAG, "SyncWorker cancelled", e)
                     stateRepo.updateState(false, "CANCELLED", 0)
                     YandexSyncState.update {
                         it.copy(
@@ -192,7 +249,7 @@ class SyncWorker(
                     Result.failure()
                 } finally {
                     progressTracker?.stop()
-                    com.nightread.app.data.SyncSettingsManager.setSyncing(context, false)
+                    SyncSettingsManager.setSyncing(context, false)
                     SyncCancellationManager.reset()
                     fileManager.cleanup()
                 }
@@ -211,9 +268,9 @@ class SyncWorker(
                 )
             }
             try {
-                com.nightread.app.data.SyncSettingsManager.setSyncing(context, false)
+                SyncSettingsManager.setSyncing(context, false)
             } catch (ex: Throwable) {
-                Log.e("SYNC_WORKER", "Failed to reset syncing flag on fatal error", ex)
+                Log.e(TAG, "Failed to reset syncing flag on fatal error", ex)
             }
             return Result.failure()
         }
@@ -224,14 +281,14 @@ class SyncWorker(
         createNotificationChannel(context)
 
         val notification = NotificationCompat.Builder(context, "yandex_sync_channel")
-            .setContentTitle("Синхронизация с Яндекс Диском")
+            .setContentTitle("Синхронизация книг")
             .setContentText("Запуск фоновой синхронизации...")
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setProgress(100, 0, true)
             .build()
-            
+
         return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             ForegroundInfo(2002, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {

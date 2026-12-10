@@ -612,7 +612,7 @@ object YandexDiskManager {
         val authHeader = "OAuth $token"
         try {
             val database = AppDatabase.getDatabase(context)
-            val books = database.bookDao().getAllBooksSync()
+            val books = database.bookDao().getBooksWithProgressSync()
             val mergedMap = LinkedHashMap<String, BookProgressPayload>(existingCloudProgress)
             for (book in books) {
                 if (!BookReadingStatus.hasStartedReading(book)) continue
@@ -674,11 +674,9 @@ object YandexDiskManager {
         try {
             pushSyncManifestToCloud(context)
             val database = AppDatabase.getDatabase(context)
-            val books = database.bookDao().getAllBooksSync()
+            val books = database.bookDao().getStartedBookOffsets()
             for (book in books) {
-                if (book.currentProgressChar > 0 || book.currentPageIndex > 0) {
-                    pushProgressToCloud(context, book.sha1, book.currentProgressChar)
-                }
+                pushProgressToCloud(context, book.sha1, book.currentProgressChar)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to push all progress to cloud", e)

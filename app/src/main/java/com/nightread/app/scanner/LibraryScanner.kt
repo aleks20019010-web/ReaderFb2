@@ -368,12 +368,12 @@ class LibraryScanner(
      */
     suspend fun quickCleanupInvalidEntries(): Int = withContext(Dispatchers.IO) {
         try {
-            val allBooks = try { bookDao.getAllBooksSync() } catch (_: Throwable) { emptyList() }
+            val allBooks = try { bookDao.getBooksForMaintenance() } catch (_: Throwable) { emptyList() }
             if (allBooks.isEmpty()) return@withContext 0
 
             val invalidSha1s = mutableListOf<String>()
             for (book in allBooks) {
-                if (isInvalidLibraryEntry(book)) {
+                if (isInvalidLibraryEntry(book.filePath, book.fileSize, book.title, book.author)) {
                     invalidSha1s.add(book.sha1)
                 }
             }
@@ -448,24 +448,32 @@ class LibraryScanner(
                 }
             }
 
-            if (survivorsToUpdate.isNotEmpty()) {
-                for (updated in survivorsToUpdate.values) {
-                    try {
-                        bookDao.updateBook(updated)
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "Failed updating deduplicated survivor ${updated.sha1}", e)
+            if (survivorsToUpdate.isNotEmpty() || duplicateSha1sToDelete.isNotEmpty()) {
+                try {
+                    bookDao.applyDeduplicationBatch(
+                        survivorsToUpdate = survivorsToUpdate.values.toList(),
+                        duplicateSha1sToDelete = duplicateSha1sToDelete
+                    )
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Failed applying deduplication batch, falling back to individual ops", e)
+                    for (updated in survivorsToUpdate.values) {
+                        try {
+                            bookDao.updateBook(updated)
+                        } catch (inner: Throwable) {
+                            Log.w(TAG, "Failed updating deduplicated survivor ${updated.sha1}", inner)
+                        }
+                    }
+                    duplicateSha1sToDelete.chunked(200).forEach { chunk ->
+                        try {
+                            bookDao.deleteBooksBySha1s(chunk)
+                        } catch (inner: Throwable) {
+                            Log.w(TAG, "Failed deleting duplicate DB entries", inner)
+                        }
                     }
                 }
             }
 
             if (duplicateSha1sToDelete.isNotEmpty()) {
-                duplicateSha1sToDelete.chunked(200).forEach { chunk ->
-                    try {
-                        bookDao.deleteBooksBySha1s(chunk)
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "Failed deleting duplicate DB entries", e)
-                    }
-                }
                 if (skippedFileSignatures.isNotEmpty()) {
                     scanPrefs.addDuplicateSkippedEntries(skippedFileSignatures)
                 }
@@ -479,8 +487,12 @@ class LibraryScanner(
         }
     }
 
-    private fun isInvalidLibraryEntry(book: BookEntity): Boolean {
-        val path = book.filePath
+    private fun isInvalidLibraryEntry(
+        path: String?,
+        fileSize: Long,
+        title: String,
+        author: String?
+    ): Boolean {
         val lowerPath = path?.lowercase()?.trim() ?: ""
         if (lowerPath.isEmpty()) return false
 
@@ -507,10 +519,10 @@ class LibraryScanner(
             }
             // If file is missing or unreadable, still remove obvious previously-imported non-book zips
             val fileName = file.name
-            if (!com.nightread.app.data.BookFormatHelper.isCloudBookCandidate(fileName, book.fileSize)) {
+            if (!com.nightread.app.data.BookFormatHelper.isCloudBookCandidate(fileName, fileSize)) {
                 return true
             }
-            if (book.title.trim().lowercase().endsWith(".zip") && BookDeduplicator.isUnknownAuthor(book.author)) {
+            if (title.trim().lowercase().endsWith(".zip") && BookDeduplicator.isUnknownAuthor(author)) {
                 return true
             }
             return false
@@ -529,19 +541,19 @@ class LibraryScanner(
         try {
             deduplicateExistingLibrary()
             val allBooks = withContext(Dispatchers.IO) {
-                try { bookDao.getAllBooksSync() } catch (_: Throwable) { emptyList() }
+                try { bookDao.getBooksForMaintenance() } catch (_: Throwable) { emptyList() }
             }
             if (allBooks.isEmpty()) return 0
 
             val checkedNoCover = scanPrefs.getCheckedNoCoverSha1s()
             val invalidSha1s = mutableListOf<String>()
-            val booksNeedingCovers = mutableListOf<BookEntity>()
+            val booksNeedingCovers = mutableListOf<com.nightread.app.data.BookMaintenanceRow>()
 
             for (book in allBooks) {
                 if (!_isScanning.get()) break
                 val path = book.filePath
 
-                if (isInvalidLibraryEntry(book)) {
+                if (isInvalidLibraryEntry(book.filePath, book.fileSize, book.title, book.author)) {
                     invalidSha1s.add(book.sha1)
                     continue
                 }

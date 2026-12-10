@@ -117,6 +117,9 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
             val contentResolver = appContext.contentResolver
             val booksDir = File(appContext.filesDir, "books").apply { if (!exists()) mkdirs() }
             val scanner = LibraryScanner.getInstance(appContext, bookDao)
+            val dedupIndex = com.nightread.app.data.BookDeduplicationIndex(
+                try { bookDao.getAllBooksSync() } catch (_: Throwable) { emptyList() }
+            )
 
             for (uri in uris) {
                 var tempFile: File? = null
@@ -175,8 +178,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                         title = bookTitle,
                         filePath = displayName
                     )
-                    val existingBooks = try { bookDao.getAllBooksSync() } catch (_: Throwable) { emptyList() }
-                    val duplicateMatch = BookDeduplicator.findDuplicate(candidateBook, existingBooks)
+                    val duplicateMatch = dedupIndex.findDuplicate(candidateBook)
                     if (duplicateMatch != null) {
                         val existingPath = duplicateMatch.existing.filePath
                         val existingFileExists = !existingPath.isNullOrBlank() && File(existingPath).exists()
@@ -187,6 +189,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                             )
                             if (merged != duplicateMatch.existing) {
                                 bookDao.updateBook(merged)
+                                dedupIndex.addOrUpdate(merged)
                             }
                             tempFile.delete()
                             tempFile = null
@@ -208,8 +211,14 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                         filePath = permanentFile.absolutePath,
                         title = bookTitle
                     )
-                    val added = bookDao.importOrUpdateBookReturningIsNew(finalBook)
-                    if (added || duplicateMatch != null) {
+                    if (duplicateMatch != null) {
+                        val merged = BookDeduplicator.mergeDuplicate(duplicateMatch.existing, finalBook)
+                        bookDao.updateBook(merged)
+                        dedupIndex.addOrUpdate(merged)
+                        successCount++
+                    } else {
+                        bookDao.insertBook(finalBook)
+                        dedupIndex.addOrUpdate(finalBook)
                         successCount++
                     }
                 } catch (e: CancellationException) {

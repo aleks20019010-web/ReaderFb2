@@ -108,6 +108,23 @@ object DatabaseMigrations {
             } catch (e: Exception) {}
         }
     }
+
+    private val MIGRATION_16_17 = object : Migration(16, 17) {
+        override fun migrate(database: SupportSQLiteDatabase) {
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_books_lastReadTime` ON `books` (`lastReadTime`)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_books_dateAdded` ON `books` (`dateAdded`)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_books_author_title` ON `books` (`author`, `title`)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_books_series_seriesIndex` ON `books` (`series`, `seriesIndex`)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_books_isFavorite` ON `books` (`isFavorite`)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_books_isWantToRead` ON `books` (`isWantToRead`)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_books_isNew` ON `books` (`isNew`)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_books_filePath` ON `books` (`filePath`)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_books_title` ON `books` (`title`)")
+
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_notes_bookId_charOffset` ON `notes` (`bookId`, `charOffset`)")
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_notes_timestamp` ON `notes` (`timestamp`)")
+        }
+    }
     
     fun getAllMigrations(): Array<Migration> {
         return arrayOf(
@@ -119,7 +136,8 @@ object DatabaseMigrations {
             MIGRATION_6_7,
             MIGRATION_7_8,
             MIGRATION_8_9,
-            MIGRATION_15_16
+            MIGRATION_15_16,
+            MIGRATION_16_17
         )
     }
 }

@@ -15,9 +15,11 @@ object SyncErrorHandler {
 
     fun getUserFriendlyMessage(e: Throwable): String {
         return when (e) {
-            is java.net.UnknownHostException -> "Нет соединения с интернетом"
+            is java.net.ConnectException -> "Не удалось подключиться к серверу. Проверьте адрес, порт и запущен ли KaraDAV на ПК"
+            is javax.net.ssl.SSLException -> "Ошибка SSL-сертификата. Включите «Самоподписанный HTTPS» в настройках KaraDAV"
+            is java.net.UnknownHostException -> "Сервер не найден. Проверьте сеть или адрес сервера"
             is java.net.SocketTimeoutException -> "Время ожидания сервера истекло"
-            else -> "Ошибка синхронизации: ${e.localizedMessage}"
+            else -> e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Ошибка синхронизации"
         }
     }
 }
