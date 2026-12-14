@@ -351,6 +351,28 @@ class YandexSyncFragment : Fragment() {
                 if (SyncSettingsManager.isSyncing(ctx) || YandexSyncState.state.value.isRunning) {
                     return@launch
                 }
+                val isWorkerActive = try {
+                    val wm = androidx.work.WorkManager.getInstance(ctx)
+                    val manualInfos = wm.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
+                    val yandexAutoInfos = wm.getWorkInfosForUniqueWork("YandexAutoSyncWork").get()
+                    val karaDavAutoInfos = wm.getWorkInfosForUniqueWork("KaraDavAutoSyncWork").get()
+                    manualInfos.any {
+                        it.state == androidx.work.WorkInfo.State.RUNNING ||
+                            it.state == androidx.work.WorkInfo.State.ENQUEUED
+                    } || yandexAutoInfos.any {
+                        it.state == androidx.work.WorkInfo.State.RUNNING
+                    } || karaDavAutoInfos.any {
+                        it.state == androidx.work.WorkInfo.State.RUNNING
+                    }
+                } catch (_: Exception) {
+                    false
+                }
+                if (isWorkerActive) {
+                    return@launch
+                }
+                if (SyncCancellationManager.isCancelled()) {
+                    SyncCancellationManager.reset()
+                }
                 val activeBackend = SyncBackendFactory.create(ctx, selectedProvider)
                 if (activeBackend.isConfigured(ctx)) {
                     CloudProgressSyncHelper.downloadProgressFromBackend(ctx, activeBackend)
@@ -453,11 +475,20 @@ class YandexSyncFragment : Fragment() {
             btnConnect.visibility = View.GONE
             btnDisconnect.visibility = View.VISIBLE
             layoutStorage.visibility = View.VISIBLE
+            txtUsername.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+            txtStorage.visibility = View.VISIBLE
+            progressStorage.visibility = View.VISIBLE
 
-            lifecycleScope.launch {
+            viewLifecycleOwner.lifecycleScope.launch {
                 try {
                     val info = YandexDiskManager.getDiskInfo(ctx)
                     if (!isAdded) return@launch
+                    statusValue.text = getString(R.string.sync_status_connected)
+                    statusValue.setTextColor(Color.parseColor("#E5C07B"))
+                    txtUsername.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
+                    txtStorage.visibility = View.VISIBLE
+                    progressStorage.visibility = View.VISIBLE
+
                     val userName = info.user?.displayName ?: info.user?.login ?: getString(R.string.unknown_title)
                     txtUsername.text = getString(R.string.sync_user_prefix, userName)
 
@@ -471,8 +502,29 @@ class YandexSyncFragment : Fragment() {
                         0
                     }
                     progressStorage.progress = percent
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.e("SYNC_FRAGMENT_ERROR", "Error loading disk info in updateUi", e)
+                    if (!isAdded) return@launch
+                    if (!YandexDiskManager.isAuthorized(ctx)) {
+                        CustomToast.show(ctx, "Сессия Яндекс Диска истекла, войдите заново")
+                        updateUi()
+                        return@launch
+                    }
+                    statusValue.text = "Нет связи"
+                    statusValue.setTextColor(Color.parseColor("#EF5350"))
+                    val friendly = com.nightread.app.data.SyncErrorHandler.getUserFriendlyMessage(e)
+                    val vpnActive = SyncNetworkChecker(ctx).isVpnActive()
+                    val vpnSuffix = if (vpnActive && !friendly.contains("VPN", ignoreCase = true)) {
+                        "\nВозможно, мешает активный VPN."
+                    } else {
+                        ""
+                    }
+                    txtUsername.text = "Ошибка: $friendly$vpnSuffix"
+                    txtUsername.setTextColor(Color.parseColor("#EF5350"))
+                    txtStorage.visibility = View.GONE
+                    progressStorage.visibility = View.GONE
                 }
             }
         } else {
@@ -637,7 +689,7 @@ class YandexSyncFragment : Fragment() {
             txtTestResult.text = "Проверка подключения..."
             btnTest.isEnabled = false
             viewLifecycleOwner.lifecycleScope.launch {
-                val res = KaraDavManager.testConnection(testCfg)
+                val res = KaraDavManager.testConnection(testCfg, ctx)
                 if (!isAdded) return@launch
                 btnTest.isEnabled = true
                 txtTestResult.text = res.message
@@ -692,7 +744,7 @@ class YandexSyncFragment : Fragment() {
         btnKaraDavTest.isEnabled = false
         btnKaraDavTest.text = "Проверка..."
         viewLifecycleOwner.lifecycleScope.launch {
-            val res = KaraDavManager.testConnection(cfg)
+            val res = KaraDavManager.testConnection(cfg, ctx)
             if (!isAdded) return@launch
             btnKaraDavTest.isEnabled = true
             btnKaraDavTest.text = getString(R.string.sync_karadav_btn_test)
@@ -825,20 +877,26 @@ class YandexSyncFragment : Fragment() {
         CustomToast.show(requireContext(), "Запрос на отмену отправлен")
 
         viewLifecycleOwner.lifecycleScope.launch {
-            kotlinx.coroutines.delay(200)
             val stillRunning = withContext(Dispatchers.IO) {
-                try {
-                    val manualInfos = wm.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
-                    val yandexAutoInfos = wm.getWorkInfosForUniqueWork("YandexAutoSyncWork").get()
-                    val karaDavAutoInfos = wm.getWorkInfosForUniqueWork("KaraDavAutoSyncWork").get()
-                    manualInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING || it.state == androidx.work.WorkInfo.State.ENQUEUED } ||
-                        yandexAutoInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING } ||
-                        karaDavAutoInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING }
-                } catch (_: Exception) {
-                    false
+                var active = true
+                repeat(10) {
+                    kotlinx.coroutines.delay(250)
+                    active = try {
+                        val manualInfos = wm.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
+                        val yandexAutoInfos = wm.getWorkInfosForUniqueWork("YandexAutoSyncWork").get()
+                        val karaDavAutoInfos = wm.getWorkInfosForUniqueWork("KaraDavAutoSyncWork").get()
+                        manualInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING || it.state == androidx.work.WorkInfo.State.ENQUEUED } ||
+                            yandexAutoInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING } ||
+                            karaDavAutoInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING }
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!active) return@withContext false
                 }
+                active
             }
-            if (!stillRunning && YandexSyncState.state.value.isRunning) {
+            if (!isAdded) return@launch
+            if (!stillRunning && (YandexSyncState.state.value.isRunning || SyncSettingsManager.isSyncing(ctx))) {
                 SyncSettingsManager.setSyncing(ctx, false)
                 SyncCancellationManager.reset()
                 YandexSyncState.update {

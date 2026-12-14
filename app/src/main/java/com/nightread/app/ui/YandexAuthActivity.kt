@@ -36,13 +36,20 @@ class YandexAuthActivity : BaseActivity() {
                         CustomToast.show(this, "Проверка подключения к Яндекс Диску...")
                         
                         lifecycleScope.launch {
-                            val success = YandexDiskManager.connect(this@YandexAuthActivity, tokenValue)
+                            val (success, errorMsg) = YandexDiskManager.connectWithError(this@YandexAuthActivity, tokenValue)
                             if (success) {
                                 CustomToast.show(this@YandexAuthActivity, "Успешная авторизация в Яндекс Диске")
                                 setResult(RESULT_OK)
                             } else {
-                                Log.e("AUTH_ERROR", "Yandex Disk verification check failed. Token was invalid or network error.")
-                                CustomToast.show(this@YandexAuthActivity, "Ошибка авторизации: недействительный токен или нет сети")
+                                Log.e("AUTH_ERROR", "Yandex Disk verification check failed: $errorMsg")
+                                val vpnActive = com.nightread.app.data.SyncNetworkChecker(this@YandexAuthActivity).isVpnActive()
+                                val vpnNote = if (vpnActive && errorMsg?.contains("VPN", ignoreCase = true) != true) {
+                                    " (проверьте VPN)"
+                                } else {
+                                    ""
+                                }
+                                val displayMsg = errorMsg ?: "недействительный токен или нет сети"
+                                CustomToast.show(this@YandexAuthActivity, "Ошибка авторизации: $displayMsg$vpnNote")
                                 setResult(RESULT_CANCELED)
                             }
                             finish()

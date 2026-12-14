@@ -100,11 +100,12 @@ object YandexDiskManager {
         .build()
 
     private val okHttpClient = OkHttpClient.Builder()
-        .connectionPool(okhttp3.ConnectionPool(10, 5, TimeUnit.MINUTES))
+        .connectionPool(okhttp3.ConnectionPool(8, 30, TimeUnit.SECONDS))
         .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .build()
 
     val api: YandexDiskApi by lazy {
@@ -162,7 +163,11 @@ object YandexDiskManager {
     suspend fun getDiskInfo(context: Context): DiskInfoResponse = withContext(Dispatchers.IO) {
         val token = getToken(context) ?: throw IllegalStateException("Not authorized")
         try {
-            api.getDiskInfo("OAuth $token")
+            retryWithDelay(maxAttempts = 2, initialDelayMs = 500) {
+                api.getDiskInfo("OAuth $token")
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: retrofit2.HttpException) {
             if (e.code() == 401) {
                 Log.e("AUTH_ERROR", "getDiskInfo: Token is invalid/expired. Clearing token.")
@@ -177,23 +182,32 @@ object YandexDiskManager {
 
     /**
      * Проверяет токен перед сохранением, запрашивая информацию о диске.
-     * Возвращает true, если токен валидный и подключение успешно.
-     * При ошибке логирует её и возвращает false.
+     * Возвращает Pair(успех, понятная ошибка при неудаче).
      */
-    suspend fun connect(context: Context, token: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun connectWithError(context: Context, token: String): Pair<Boolean, String?> = withContext(Dispatchers.IO) {
         try {
             val authHeader = "OAuth $token"
             Log.d("AUTH_ERROR", "connect: Validating received token...")
-            api.getDiskInfo(authHeader)
+            retryWithDelay(maxAttempts = 2, initialDelayMs = 500) {
+                api.getDiskInfo(authHeader)
+            }
             saveToken(context, token)
             Log.d("AUTH_ERROR", "connect: Token successfully validated and saved.")
-            true
+            true to null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("AUTH_ERROR", "connect: Validation failed for token. Token NOT saved.", e)
-            false
+            false to SyncErrorHandler.getUserFriendlyMessage(e)
         }
+    }
+
+    /**
+     * Проверяет токен перед сохранением, запрашивая информацию о диске.
+     * Возвращает true, если токен валидный и подключение успешно.
+     */
+    suspend fun connect(context: Context, token: String): Boolean {
+        return connectWithError(context, token).first
     }
 
     /**
@@ -326,7 +340,8 @@ object YandexDiskManager {
         context: Context?,
         authHeader: String,
         path: String,
-        onProgress: ((String) -> Unit)? = null
+        onProgress: ((String) -> Unit)? = null,
+        throwOnError: Boolean = false
     ): List<ResourceItem> {
         val items = mutableListOf<ResourceItem>()
         var nextUrl: String? = null
@@ -369,9 +384,15 @@ object YandexDiskManager {
                     Log.e(TAG, "getAllFilesFromFolder: Token expired/invalid. Clearing token.")
                     clearToken(context)
                 }
+                if (throwOnError && code != 404) {
+                    throw e
+                }
                 null
             } catch (e: Exception) {
                 Log.e(TAG, "getAllFilesFromFolder Error: ${e.message}", e)
+                if (throwOnError) {
+                    throw e
+                }
                 null
             }
 

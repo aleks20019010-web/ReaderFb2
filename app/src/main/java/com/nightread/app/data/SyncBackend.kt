@@ -106,8 +106,14 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
     }
 
     override suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem> {
-        val token = YandexDiskManager.getToken(context) ?: return emptyList()
-        return YandexDiskManager.getAllFilesFromFolder(context, "OAuth $token", normalizePath(folderPath))
+        val token = YandexDiskManager.getToken(context)
+            ?: throw IllegalStateException("Ошибка авторизации Яндекс Диска: отсутствует токен")
+        return YandexDiskManager.getAllFilesFromFolder(
+            context = context,
+            authHeader = "OAuth $token",
+            path = normalizePath(folderPath),
+            throwOnError = true
+        )
     }
 
     override suspend fun listFolders(context: Context, folderPath: String): List<ResourceItem> {

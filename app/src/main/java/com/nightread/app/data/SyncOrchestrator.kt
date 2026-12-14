@@ -523,6 +523,8 @@ class SyncOrchestrator(
             // Stage 4: Загрузка на сервер/диск (Upload)
             val uploadedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val uploadProcessedCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val uploadFailures = java.util.concurrent.atomic.AtomicInteger(0)
+            val lastUploadError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
             if (toUploadBooks.isNotEmpty()) {
                 checkCancellation()
                 progressTracker.startStage("Загрузка на диск", toUploadBooks.size, "Загрузка книг ($providerLabel)...")
@@ -568,11 +570,15 @@ class SyncOrchestrator(
                                             } catch (e: Exception) {
                                                 Log.e(TAG, "[$providerLabel] Error caching metadata after upload", e)
                                             }
+                                        } else {
+                                            uploadFailures.incrementAndGet()
                                         }
                                     }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
+                                    uploadFailures.incrementAndGet()
+                                    lastUploadError.compareAndSet(null, e)
                                     SyncErrorHandler.logError("SyncOrchestrator Upload ($providerLabel)", e, true)
                                 } finally {
                                     val processed = uploadProcessedCount.incrementAndGet()
@@ -605,6 +611,8 @@ class SyncOrchestrator(
             // Stage 5: Скачивание (Download)
             val downloadedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val downloadProcessedCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val downloadFailures = java.util.concurrent.atomic.AtomicInteger(0)
+            val lastDownloadError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
             val booksDirectory = getLocalBooksDirectory()
 
             if (toDownloadPaths.isNotEmpty()) {
@@ -625,7 +633,9 @@ class SyncOrchestrator(
                                 val tempFile = File(context.cacheDir, "temp_down_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}_$originalName")
                                 try {
                                     val success = backend.downloadFile(context, remotePath, tempFile)
-                                    if (success && tempFile.exists()) {
+                                    if (!success || !tempFile.exists()) {
+                                        downloadFailures.incrementAndGet()
+                                    } else {
                                         val parsed = CloudBookParser.parseDownloadedBook(tempFile, originalName, context)
                                         if (parsed == null) {
                                             Log.w(TAG, "[$providerLabel] Skipping downloaded non-book file: $originalName")
@@ -758,6 +768,8 @@ class SyncOrchestrator(
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Exception) {
+                                    downloadFailures.incrementAndGet()
+                                    lastDownloadError.compareAndSet(null, e)
                                     SyncErrorHandler.logError("SyncOrchestrator Download ($providerLabel)", e, true)
                                 } finally {
                                     try {
@@ -785,6 +797,18 @@ class SyncOrchestrator(
             }
 
             checkCancellation()
+
+            val failedDownloads = downloadFailures.get()
+            val failedUploads = uploadFailures.get()
+            val allDownloadsFailed = toDownloadPaths.isNotEmpty() && downloadedCount.get() == 0 && failedDownloads >= toDownloadPaths.size
+            val allUploadsFailed = toUploadBooks.isNotEmpty() && uploadedCount.get() == 0 && failedUploads >= toUploadBooks.size
+            if ((allDownloadsFailed && uploadedCount.get() == 0 && failedUploads == 0) ||
+                (allUploadsFailed && downloadedCount.get() == 0 && failedDownloads == 0) ||
+                (allDownloadsFailed && allUploadsFailed)
+            ) {
+                val cause = lastDownloadError.get() ?: lastUploadError.get()
+                throw cause ?: java.io.IOException("Не удалось обменяться файлами с $providerLabel. Проверьте подключение и авторизацию.")
+            }
 
             // Upload local reading progress to remote
             val updatedLocalBooks = try {

@@ -14,12 +14,51 @@ object SyncErrorHandler {
     }
 
     fun getUserFriendlyMessage(e: Throwable): String {
-        return when (e) {
-            is java.net.ConnectException -> "Не удалось подключиться к серверу. Проверьте адрес, порт и запущен ли KaraDAV на ПК"
-            is javax.net.ssl.SSLException -> "Ошибка SSL-сертификата. Включите «Самоподписанный HTTPS» в настройках KaraDAV"
-            is java.net.UnknownHostException -> "Сервер не найден. Проверьте сеть или адрес сервера"
-            is java.net.SocketTimeoutException -> "Время ожидания сервера истекло"
-            else -> e.localizedMessage?.takeIf { it.isNotBlank() } ?: "Ошибка синхронизации"
+        val root = unwrapCause(e)
+        return when {
+            root is java.net.ConnectException ->
+                "Не удалось подключиться к серверу. Проверьте адрес, порт и не блокирует ли VPN соединение"
+            root is javax.net.ssl.SSLException ->
+                "Ошибка SSL-сертификата. Включите «Самоподписанный HTTPS» в настройках KaraDAV или проверьте дату/VPN"
+            root is java.net.UnknownHostException ->
+                "Сервер не найден. Проверьте сеть, DNS/VPN или адрес сервера"
+            root is java.net.SocketTimeoutException ->
+                "Время ожидания сервера истекло"
+            root is java.io.EOFException ||
+                root is java.net.ProtocolException ||
+                root.message?.contains("unexpected end of stream", ignoreCase = true) == true ->
+                "Соединение с сервером разорвано (unexpected end of stream). Если на телефоне включён VPN — отключите его или разрешите локальную сеть."
+            root is retrofit2.HttpException -> when (root.code()) {
+                401 -> "Ошибка авторизации (401). Войдите в аккаунт заново"
+                403 -> "Доступ запрещён (403)"
+                404 -> "Папка или ресурс не найдены (404)"
+                else -> "Ошибка сервера HTTP ${root.code()}"
+            }
+            else -> e.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: root.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: "Ошибка синхронизации"
         }
+    }
+
+    private fun unwrapCause(e: Throwable): Throwable {
+        var cur: Throwable = e
+        var depth = 0
+        while (depth < 6) {
+            if (cur is java.net.ConnectException ||
+                cur is javax.net.ssl.SSLException ||
+                cur is java.net.UnknownHostException ||
+                cur is java.net.SocketTimeoutException ||
+                cur is java.io.EOFException ||
+                cur is java.net.ProtocolException ||
+                cur is retrofit2.HttpException
+            ) {
+                return cur
+            }
+            val next = cur.cause ?: break
+            if (next === cur) break
+            cur = next
+            depth++
+        }
+        return e
     }
 }

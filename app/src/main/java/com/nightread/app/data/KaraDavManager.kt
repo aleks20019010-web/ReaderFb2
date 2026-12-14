@@ -1,17 +1,22 @@
 package com.nightread.app.data
 
 import android.content.Context
+import android.net.Network
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
 import okhttp3.Authenticator
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.Credentials
+import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
@@ -20,9 +25,15 @@ import okhttp3.Response
 import okhttp3.Route
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.io.StringReader
+import java.net.ConnectException
+import java.net.ProtocolException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -44,8 +55,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.Callback
 
 data class KaraDavConfig(
     val serverUrl: String = "",
@@ -214,11 +223,16 @@ object KaraDavManager {
         return prefs.getLong(KEY_LAST_SYNC_TIME, 0L)
     }
 
+    @Volatile
+    private var preferLanDirectUrl: String? = null
+
     private fun invalidateClientCache() {
+        cachedClient?.let { runCatching { it.connectionPool.evictAll() } }
         cachedClientSignature = null
         cachedClient = null
         cachedDigestChallenge = null
         digestNonceCounter.set(0)
+        preferLanDirectUrl = null
     }
 
     private fun getOrBuildClient(config: KaraDavConfig): OkHttpClient {
@@ -228,15 +242,40 @@ object KaraDavManager {
             return existing
         }
 
+        val client = buildOkHttpClient(config, boundNetwork = null)
+        cachedClientSignature = signature
+        cachedClient = client
+        return client
+    }
+
+    private fun buildOkHttpClient(config: KaraDavConfig, boundNetwork: Network?): OkHttpClient {
         val hasCredentials = config.username.isNotEmpty() || config.password.isNotEmpty()
 
         val builder = OkHttpClient.Builder()
-            .connectionPool(ConnectionPool(8, 3, TimeUnit.MINUTES))
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .connectionPool(
+                if (boundNetwork != null) ConnectionPool(0, 1, TimeUnit.MILLISECONDS)
+                else ConnectionPool(4, 15, TimeUnit.SECONDS)
+            )
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
+
+        if (boundNetwork != null) {
+            builder.socketFactory(boundNetwork.socketFactory)
+            builder.dns(object : Dns {
+                override fun lookup(hostname: String): List<java.net.InetAddress> {
+                    return try {
+                        boundNetwork.getAllByName(hostname).toList()
+                    } catch (_: Exception) {
+                        Dns.SYSTEM.lookup(hostname)
+                    }
+                }
+            })
+        }
 
         if (config.allowInsecureSsl) {
             configureInsecureSsl(builder)
@@ -309,10 +348,122 @@ object KaraDavManager {
             })
         }
 
-        val client = builder.build()
-        cachedClientSignature = signature
-        cachedClient = client
-        return client
+        return builder.build()
+    }
+
+    private fun isPrivateOrLocalHost(host: String): Boolean {
+        val h = host.trim().lowercase()
+        if (h.isEmpty()) return false
+        if (h == "localhost" || h == "127.0.0.1" || h == "::1" || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home")) {
+            return true
+        }
+        val parts = h.split('.')
+        if (parts.size == 4) {
+            val a = parts[0].toIntOrNull() ?: return false
+            val b = parts[1].toIntOrNull() ?: return false
+            if (a == 10 || a == 127) return true
+            if (a == 192 && b == 168) return true
+            if (a == 172 && b in 16..31) return true
+            if (a == 169 && b == 254) return true
+        }
+        return false
+    }
+
+    private fun isStreamBreakException(e: IOException): Boolean {
+        if (e is EOFException || e is ProtocolException || e is SocketException) return true
+        val msg = e.message?.lowercase().orEmpty()
+        return msg.contains("unexpected end of stream") ||
+            msg.contains("stream was reset") ||
+            msg.contains("broken pipe") ||
+            msg.contains("connection reset") ||
+            msg.contains("closed")
+    }
+
+    private fun Request.Builder.withConnectionClose(forceClose: Boolean): Request.Builder {
+        if (forceClose) {
+            header("Connection", "close")
+        }
+        return this
+    }
+
+    private suspend fun <T> executeDavCall(
+        context: Context?,
+        config: KaraDavConfig,
+        block: suspend (client: OkHttpClient, forceClose: Boolean) -> T
+    ): T {
+        if (SyncCancellationManager.isCancelled()) {
+            throw CancellationException("Синхронизация отменена")
+        }
+        currentCoroutineContext().ensureActive()
+
+        val serverHost = normalizeServerUrl(config.serverUrl).toHttpUrlOrNull()?.host.orEmpty()
+        val checker = context?.let { SyncNetworkChecker(it) }
+        val isLanHost = isPrivateOrLocalHost(serverHost)
+        val vpnActive = checker?.isVpnActive() == true
+
+        if (isLanHost && vpnActive && preferLanDirectUrl == config.serverUrl) {
+            val lanNet = checker?.findLocalLanNetwork()
+            if (lanNet != null) {
+                try {
+                    val lanClient = buildOkHttpClient(config, boundNetwork = lanNet)
+                    return block(lanClient, true)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IOException) {
+                    Log.w(TAG, "Preferred LAN direct call failed for $serverHost: ${e.message}")
+                    preferLanDirectUrl = null
+                }
+            }
+        }
+
+        val defaultClient = getOrBuildClient(config)
+        val firstError: IOException = try {
+            return block(defaultClient, false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            e
+        }
+
+        var latestError: IOException = firstError
+        if (isStreamBreakException(firstError)) {
+            if (SyncCancellationManager.isCancelled()) {
+                throw CancellationException("Синхронизация отменена")
+            }
+            currentCoroutineContext().ensureActive()
+            runCatching { defaultClient.connectionPool.evictAll() }
+            try {
+                val freshClient = buildOkHttpClient(config, boundNetwork = null)
+                return block(freshClient, true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                latestError = e
+            }
+        }
+
+        if (isLanHost && vpnActive && checker != null) {
+            val lanNet = checker.findLocalLanNetwork()
+            if (lanNet != null) {
+                if (SyncCancellationManager.isCancelled()) {
+                    throw CancellationException("Синхронизация отменена")
+                }
+                currentCoroutineContext().ensureActive()
+                try {
+                    Log.d(TAG, "Attempting Wi-Fi/LAN direct bypass over active VPN for $serverHost")
+                    val lanClient = buildOkHttpClient(config, boundNetwork = lanNet)
+                    val result = block(lanClient, true)
+                    preferLanDirectUrl = config.serverUrl
+                    return result
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IOException) {
+                    Log.w(TAG, "LAN bypass failed for $serverHost: ${e.message}")
+                }
+            }
+        }
+
+        throw latestError
     }
 
     private fun responseCount(response: Response): Int {
@@ -387,12 +538,13 @@ object KaraDavManager {
         return builder.build()
     }
 
-    suspend fun testConnection(config: KaraDavConfig): KaraDavTestResult = withContext(Dispatchers.IO) {
+    suspend fun testConnection(config: KaraDavConfig, context: Context? = null): KaraDavTestResult = withContext(Dispatchers.IO) {
         val normalized = config.copy(
             serverUrl = normalizeServerUrl(config.serverUrl),
             syncFolder = normalizePath(config.syncFolder)
         )
-        if (normalized.serverUrl.isBlank() || normalized.serverUrl.toHttpUrlOrNull() == null) {
+        val parsedUrl = normalized.serverUrl.toHttpUrlOrNull()
+        if (normalized.serverUrl.isBlank() || parsedUrl == null) {
             return@withContext KaraDavTestResult(
                 success = false,
                 message = "Укажите корректный адрес сервера (например, http://192.168.1.100:8080)"
@@ -400,92 +552,125 @@ object KaraDavManager {
         }
 
         // Reset digest cache while testing explicit credentials
-        cachedDigestChallenge = null
-        val client = getOrBuildClient(normalized)
+        invalidateClientCache()
+
+        val vpnActive = context?.let { SyncNetworkChecker(it).isVpnActive() } == true
+        val isLanHost = isPrivateOrLocalHost(parsedUrl.host)
 
         try {
             val rootUrl = buildUrl(normalized, "/", isCollection = true)
-            val rootReq = Request.Builder()
-                .url(rootUrl)
-                .method("PROPFIND", PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType()))
-                .header("Depth", "0")
-                .build()
+            val rootError: KaraDavTestResult? = executeDavCall(context, normalized) { client, forceClose ->
+                val rootReq = Request.Builder()
+                    .url(rootUrl)
+                    .method("PROPFIND", PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType()))
+                    .header("Depth", "0")
+                    .withConnectionClose(forceClose)
+                    .build()
 
-            client.newCall(rootReq).execute().use { resp ->
-                when (resp.code) {
-                    401 -> return@withContext KaraDavTestResult(
-                        success = false,
-                        message = "Ошибка авторизации (401): неверный логин или пароль"
-                    )
-                    403 -> return@withContext KaraDavTestResult(
-                        success = false,
-                        message = "Доступ запрещён (403)"
-                    )
-                    !in 200..299 -> return@withContext KaraDavTestResult(
-                        success = false,
-                        message = "Сервер ответил ошибкой HTTP ${resp.code}"
-                    )
+                client.newCall(rootReq).awaitCancellable().use { resp ->
+                    when (resp.code) {
+                        401 -> KaraDavTestResult(
+                            success = false,
+                            message = "Ошибка авторизации (401): неверный логин или пароль"
+                        )
+                        403 -> KaraDavTestResult(
+                            success = false,
+                            message = "Доступ запрещён (403)"
+                        )
+                        !in 200..299 -> KaraDavTestResult(
+                            success = false,
+                            message = "Сервер ответил ошибкой HTTP ${resp.code}"
+                        )
+                        else -> null
+                    }
                 }
+            }
+            if (rootError != null) {
+                return@withContext rootError
             }
 
             // Now inspect target sync folder
             val folderUrl = buildUrl(normalized, normalized.syncFolder, isCollection = true)
-            val folderReq = Request.Builder()
-                .url(folderUrl)
-                .method("PROPFIND", PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType()))
-                .header("Depth", "1")
-                .build()
+            return@withContext executeDavCall(context, normalized) { client, forceClose ->
+                val folderReq = Request.Builder()
+                    .url(folderUrl)
+                    .method("PROPFIND", PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType()))
+                    .header("Depth", "1")
+                    .withConnectionClose(forceClose)
+                    .build()
 
-            client.newCall(folderReq).execute().use { resp ->
-                if (resp.code == 404) {
-                    return@withContext KaraDavTestResult(
+                client.newCall(folderReq).awaitCancellable().use { resp ->
+                    if (resp.code == 404) {
+                        return@executeDavCall KaraDavTestResult(
+                            success = true,
+                            message = "Сервер доступен! Папка ${normalized.syncFolder} будет создана при синхронизации.",
+                            folderExists = false,
+                            fileCount = 0
+                        )
+                    }
+                    if (!resp.isSuccessful && resp.code != 207) {
+                        return@executeDavCall KaraDavTestResult(
+                            success = true,
+                            message = "Сервер доступен (код ${resp.code} для папки ${normalized.syncFolder}).",
+                            folderExists = false
+                        )
+                    }
+                    val xml = resp.body?.string().orEmpty()
+                    val items = parsePropfindResponse(xml, normalized, normalized.syncFolder)
+                    val filesCount = items.count { it.type == "file" }
+                    KaraDavTestResult(
                         success = true,
-                        message = "Сервер доступен! Папка ${normalized.syncFolder} будет создана при синхронизации.",
-                        folderExists = false,
-                        fileCount = 0
+                        message = "Подключено! Папка ${normalized.syncFolder} найдена (файлов: $filesCount).",
+                        folderExists = true,
+                        fileCount = filesCount
                     )
                 }
-                if (!resp.isSuccessful && resp.code != 207) {
-                    return@withContext KaraDavTestResult(
-                        success = true,
-                        message = "Сервер доступен (код ${resp.code} для папки ${normalized.syncFolder}).",
-                        folderExists = false
-                    )
-                }
-                val xml = resp.body?.string().orEmpty()
-                val items = parsePropfindResponse(xml, normalized, normalized.syncFolder)
-                val filesCount = items.count { it.type == "file" }
-                return@withContext KaraDavTestResult(
-                    success = true,
-                    message = "Подключено! Папка ${normalized.syncFolder} найдена (файлов: $filesCount).",
-                    folderExists = true,
-                    fileCount = filesCount
-                )
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: javax.net.ssl.SSLException) {
             KaraDavTestResult(
                 success = false,
                 message = "Ошибка SSL. Если используется локальный сертификат, включите «Самоподписанный HTTPS»."
             )
-        } catch (e: java.net.ConnectException) {
+        } catch (e: ConnectException) {
+            val hint = if (vpnActive && isLanHost) {
+                " На телефоне включён VPN — отключите его или разрешите доступ к локальной сети (${parsedUrl.host})."
+            } else {
+                " Проверьте, запущен ли KaraDAV и совпадает ли сеть Wi-Fi."
+            }
             KaraDavTestResult(
                 success = false,
-                message = "Не удалось подключиться к ${normalized.serverUrl}. Проверьте, запущен ли KaraDAV и совпадает ли сеть Wi-Fi."
+                message = "Не удалось подключиться к ${normalized.serverUrl}.$hint"
             )
-        } catch (e: java.net.SocketTimeoutException) {
+        } catch (e: SocketTimeoutException) {
+            val hint = if (vpnActive && isLanHost) {
+                " На телефоне активен VPN — он может перехватывать локальный адрес ${parsedUrl.host}."
+            } else {
+                ""
+            }
             KaraDavTestResult(
                 success = false,
-                message = "Превышено время ожидания ответа от ПК."
+                message = "Превышено время ожидания ответа от ПК.$hint"
             )
-        } catch (e: java.net.UnknownHostException) {
+        } catch (e: UnknownHostException) {
             KaraDavTestResult(
                 success = false,
                 message = "Адрес сервера не найден."
             )
         } catch (e: Exception) {
+            val isEof = e is EOFException || e is ProtocolException ||
+                e.message?.contains("unexpected end of stream", ignoreCase = true) == true
+            val msg = if (isEof && vpnActive && isLanHost) {
+                "Соединение разорвано (unexpected end of stream). На телефоне включён VPN — отключите его или добавьте локальную сеть (${parsedUrl.host}) в исключения VPN."
+            } else if (isEof) {
+                "Сервер разорвал соединение (unexpected end of stream). Проверьте URL, логин/пароль и работу KaraDAV на ПК."
+            } else {
+                "Ошибка подключения: ${e.localizedMessage ?: e.javaClass.simpleName}"
+            }
             KaraDavTestResult(
                 success = false,
-                message = "Ошибка подключения: ${e.localizedMessage ?: e.javaClass.simpleName}"
+                message = msg
             )
         }
     }
@@ -497,28 +682,30 @@ object KaraDavManager {
     ): List<ResourceItem> = withContext(Dispatchers.IO) {
         val config = configOverride ?: getConfig(context)
         if (!config.isConfigured) return@withContext emptyList()
-        val client = getOrBuildClient(config)
         val cleanFolder = normalizePath(folderPath)
         val url = buildUrl(config, cleanFolder, isCollection = true)
 
-        val request = Request.Builder()
-            .url(url)
-            .method("PROPFIND", PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType()))
-            .header("Depth", "1")
-            .build()
+        executeDavCall(context, config) { client, forceClose ->
+            val request = Request.Builder()
+                .url(url)
+                .method("PROPFIND", PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType()))
+                .header("Depth", "1")
+                .withConnectionClose(forceClose)
+                .build()
 
-        client.newCall(request).awaitCancellable().use { resp ->
-            if (resp.code == 404) {
-                return@withContext emptyList()
+            client.newCall(request).awaitCancellable().use { resp ->
+                if (resp.code == 404) {
+                    return@executeDavCall emptyList()
+                }
+                if (resp.code == 401) {
+                    throw IOException("HTTP 401: Неверный логин или пароль KaraDAV")
+                }
+                if (!resp.isSuccessful && resp.code != 207) {
+                    throw IOException("KaraDAV PROPFIND failed: HTTP ${resp.code}")
+                }
+                val xml = resp.body?.string().orEmpty()
+                parsePropfindResponse(xml, config, cleanFolder)
             }
-            if (resp.code == 401) {
-                throw IOException("HTTP 401: Неверный логин или пароль KaraDAV")
-            }
-            if (!resp.isSuccessful && resp.code != 207) {
-                throw IOException("KaraDAV PROPFIND failed: HTTP ${resp.code}")
-            }
-            val xml = resp.body?.string().orEmpty()
-            parsePropfindResponse(xml, config, cleanFolder)
         }
     }
 
@@ -540,21 +727,23 @@ object KaraDavManager {
     suspend fun getFileMetadata(context: Context, remotePath: String): ResourceItem? = withContext(Dispatchers.IO) {
         val config = getConfig(context)
         if (!config.isConfigured) return@withContext null
-        val client = getOrBuildClient(config)
         val cleanPath = normalizePath(remotePath)
         val url = buildUrl(config, cleanPath, isCollection = false)
 
-        val request = Request.Builder()
-            .url(url)
-            .method("PROPFIND", PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType()))
-            .header("Depth", "0")
-            .build()
-
         try {
-            client.newCall(request).awaitCancellable().use { resp ->
-                if (!resp.isSuccessful && resp.code != 207) return@withContext null
-                val xml = resp.body?.string().orEmpty()
-                parsePropfindResponse(xml, config, requestedFolder = null).firstOrNull()
+            executeDavCall(context, config) { client, forceClose ->
+                val request = Request.Builder()
+                    .url(url)
+                    .method("PROPFIND", PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType()))
+                    .header("Depth", "0")
+                    .withConnectionClose(forceClose)
+                    .build()
+
+                client.newCall(request).awaitCancellable().use { resp ->
+                    if (!resp.isSuccessful && resp.code != 207) return@executeDavCall null
+                    val xml = resp.body?.string().orEmpty()
+                    parsePropfindResponse(xml, config, requestedFolder = null).firstOrNull()
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -567,7 +756,6 @@ object KaraDavManager {
     suspend fun ensureDirectory(context: Context, folderPath: String): Boolean = withContext(Dispatchers.IO) {
         val config = getConfig(context)
         if (!config.isConfigured) return@withContext false
-        val client = getOrBuildClient(config)
         val cleanPath = normalizePath(folderPath)
         if (cleanPath == "/") return@withContext true
 
@@ -579,35 +767,42 @@ object KaraDavManager {
             }
             currentCoroutineContext().ensureActive()
             current += "/$segment"
-            if (directoryExists(client, config, current)) continue
+            if (directoryExists(context, config, current)) continue
             val url = buildUrl(config, current, isCollection = true)
-            val mkcolReq = Request.Builder()
-                .url(url)
-                .method("MKCOL", ByteArray(0).toRequestBody(null))
-                .build()
-            client.newCall(mkcolReq).awaitCancellable().use { resp ->
-                val ok = resp.code in listOf(200, 201, 204, 301, 302, 405)
-                if (!ok) {
-                    if (resp.code == 401) throw IOException("HTTP 401: Ошибка авторизации KaraDAV")
-                    Log.w(TAG, "MKCOL $current returned HTTP ${resp.code}")
-                    return@withContext false
+            val created = executeDavCall(context, config) { client, forceClose ->
+                val mkcolReq = Request.Builder()
+                    .url(url)
+                    .method("MKCOL", ByteArray(0).toRequestBody(null))
+                    .withConnectionClose(forceClose)
+                    .build()
+                client.newCall(mkcolReq).awaitCancellable().use { resp ->
+                    val ok = resp.code in listOf(200, 201, 204, 301, 302, 405)
+                    if (!ok) {
+                        if (resp.code == 401) throw IOException("HTTP 401: Ошибка авторизации KaraDAV")
+                        Log.w(TAG, "MKCOL $current returned HTTP ${resp.code}")
+                    }
+                    ok
                 }
             }
+            if (!created) return@withContext false
         }
         true
     }
 
-    private suspend fun directoryExists(client: OkHttpClient, config: KaraDavConfig, folderPath: String): Boolean {
+    private suspend fun directoryExists(context: Context?, config: KaraDavConfig, folderPath: String): Boolean {
         val url = buildUrl(config, folderPath, isCollection = true)
-        val req = Request.Builder()
-            .url(url)
-            .method("PROPFIND", PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType()))
-            .header("Depth", "0")
-            .build()
         return try {
-            client.newCall(req).awaitCancellable().use { resp ->
-                if (resp.code == 401) throw IOException("HTTP 401: Ошибка авторизации KaraDAV")
-                resp.isSuccessful || resp.code == 207
+            executeDavCall(context, config) { client, forceClose ->
+                val req = Request.Builder()
+                    .url(url)
+                    .method("PROPFIND", PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType()))
+                    .header("Depth", "0")
+                    .withConnectionClose(forceClose)
+                    .build()
+                client.newCall(req).awaitCancellable().use { resp ->
+                    if (resp.code == 401) throw IOException("HTTP 401: Ошибка авторизации KaraDAV")
+                    resp.isSuccessful || resp.code == 207
+                }
             }
         } catch (e: CancellationException) {
             throw e
@@ -620,34 +815,39 @@ object KaraDavManager {
     suspend fun downloadFile(context: Context, remotePath: String, destinationFile: File): Boolean = withContext(Dispatchers.IO) {
         val config = getConfig(context)
         if (!config.isConfigured) return@withContext false
-        val client = getOrBuildClient(config)
         val cleanPath = normalizePath(remotePath)
         val url = buildUrl(config, cleanPath, isCollection = false)
 
         try {
-            val request = Request.Builder().url(url).get().build()
-            client.newCall(request).awaitCancellable().use { resp ->
-                if (!resp.isSuccessful) {
-                    Log.e(TAG, "Download failed ($cleanPath): HTTP ${resp.code}")
-                    return@withContext false
-                }
-                val body = resp.body ?: return@withContext false
-                destinationFile.parentFile?.let { if (!it.exists()) it.mkdirs() }
-                destinationFile.outputStream().use { out ->
-                    body.byteStream().use { input ->
-                        val buffer = ByteArray(8192)
-                        while (true) {
-                            if (SyncCancellationManager.isCancelled()) {
-                                throw CancellationException("Синхронизация отменена")
+            executeDavCall(context, config) { client, forceClose ->
+                val request = Request.Builder()
+                    .url(url)
+                    .get()
+                    .withConnectionClose(forceClose)
+                    .build()
+                client.newCall(request).awaitCancellable().use { resp ->
+                    if (!resp.isSuccessful) {
+                        Log.e(TAG, "Download failed ($cleanPath): HTTP ${resp.code}")
+                        return@executeDavCall false
+                    }
+                    val body = resp.body ?: return@executeDavCall false
+                    destinationFile.parentFile?.let { if (!it.exists()) it.mkdirs() }
+                    destinationFile.outputStream().use { out ->
+                        body.byteStream().use { input ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                if (SyncCancellationManager.isCancelled()) {
+                                    throw CancellationException("Синхронизация отменена")
+                                }
+                                currentCoroutineContext().ensureActive()
+                                val read = input.read(buffer)
+                                if (read == -1) break
+                                out.write(buffer, 0, read)
                             }
-                            currentCoroutineContext().ensureActive()
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            out.write(buffer, 0, read)
                         }
                     }
+                    true
                 }
-                true
             }
         } catch (e: CancellationException) {
             runCatching { if (destinationFile.exists()) destinationFile.delete() }
@@ -661,19 +861,24 @@ object KaraDavManager {
     suspend fun downloadText(context: Context, remotePath: String): String? = withContext(Dispatchers.IO) {
         val config = getConfig(context)
         if (!config.isConfigured) return@withContext null
-        val client = getOrBuildClient(config)
         val cleanPath = normalizePath(remotePath)
         val url = buildUrl(config, cleanPath, isCollection = false)
 
         return@withContext try {
-            val request = Request.Builder().url(url).get().build()
-            client.newCall(request).awaitCancellable().use { resp ->
-                if (resp.code == 404) return@withContext null
-                if (!resp.isSuccessful) {
-                    Log.w(TAG, "downloadText ($cleanPath) HTTP ${resp.code}")
-                    return@withContext null
+            executeDavCall(context, config) { client, forceClose ->
+                val request = Request.Builder()
+                    .url(url)
+                    .get()
+                    .withConnectionClose(forceClose)
+                    .build()
+                client.newCall(request).awaitCancellable().use { resp ->
+                    if (resp.code == 404) return@executeDavCall null
+                    if (!resp.isSuccessful) {
+                        Log.w(TAG, "downloadText ($cleanPath) HTTP ${resp.code}")
+                        return@executeDavCall null
+                    }
+                    resp.body?.string()
                 }
-                resp.body?.string()
             }
         } catch (e: CancellationException) {
             throw e
@@ -691,7 +896,6 @@ object KaraDavManager {
     ): Boolean = withContext(Dispatchers.IO) {
         val config = getConfig(context)
         if (!config.isConfigured || !localFile.exists()) return@withContext false
-        val client = getOrBuildClient(config)
         val cleanPath = normalizePath(remotePath)
         val url = buildUrl(config, cleanPath, isCollection = false)
 
@@ -712,12 +916,15 @@ object KaraDavManager {
         }
 
         suspend fun putOnce(): Int {
-            val req = Request.Builder()
-                .url(url)
-                .put(requestBody)
-                .header("Overwrite", "T")
-                .build()
-            return client.newCall(req).awaitCancellable().use { it.code }
+            return executeDavCall(context, config) { client, forceClose ->
+                val req = Request.Builder()
+                    .url(url)
+                    .put(requestBody)
+                    .header("Overwrite", "T")
+                    .withConnectionClose(forceClose)
+                    .build()
+                client.newCall(req).awaitCancellable().use { it.code }
+            }
         }
 
         try {
@@ -746,19 +953,21 @@ object KaraDavManager {
     suspend fun uploadJson(context: Context, remotePath: String, json: String): Boolean = withContext(Dispatchers.IO) {
         val config = getConfig(context)
         if (!config.isConfigured) return@withContext false
-        val client = getOrBuildClient(config)
         val cleanPath = normalizePath(remotePath)
         val url = buildUrl(config, cleanPath, isCollection = false)
         val mediaType = "application/json; charset=utf-8".toMediaType()
 
         suspend fun putOnce(): Int {
-            val body = json.toByteArray(StandardCharsets.UTF_8).toRequestBody(mediaType)
-            val req = Request.Builder()
-                .url(url)
-                .put(body)
-                .header("Overwrite", "T")
-                .build()
-            return client.newCall(req).awaitCancellable().use { it.code }
+            return executeDavCall(context, config) { client, forceClose ->
+                val body = json.toByteArray(StandardCharsets.UTF_8).toRequestBody(mediaType)
+                val req = Request.Builder()
+                    .url(url)
+                    .put(body)
+                    .header("Overwrite", "T")
+                    .withConnectionClose(forceClose)
+                    .build()
+                client.newCall(req).awaitCancellable().use { it.code }
+            }
         }
 
         try {
@@ -787,14 +996,19 @@ object KaraDavManager {
     suspend fun deleteFile(context: Context, remotePath: String): Boolean = withContext(Dispatchers.IO) {
         val config = getConfig(context)
         if (!config.isConfigured) return@withContext false
-        val client = getOrBuildClient(config)
         val cleanPath = normalizePath(remotePath)
         val url = buildUrl(config, cleanPath, isCollection = false)
 
         try {
-            val req = Request.Builder().url(url).delete().build()
-            client.newCall(req).awaitCancellable().use { resp ->
-                resp.code in listOf(200, 202, 204, 404)
+            executeDavCall(context, config) { client, forceClose ->
+                val req = Request.Builder()
+                    .url(url)
+                    .delete()
+                    .withConnectionClose(forceClose)
+                    .build()
+                client.newCall(req).awaitCancellable().use { resp ->
+                    resp.code in listOf(200, 202, 204, 404)
+                }
             }
         } catch (e: CancellationException) {
             throw e

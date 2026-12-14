@@ -171,7 +171,11 @@ class SyncWorker(
                     }
 
                     val isMulti = reachableBackends.size > 1
-                    for ((index, backend) in reachableBackends.withIndex()) {
+                    val succeededProviders = mutableListOf<String>()
+                    val failedErrors = mutableListOf<String>()
+                    var lastFailure: Throwable? = null
+
+                    for (backend in reachableBackends) {
                         if (SyncCancellationManager.isCancelled()) {
                             throw CancellationException("Синхронизация отменена")
                         }
@@ -188,14 +192,34 @@ class SyncWorker(
                             backend = backend
                         )
 
-                        val isLast = index == reachableBackends.lastIndex
-                        val stats = orch.syncInternal(
-                            finalizeUiState = !isMulti || isLast,
-                            priorUploaded = totalUploaded,
-                            priorDownloaded = totalDownloaded
-                        )
-                        totalUploaded = stats.uploadedCount
-                        totalDownloaded = stats.downloadedCount
+                        if (!isMulti) {
+                            val stats = orch.syncInternal(
+                                finalizeUiState = true,
+                                priorUploaded = totalUploaded,
+                                priorDownloaded = totalDownloaded
+                            )
+                            totalUploaded = stats.uploadedCount
+                            totalDownloaded = stats.downloadedCount
+                            succeededProviders.add(backend.displayName)
+                        } else {
+                            try {
+                                val stats = orch.syncInternal(
+                                    finalizeUiState = false,
+                                    priorUploaded = totalUploaded,
+                                    priorDownloaded = totalDownloaded
+                                )
+                                totalUploaded = stats.uploadedCount
+                                totalDownloaded = stats.downloadedCount
+                                succeededProviders.add(backend.displayName)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Exception) {
+                                SyncErrorHandler.logError("SyncWorker (${backend.displayName})", e, true)
+                                lastFailure = e
+                                val friendly = SyncErrorHandler.getUserFriendlyMessage(e)
+                                failedErrors.add("${backend.displayName}: $friendly")
+                            }
+                        }
                     }
 
                     if (SyncCancellationManager.isCancelled()) {
@@ -203,20 +227,47 @@ class SyncWorker(
                     }
 
                     if (isMulti) {
-                        val finishMsg = "Синхронизация завершена! Загружено: $totalUploaded, скачано: $totalDownloaded"
-                        progressTracker?.finishStage("Завершено", finishMsg)
-                        progressTracker?.showFinalNotification("Синхронизация завершена", finishMsg, true)
-                        YandexSyncState.update {
-                            it.copy(
-                                isRunning = false,
-                                stage = YandexSyncState.Stage.COMPLETED,
-                                statusText = finishMsg,
-                                finished = true,
-                                success = true,
-                                downloadedCount = totalDownloaded,
-                                uploadedCount = totalUploaded,
-                                providerTitle = combinedTitle
-                            )
+                        if (succeededProviders.isEmpty() && lastFailure != null) {
+                            val combinedErr = failedErrors.joinToString("\n")
+                            progressTracker?.finishStage("Ошибка", combinedErr)
+                            progressTracker?.showFinalNotification("Синхронизация прервана", combinedErr, false)
+                            throw Exception(combinedErr, lastFailure)
+                        } else if (failedErrors.isNotEmpty()) {
+                            val partialMsg = "Готово (${succeededProviders.joinToString(", ")}), но с ошибками:\n" +
+                                failedErrors.joinToString("\n")
+                            progressTracker?.finishStage("Завершено с ошибками", partialMsg)
+                            progressTracker?.showFinalNotification("Синхронизация завершена с ошибками", partialMsg, false)
+                            stateRepo.updateState(false, "ERROR", 100, partialMsg)
+                            YandexSyncState.update {
+                                it.copy(
+                                    isRunning = false,
+                                    stage = YandexSyncState.Stage.ERROR,
+                                    statusText = partialMsg,
+                                    finished = true,
+                                    success = false,
+                                    error = partialMsg,
+                                    downloadedCount = totalDownloaded,
+                                    uploadedCount = totalUploaded,
+                                    providerTitle = combinedTitle
+                                )
+                            }
+                            return@withContext Result.failure()
+                        } else {
+                            val finishMsg = "Синхронизация завершена! Загружено: $totalUploaded, скачано: $totalDownloaded"
+                            progressTracker?.finishStage("Завершено", finishMsg)
+                            progressTracker?.showFinalNotification("Синхронизация завершена", finishMsg, true)
+                            YandexSyncState.update {
+                                it.copy(
+                                    isRunning = false,
+                                    stage = YandexSyncState.Stage.COMPLETED,
+                                    statusText = finishMsg,
+                                    finished = true,
+                                    success = true,
+                                    downloadedCount = totalDownloaded,
+                                    uploadedCount = totalUploaded,
+                                    providerTitle = combinedTitle
+                                )
+                            }
                         }
                     }
 
