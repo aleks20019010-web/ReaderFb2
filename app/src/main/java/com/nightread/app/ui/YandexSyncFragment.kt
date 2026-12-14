@@ -313,13 +313,22 @@ class YandexSyncFragment : Fragment() {
             try {
                 val isWorkerActive = withContext(Dispatchers.IO) {
                     val manualInfos = workManager.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
-                    val autoInfos = workManager.getWorkInfosForUniqueWork("YandexAutoSyncWork").get()
-                    manualInfos.any { !it.state.isFinished } || autoInfos.any { !it.state.isFinished }
+                    val yandexAutoInfos = workManager.getWorkInfosForUniqueWork("YandexAutoSyncWork").get()
+                    val karaDavAutoInfos = workManager.getWorkInfosForUniqueWork("KaraDavAutoSyncWork").get()
+                    manualInfos.any {
+                        it.state == androidx.work.WorkInfo.State.RUNNING ||
+                            it.state == androidx.work.WorkInfo.State.ENQUEUED
+                    } || yandexAutoInfos.any {
+                        it.state == androidx.work.WorkInfo.State.RUNNING
+                    } || karaDavAutoInfos.any {
+                        it.state == androidx.work.WorkInfo.State.RUNNING
+                    }
                 }
                 if (!isWorkerActive) {
                     if (SyncSettingsManager.isSyncing(context) || YandexSyncState.state.value.isRunning) {
                         Log.w("SYNC_FRAGMENT_ERROR", "Resetting stale sync state on load.")
                         SyncSettingsManager.setSyncing(context, false)
+                        SyncCancellationManager.reset()
                         YandexSyncState.reset()
                     }
                 }
@@ -334,8 +343,14 @@ class YandexSyncFragment : Fragment() {
         super.onResume()
         try {
             updateUi()
-            val ctx = context ?: return
-            lifecycleScope.launch(Dispatchers.IO) {
+            val ctx = context?.applicationContext ?: return
+            if (SyncSettingsManager.isSyncing(ctx) || YandexSyncState.state.value.isRunning) {
+                return
+            }
+            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                if (SyncSettingsManager.isSyncing(ctx) || YandexSyncState.state.value.isRunning) {
+                    return@launch
+                }
                 val activeBackend = SyncBackendFactory.create(ctx, selectedProvider)
                 if (activeBackend.isConfigured(ctx)) {
                     CloudProgressSyncHelper.downloadProgressFromBackend(ctx, activeBackend)
@@ -751,6 +766,7 @@ class YandexSyncFragment : Fragment() {
                 else -> "Яндекс Диск"
             }
 
+            SyncCancellationManager.reset()
             YandexSyncState.update {
                 it.copy(
                     isRunning = true,
@@ -790,12 +806,53 @@ class YandexSyncFragment : Fragment() {
     }
 
     private fun cancelForegroundSync() {
-        val ctx = requireContext()
+        val ctx = requireContext().applicationContext
         SyncCancellationManager.setCancelled(true)
+        YandexSyncState.duplicateResolution?.complete(emptyList())
+        YandexSyncState.update {
+            if (it.isRunning) {
+                it.copy(statusText = "Отмена синхронизации...")
+            } else {
+                it
+            }
+        }
+
         val wm = androidx.work.WorkManager.getInstance(ctx)
         wm.cancelUniqueWork("YandexSyncUniqueWork")
         wm.cancelUniqueWork("YandexAutoSyncWork")
-        CustomToast.show(ctx, "Запрос на отмену отправлен")
+        wm.cancelUniqueWork("KaraDavAutoSyncWork")
+        wm.cancelAllWorkByTag("YandexSyncWork")
+        CustomToast.show(requireContext(), "Запрос на отмену отправлен")
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            kotlinx.coroutines.delay(200)
+            val stillRunning = withContext(Dispatchers.IO) {
+                try {
+                    val manualInfos = wm.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
+                    val yandexAutoInfos = wm.getWorkInfosForUniqueWork("YandexAutoSyncWork").get()
+                    val karaDavAutoInfos = wm.getWorkInfosForUniqueWork("KaraDavAutoSyncWork").get()
+                    manualInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING || it.state == androidx.work.WorkInfo.State.ENQUEUED } ||
+                        yandexAutoInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING } ||
+                        karaDavAutoInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING }
+                } catch (_: Exception) {
+                    false
+                }
+            }
+            if (!stillRunning && YandexSyncState.state.value.isRunning) {
+                SyncSettingsManager.setSyncing(ctx, false)
+                SyncCancellationManager.reset()
+                YandexSyncState.update {
+                    it.copy(
+                        isRunning = false,
+                        stage = YandexSyncState.Stage.IDLE,
+                        statusText = "Синхронизация отменена",
+                        finished = true,
+                        success = false,
+                        error = "Синхронизация отменена"
+                    )
+                }
+            }
+        }
     }
 
     private fun observeSyncState() {

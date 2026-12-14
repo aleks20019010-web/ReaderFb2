@@ -26,9 +26,11 @@ class ProgressSyncWorker(
             CloudProgressSyncHelper.pushProgressToConfiguredBackends(applicationContext, sha1, charOffset)
             Log.d(TAG, "Background progress sync completed successfully for: SHA1=$sha1")
             return Result.success()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Error uploading progress in background for: SHA1=$sha1", e)
-            return Result.retry()
+            Log.e(TAG, "Error uploading progress in background for: SHA1=$sha1 (attempt=$runAttemptCount)", e)
+            return if (runAttemptCount >= 3) Result.failure() else Result.retry()
         }
     }
 

@@ -4,73 +4,88 @@ import android.content.Context
 import androidx.work.*
 import com.nightread.app.data.KaraDavManager
 import com.nightread.app.data.SettingsManager
+import com.nightread.app.data.SyncProvider
 import com.nightread.app.data.YandexDiskManager
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
 object AutoSyncScheduler {
-    fun scheduleAutoSync(context: Context, forceReplace: Boolean = true) {
+    fun scheduleAutoSync(
+        context: Context,
+        forceReplace: Boolean = true,
+        targetProvider: SyncProvider? = null
+    ) {
         try {
             val workManager = WorkManager.getInstance(context)
 
             // 1. Yandex Disk Auto-Sync
-            if (SettingsManager.isAutoSyncEnabled(context) && YandexDiskManager.isAuthorized(context)) {
-                val days = SettingsManager.getAutoSyncIntervalDays(context)
-                val startTime = SettingsManager.getAutoSyncStartTime(context)
-                val constraints = Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build()
-                val initialDelayMs = calculateInitialDelay(startTime, days, YandexDiskManager.getLastSyncTimestamp(context))
+            if (targetProvider == null || targetProvider == SyncProvider.YANDEX_DISK) {
+                if (SettingsManager.isAutoSyncEnabled(context) && YandexDiskManager.isAuthorized(context)) {
+                    val days = SettingsManager.getAutoSyncIntervalDays(context)
+                    val startTime = SettingsManager.getAutoSyncStartTime(context)
+                    val constraints = Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                    val initialDelayMs = calculateInitialDelay(startTime, days, YandexDiskManager.getLastSyncTimestamp(context))
 
-                val workRequest = OneTimeWorkRequestBuilder<AutoSyncWorker>()
-                    .setConstraints(constraints)
-                    .setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
-                    .setInputData(workDataOf(SyncWorker.KEY_SYNC_PROVIDER to SyncWorker.PROVIDER_YANDEX))
-                    .addTag("YandexAutoSyncWork")
-                    .build()
+                    val workRequest = OneTimeWorkRequestBuilder<AutoSyncWorker>()
+                        .setConstraints(constraints)
+                        .setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
+                        .setInputData(workDataOf(SyncWorker.KEY_SYNC_PROVIDER to SyncWorker.PROVIDER_YANDEX))
+                        .addTag("YandexAutoSyncWork")
+                        .build()
 
-                val policy = if (forceReplace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
-                workManager.enqueueUniqueWork("YandexAutoSyncWork", policy, workRequest)
-                android.util.Log.d("AutoSyncScheduler", "Yandex auto sync scheduled in ${initialDelayMs / 1000 / 60} minutes")
-            } else {
-                workManager.cancelUniqueWork("YandexAutoSyncWork")
+                    val policy = if (forceReplace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+                    workManager.enqueueUniqueWork("YandexAutoSyncWork", policy, workRequest)
+                    android.util.Log.d("AutoSyncScheduler", "Yandex auto sync scheduled in ${initialDelayMs / 1000 / 60} minutes")
+                } else {
+                    workManager.cancelUniqueWork("YandexAutoSyncWork")
+                }
             }
 
             // 2. KaraDAV Auto-Sync
-            if (SettingsManager.isKaraDavAutoSyncEnabled(context) && KaraDavManager.isConfigured(context)) {
-                val days = SettingsManager.getKaraDavAutoSyncIntervalDays(context)
-                val startTime = SettingsManager.getKaraDavAutoSyncStartTime(context)
-                val constraints = Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build()
-                val initialDelayMs = calculateInitialDelay(startTime, days, KaraDavManager.getLastSyncTimestamp(context))
+            if (targetProvider == null || targetProvider == SyncProvider.KARADAV) {
+                if (SettingsManager.isKaraDavAutoSyncEnabled(context) && KaraDavManager.isConfigured(context)) {
+                    val days = SettingsManager.getKaraDavAutoSyncIntervalDays(context)
+                    val startTime = SettingsManager.getKaraDavAutoSyncStartTime(context)
+                    val constraints = Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                    val initialDelayMs = calculateInitialDelay(startTime, days, KaraDavManager.getLastSyncTimestamp(context))
 
-                val workRequest = OneTimeWorkRequestBuilder<AutoSyncWorker>()
-                    .setConstraints(constraints)
-                    .setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
-                    .setInputData(workDataOf(SyncWorker.KEY_SYNC_PROVIDER to SyncWorker.PROVIDER_KARADAV))
-                    .addTag("KaraDavAutoSyncWork")
-                    .build()
+                    val workRequest = OneTimeWorkRequestBuilder<AutoSyncWorker>()
+                        .setConstraints(constraints)
+                        .setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
+                        .setInputData(workDataOf(SyncWorker.KEY_SYNC_PROVIDER to SyncWorker.PROVIDER_KARADAV))
+                        .addTag("KaraDavAutoSyncWork")
+                        .build()
 
-                val policy = if (forceReplace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
-                workManager.enqueueUniqueWork("KaraDavAutoSyncWork", policy, workRequest)
-                android.util.Log.d("AutoSyncScheduler", "KaraDAV auto sync scheduled in ${initialDelayMs / 1000 / 60} minutes")
-            } else {
-                workManager.cancelUniqueWork("KaraDavAutoSyncWork")
+                    val policy = if (forceReplace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+                    workManager.enqueueUniqueWork("KaraDavAutoSyncWork", policy, workRequest)
+                    android.util.Log.d("AutoSyncScheduler", "KaraDAV auto sync scheduled in ${initialDelayMs / 1000 / 60} minutes")
+                } else {
+                    workManager.cancelUniqueWork("KaraDavAutoSyncWork")
+                }
             }
         } catch (e: Exception) {
             android.util.Log.e("AutoSyncScheduler", "Error scheduling auto sync", e)
         }
     }
 
-    fun scheduleRetryAfterFailure(context: Context) {
+    fun scheduleRetryAfterFailure(
+        context: Context,
+        targetProvider: SyncProvider? = null
+    ) {
         try {
             val workManager = WorkManager.getInstance(context)
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
 
-            if (SettingsManager.isAutoSyncEnabled(context) && YandexDiskManager.isAuthorized(context)) {
+            if ((targetProvider == null || targetProvider == SyncProvider.YANDEX_DISK) &&
+                SettingsManager.isAutoSyncEnabled(context) &&
+                YandexDiskManager.isAuthorized(context)
+            ) {
                 val workRequest = OneTimeWorkRequestBuilder<AutoSyncWorker>()
                     .setConstraints(constraints)
                     .setInitialDelay(30, TimeUnit.MINUTES)
@@ -80,7 +95,10 @@ object AutoSyncScheduler {
                 workManager.enqueueUniqueWork("YandexAutoSyncWork", ExistingWorkPolicy.REPLACE, workRequest)
             }
 
-            if (SettingsManager.isKaraDavAutoSyncEnabled(context) && KaraDavManager.isConfigured(context)) {
+            if ((targetProvider == null || targetProvider == SyncProvider.KARADAV) &&
+                SettingsManager.isKaraDavAutoSyncEnabled(context) &&
+                KaraDavManager.isConfigured(context)
+            ) {
                 val workRequest = OneTimeWorkRequestBuilder<AutoSyncWorker>()
                     .setConstraints(constraints)
                     .setInitialDelay(30, TimeUnit.MINUTES)

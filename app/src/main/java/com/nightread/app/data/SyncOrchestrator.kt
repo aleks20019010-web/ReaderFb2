@@ -3,9 +3,12 @@ package com.nightread.app.data
 import android.content.Context
 import android.os.Environment
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -35,7 +38,15 @@ class SyncOrchestrator(
         get() = SyncCancellationManager.isCancelled()
         set(value) { SyncCancellationManager.setCancelled(value) }
 
+    private suspend fun checkCancellation() {
+        currentCoroutineContext().ensureActive()
+        if (SyncCancellationManager.isCancelled()) {
+            throw CancellationException("Синхронизация отменена")
+        }
+    }
+
     suspend fun sync() {
+        SyncCancellationManager.reset()
         syncInternal(finalizeUiState = true, priorUploaded = 0, priorDownloaded = 0)
     }
 
@@ -44,11 +55,13 @@ class SyncOrchestrator(
         priorUploaded: Int = 0,
         priorDownloaded: Int = 0
     ): SyncRunStats {
-        SyncCancellationManager.setCancelled(false)
+        checkCancellation()
         val providerLabel = backend.displayName
 
         val syncFolder = try {
             backend.resolveSyncFolder(context)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             SyncErrorHandler.logError("SyncOrchestrator", e, false)
             throw Exception("Не удалось получить путь папки синхронизации ($providerLabel): ${e.localizedMessage}", e)
@@ -82,9 +95,12 @@ class SyncOrchestrator(
         val manifestAdapter = YandexDiskManager.moshi.adapter(SyncManifestPayload::class.java)
 
         try {
+            checkCancellation()
             // Ensure sync and progress directories exist on the remote server
             backend.ensureDirectory(context, syncFolder)
+            checkCancellation()
             backend.ensureDirectory(context, progressFolder)
+            checkCancellation()
 
             val db = AppDatabase.getDatabase(context)
             val bookDao = db.bookDao()
@@ -93,13 +109,22 @@ class SyncOrchestrator(
             val cloudManifest = try {
                 val manifestStr = backend.downloadText(context, manifestPath)
                 if (!manifestStr.isNullOrBlank()) manifestAdapter.fromJson(manifestStr) else null
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             }
 
-            val allLocalBooks = try { bookDao.getAllBooksSync() } catch (_: Exception) { emptyList() }
-            val localBooksBySyncKey = HashMap<String, BookEntity>()
-            val localBooksBySha1 = HashMap<String, BookEntity>()
+            checkCancellation()
+            val allLocalBooks = try {
+                bookDao.getAllBooksSync()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val localBooksBySyncKey = HashMap<String, BookEntity>(allLocalBooks.size)
+            val localBooksBySha1 = HashMap<String, BookEntity>(allLocalBooks.size)
             for (b in allLocalBooks) {
                 val fn = b.filePath?.let { File(it).name } ?: "${b.title}.fb2"
                 val syncKey = SyncKeyHelper.getSyncKey(fn, b.sha1)
@@ -110,6 +135,7 @@ class SyncOrchestrator(
                     localBooksBySha1[b.sha1] = b
                 }
             }
+            val localDedupIndex = BookDeduplicationIndex(allLocalBooks)
 
             val hasManifest = cloudManifest != null && cloudManifest.items.isNotEmpty()
             if (hasManifest && cloudManifest != null) {
@@ -122,8 +148,11 @@ class SyncOrchestrator(
                 }
             }
 
+            checkCancellation()
             val progressItems = try {
                 backend.listFiles(context, progressFolder)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "[$providerLabel] Failed to fetch progress files list", e)
                 emptyList()
@@ -139,7 +168,7 @@ class SyncOrchestrator(
             }
 
             if (itemsToFetch.isNotEmpty() || hasManifest) {
-                val totalProgressStage = maxOf(itemsToFetch.size, cloudProgressMap.size)
+                val totalProgressStage = if (itemsToFetch.isNotEmpty()) itemsToFetch.size else cloudProgressMap.size
                 progressTracker.startStage(
                     "Синхронизация прогресса",
                     totalProgressStage,
@@ -149,11 +178,12 @@ class SyncOrchestrator(
 
             if (itemsToFetch.isNotEmpty()) {
                 val progressSemaphore = Semaphore(10)
+                val progressFetchDone = java.util.concurrent.atomic.AtomicInteger(0)
                 coroutineScope {
                     val progressJobs = itemsToFetch.map { item ->
                         async {
                             progressSemaphore.withPermit {
-                                if (isCancelled) return@async
+                                checkCancellation()
                                 try {
                                     val cleanPath = backend.normalizePath(item.path.ifBlank { "$progressFolder/${item.name}" })
                                     val jsonStr = backend.downloadText(context, cleanPath)
@@ -163,8 +193,19 @@ class SyncOrchestrator(
                                             if (incoming.lastReadTime >= old.lastReadTime) incoming else old
                                         }
                                     }
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (e: Exception) {
                                     Log.e(TAG, "[$providerLabel] Error downloading progress for ${item.name}", e)
+                                } finally {
+                                    val done = progressFetchDone.incrementAndGet()
+                                    synchronized(progressTracker) {
+                                        progressTracker.updateProgress(
+                                            done,
+                                            itemsToFetch.size,
+                                            "Загрузка прогресса ($providerLabel): $done из ${itemsToFetch.size}"
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -173,15 +214,18 @@ class SyncOrchestrator(
                 }
             }
 
+            checkCancellation()
             // Apply merged cloud progress to local DB, SharedPreferences, and SafeProgressManager
             val readerPrefs = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
             val safeProgressManager = SafeProgressManager.getInstance(context)
             for (cloudProgress in cloudProgressMap.values) {
+                checkCancellation()
                 val localBook = BookReadingStatus.findMatchingLocalBook(
                     cloud = cloudProgress,
                     localBooks = allLocalBooks,
                     bySyncKey = localBooksBySyncKey,
-                    bySha1 = localBooksBySha1
+                    bySha1 = localBooksBySha1,
+                    dedupIndex = localDedupIndex
                 )
                 if (localBook != null) {
                     val resolved = BookReadingStatus.resolveIncomingCloudProgress(localBook, cloudProgress)
@@ -202,6 +246,7 @@ class SyncOrchestrator(
                         if (localBook.sha1.isNotEmpty()) {
                             localBooksBySha1[localBook.sha1] = updatedLocalBook
                         }
+                        localDedupIndex.addOrUpdate(updatedLocalBook)
                         readerPrefs.edit()
                             .putInt("book_page_${localBook.sha1}", resolved.pageIndex)
                             .putInt("book_char_offset_${localBook.sha1}", resolved.charOffset)
@@ -220,13 +265,15 @@ class SyncOrchestrator(
             }
 
             // Stage 1: Получение списка файлов
+            checkCancellation()
             progressTracker.startStage("Получение списка файлов", 0, "Получение списка файлов ($providerLabel)...")
-            if (isCancelled) return SyncRunStats(priorUploaded, priorDownloaded)
             val cloudFiles = try {
                 backend.listFiles(context, syncFolder).filter { item ->
                     val name = item.name.lowercase()
                     BookFormatHelper.isSupported(name) || name.endsWith(".zip")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "[$providerLabel] Stage 1: Failed to retrieve file list from $syncFolder", e)
                 throw Exception("Не удалось получить список файлов ($providerLabel): ${e.localizedMessage}", e)
@@ -270,7 +317,7 @@ class SyncOrchestrator(
                 val jobs = filteredCloudFiles.map { file ->
                     async {
                         semaphore.withPermit {
-                            if (isCancelled) return@async
+                            checkCancellation()
 
                             val normalizedPath = backend.normalizePath(file.path)
                             val cacheKey = backend.cachePathKey(normalizedPath)
@@ -338,6 +385,8 @@ class SyncOrchestrator(
                                                 }
                                             }
                                         }
+                                    } catch (e: CancellationException) {
+                                        throw e
                                     } catch (e: Exception) {
                                         Log.e(TAG, "[$providerLabel] Error calculating SHA-1 for ${file.name}", e)
                                     } finally {
@@ -352,6 +401,8 @@ class SyncOrchestrator(
                                     cloudSha1Map[normalizedPath] = sha1
                                     cloudSha1ToPath[sha1] = normalizedPath
                                 }
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 SyncErrorHandler.logError("SyncOrchestrator Stage 2 ($providerLabel)", e, true)
                             } finally {
@@ -371,8 +422,8 @@ class SyncOrchestrator(
             }
 
             // Stage 3: Сравнение с локальной библиотекой
+            checkCancellation()
             progressTracker.startStage("Сравнение с библиотекой", 0, "Сравнение с библиотекой ($providerLabel)...")
-            if (isCancelled) return SyncRunStats(priorUploaded, priorDownloaded)
 
             val localBooksList = allLocalBooks
             val localBooksByLowerFileName = HashMap<String, BookEntity>(localBooksList.size)
@@ -473,13 +524,14 @@ class SyncOrchestrator(
             val uploadedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val uploadProcessedCount = java.util.concurrent.atomic.AtomicInteger(0)
             if (toUploadBooks.isNotEmpty()) {
+                checkCancellation()
                 progressTracker.startStage("Загрузка на диск", toUploadBooks.size, "Загрузка книг ($providerLabel)...")
                 val uploadSemaphore = Semaphore(8)
                 coroutineScope {
                     val jobs = toUploadBooks.map { book ->
                         async {
                             uploadSemaphore.withPermit {
-                                if (isCancelled) return@async
+                                checkCancellation()
                                 try {
                                     val localFile = book.filePath?.let { File(it) }
                                     val originalName = localFile?.name ?: "${book.title}.fb2"
@@ -511,11 +563,15 @@ class SyncOrchestrator(
                                                 val modified = meta?.modified ?: ""
                                                 val size = meta?.size ?: localFile.length()
                                                 cacheManager.save(book.sha1, cacheKey, modified, size)
+                                            } catch (e: CancellationException) {
+                                                throw e
                                             } catch (e: Exception) {
                                                 Log.e(TAG, "[$providerLabel] Error caching metadata after upload", e)
                                             }
                                         }
                                     }
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (e: Exception) {
                                     SyncErrorHandler.logError("SyncOrchestrator Upload ($providerLabel)", e, true)
                                 } finally {
@@ -552,15 +608,17 @@ class SyncOrchestrator(
             val booksDirectory = getLocalBooksDirectory()
 
             if (toDownloadPaths.isNotEmpty()) {
+                checkCancellation()
                 progressTracker.startStage("Скачивание с диска", toDownloadPaths.size, "Скачивание книг ($providerLabel)...")
                 val downloadSemaphore = Semaphore(8)
                 val downloadDedupIndex = BookDeduplicationIndex(localBooksBySha1.values)
+                val downloadCloudProgressIndex = BookReadingStatus.CloudProgressIndex(cloudProgressMap)
                 val dedupMutex = Mutex()
                 coroutineScope {
                     val jobs = toDownloadPaths.map { remotePath ->
                         async {
                             downloadSemaphore.withPermit {
-                                if (isCancelled) return@async
+                                checkCancellation()
 
                                 val originalName = File(remotePath).name
                                 val cacheKey = backend.cachePathKey(remotePath)
@@ -601,7 +659,8 @@ class SyncOrchestrator(
                                                 coverGradientStart = getRandomGradientStartColor(),
                                                 coverGradientEnd = getRandomGradientEndColor()
                                             )
-                                            val cloudProgress = BookReadingStatus.findMatchingCloudProgress(baseBook, cloudProgressMap)
+                                            val syncKey = SyncKeyHelper.getSyncKey(originalName, finalSha1)
+                                            val cloudProgress = downloadCloudProgressIndex.findMatch(baseBook, syncKey)
                                             val resolvedCloud = if (cloudProgress != null) {
                                                 BookReadingStatus.resolveIncomingCloudProgress(baseBook, cloudProgress)
                                             } else {
@@ -690,10 +749,14 @@ class SyncOrchestrator(
                                                     }
                                                 }
                                             }
+                                        } catch (e: CancellationException) {
+                                            throw e
                                         } catch (e: Exception) {
                                             Log.e(TAG, "Exception creating or inserting BookEntity for $finalTitle", e)
                                         }
                                     }
+                                } catch (e: CancellationException) {
+                                    throw e
                                 } catch (e: Exception) {
                                     SyncErrorHandler.logError("SyncOrchestrator Download ($providerLabel)", e, true)
                                 } finally {
@@ -721,58 +784,61 @@ class SyncOrchestrator(
                 }
             }
 
-            if (isCancelled) {
-                if (finalizeUiState) {
-                    progressTracker.finishStage("Отмена", "Синхронизация отменена пользователем")
-                    progressTracker.showFinalNotification("Синхронизация отменена", "Операция была отменена пользователем.", false)
-                    YandexSyncState.update {
-                        it.copy(
-                            isRunning = false,
-                            stage = YandexSyncState.Stage.IDLE,
-                            statusText = "Синхронизация отменена",
-                            finished = true,
-                            success = false,
-                            error = "Синхронизация отменена"
-                        )
-                    }
-                }
-                return SyncRunStats(priorUploaded + uploadedCount.get(), priorDownloaded + downloadedCount.get())
-            }
+            checkCancellation()
 
             // Upload local reading progress to remote
             val updatedLocalBooks = try {
                 bookDao.getBooksWithProgressSync()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to get local books for progress upload", e)
                 emptyList()
             }
 
-            if (updatedLocalBooks.isNotEmpty() && !isCancelled) {
-                progressTracker.startStage("Отправка прогресса", updatedLocalBooks.size, "Отправка прогресса чтения ($providerLabel)...")
+            val uploadCloudProgressIndex = BookReadingStatus.CloudProgressIndex(cloudProgressMap)
+            val toUploadProgress = updatedLocalBooks.mapNotNull { localBook ->
+                checkCancellation()
+                val fileName = localBook.filePath?.let { File(it).name } ?: "${localBook.title}.fb2"
+                val syncKey = SyncKeyHelper.getSyncKey(fileName, localBook.sha1)
+                if (syncKey.isEmpty()) return@mapNotNull null
+                val cloudProgress = uploadCloudProgressIndex.findMatch(localBook, syncKey)
+                if (BookReadingStatus.shouldUploadLocalProgress(localBook, cloudProgress)) {
+                    Triple(localBook, syncKey, "$syncKey.json")
+                } else {
+                    null
+                }
+            }
+
+            if (toUploadProgress.isNotEmpty()) {
+                checkCancellation()
+                progressTracker.startStage("Отправка прогресса", toUploadProgress.size, "Отправка прогресса чтения ($providerLabel)...")
                 val uploadProgressSemaphore = Semaphore(10)
+                val progressUploadDone = java.util.concurrent.atomic.AtomicInteger(0)
                 coroutineScope {
-                    val progressUploadJobs = updatedLocalBooks.map { localBook ->
+                    val progressUploadJobs = toUploadProgress.map { (localBook, syncKey, cloudProgressName) ->
                         async {
-                            val fileName = localBook.filePath?.let { File(it).name } ?: "${localBook.title}.fb2"
-                            val syncKey = SyncKeyHelper.getSyncKey(fileName, localBook.sha1)
-                            if (syncKey.isEmpty()) return@async
-
-                            val cloudProgressName = "$syncKey.json"
-                            val cloudProgress = BookReadingStatus.findMatchingCloudProgress(localBook, cloudProgressMap)
-                            val shouldUploadProgress = BookReadingStatus.shouldUploadLocalProgress(localBook, cloudProgress)
-
-                            if (shouldUploadProgress) {
-                                uploadProgressSemaphore.withPermit {
-                                    if (isCancelled) return@async
-                                    try {
-                                        val payload = BookReadingStatus.buildCloudPayload(localBook, syncKey)
-                                        val json = progressAdapter.toJson(payload)
-                                        val cleanPath = backend.normalizePath("$progressFolder/$cloudProgressName")
-                                        if (backend.uploadJson(context, cleanPath, json)) {
-                                            cloudProgressMap[syncKey] = payload
-                                        }
-                                    } catch (e: Exception) {
-                                        Log.e(TAG, "[$providerLabel] Error uploading progress for '${localBook.title}'", e)
+                            uploadProgressSemaphore.withPermit {
+                                checkCancellation()
+                                try {
+                                    val payload = BookReadingStatus.buildCloudPayload(localBook, syncKey)
+                                    val json = progressAdapter.toJson(payload)
+                                    val cleanPath = backend.normalizePath("$progressFolder/$cloudProgressName")
+                                    if (backend.uploadJson(context, cleanPath, json)) {
+                                        cloudProgressMap[syncKey] = payload
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.e(TAG, "[$providerLabel] Error uploading progress for '${localBook.title}'", e)
+                                } finally {
+                                    val done = progressUploadDone.incrementAndGet()
+                                    synchronized(progressTracker) {
+                                        progressTracker.updateProgress(
+                                            done,
+                                            toUploadProgress.size,
+                                            "Отправка прогресса ($providerLabel): $done из ${toUploadProgress.size}"
+                                        )
                                     }
                                 }
                             }
@@ -782,15 +848,19 @@ class SyncOrchestrator(
                 }
             }
 
+            checkCancellation()
+
             // Push manifest sync_index.json
             try {
                 val mergedMap = LinkedHashMap<String, BookProgressPayload>(cloudProgressMap)
+                val manifestIndex = BookReadingStatus.CloudProgressIndex(mergedMap)
                 for (book in updatedLocalBooks) {
+                    checkCancellation()
                     if (!BookReadingStatus.hasStartedReading(book)) continue
                     val fileName = book.filePath?.let { File(it).name } ?: "${book.title}.fb2"
                     val syncKey = SyncKeyHelper.getSyncKey(fileName, book.sha1)
                     if (syncKey.isEmpty()) continue
-                    val existing = mergedMap[syncKey]
+                    val existing = mergedMap[syncKey] ?: manifestIndex.findMatch(book, syncKey)
                     if (BookReadingStatus.shouldUploadLocalProgress(book, existing)) {
                         mergedMap[syncKey] = BookReadingStatus.buildCloudPayload(book, syncKey)
                     }
@@ -802,6 +872,8 @@ class SyncOrchestrator(
                 )
                 val manifestJson = manifestAdapter.toJson(manifest)
                 backend.uploadJson(context, manifestPath, manifestJson)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(TAG, "[$providerLabel] Failed pushing manifest", e)
             }
@@ -878,7 +950,8 @@ class SyncOrchestrator(
             "yyyy-MM-dd'T'HH:mm:ssXXX",
             "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
             "yyyy-MM-dd'T'HH:mm:ssZ",
-            "yyyy-MM-dd'T'HH:mm:ss'Z'"
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd HH:mm:ss"
         )
         for (pattern in isoPatterns) {
             try {
@@ -893,6 +966,7 @@ class SyncOrchestrator(
         // RFC 1123 HTTP-date used by WebDAV getlastmodified (e.g. "Thu, 10 Dec 2026 12:00:00 GMT")
         val rfcPatterns = listOf(
             "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "EEE, dd MMM yyyy HH:mm:ss Z",
             "EEE, dd-MMM-yy HH:mm:ss zzz",
             "EEE MMM d HH:mm:ss yyyy"
         )

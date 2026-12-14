@@ -223,13 +223,14 @@ object BookReadingStatus {
 
     /**
      * Находит локальную книгу для облачного payload прогресса:
-     * 1) по syncKey, 2) по sha1, 3) по title+author через BookDeduplicator (если форматы/SHA-1 на устройствах различаются).
+     * 1) по syncKey, 2) по sha1, 3) по title+author через BookDeduplicationIndex (O(1)) или BookDeduplicator.
      */
     fun findMatchingLocalBook(
         cloud: BookProgressPayload,
         localBooks: List<BookEntity>,
         bySyncKey: Map<String, BookEntity>,
-        bySha1: Map<String, BookEntity>
+        bySha1: Map<String, BookEntity>,
+        dedupIndex: BookDeduplicationIndex? = null
     ): BookEntity? {
         bySyncKey[cloud.sha1]?.let { return it }
         bySha1[cloud.sha1]?.let { return it }
@@ -239,9 +240,66 @@ object BookReadingStatus {
                 title = cloud.title,
                 author = cloud.author
             )
-            BookDeduplicator.findDuplicate(probe, localBooks)?.existing?.let { return it }
+            if (dedupIndex != null) {
+                dedupIndex.findDuplicate(probe)?.existing?.let { return it }
+            } else {
+                BookDeduplicator.findDuplicate(probe, localBooks)?.existing?.let { return it }
+            }
         }
         return null
+    }
+
+    /**
+     * Быстрый индекс облачного прогресса для сопоставления за O(1) при массовой отправке прогресса.
+     */
+    class CloudProgressIndex(cloudProgressMap: Map<String, BookProgressPayload>) {
+        private val byKey = HashMap<String, BookProgressPayload>(cloudProgressMap.size * 2)
+        private val byNormTitle = HashMap<String, MutableList<BookProgressPayload>>()
+        private val byStrippedTitle = HashMap<String, MutableList<BookProgressPayload>>()
+
+        init {
+            for ((key, payload) in cloudProgressMap) {
+                if (key.isNotEmpty()) byKey[key] = payload
+                if (payload.sha1.isNotEmpty()) byKey[payload.sha1] = payload
+                val normTitle = BookDeduplicator.normalizeTitle(payload.title)
+                if (normTitle.length >= 2) {
+                    byNormTitle.getOrPut(normTitle) { ArrayList(2) }.add(payload)
+                }
+                val stripped = BookDeduplicator.stripAuthorFromTitle(payload.title, payload.author)
+                if (stripped.length >= 3 && stripped != normTitle) {
+                    byStrippedTitle.getOrPut(stripped) { ArrayList(2) }.add(payload)
+                }
+            }
+        }
+
+        fun findMatch(book: BookEntity, syncKey: String): BookProgressPayload? {
+            byKey[syncKey]?.let { return it }
+            if (book.sha1.isNotEmpty()) {
+                byKey[book.sha1]?.let { return it }
+            }
+            val normTitle = BookDeduplicator.normalizeTitle(book.title)
+            val stripped = BookDeduplicator.stripAuthorFromTitle(book.title, book.author)
+            val candidates = ArrayList<BookProgressPayload>(4)
+            if (normTitle.length >= 2) {
+                byNormTitle[normTitle]?.let { candidates.addAll(it) }
+                byStrippedTitle[normTitle]?.let { candidates.addAll(it) }
+            }
+            if (stripped.length >= 3 && stripped != normTitle) {
+                byNormTitle[stripped]?.let { candidates.addAll(it) }
+                byStrippedTitle[stripped]?.let { candidates.addAll(it) }
+            }
+            for (payload in candidates) {
+                val probe = BookEntity(
+                    sha1 = payload.sha1,
+                    title = payload.title ?: continue,
+                    author = payload.author
+                )
+                if (BookDeduplicator.matchReason(probe, book) != null) {
+                    return payload
+                }
+            }
+            return null
+        }
     }
 
     /**

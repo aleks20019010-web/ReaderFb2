@@ -2,7 +2,10 @@ package com.nightread.app.data
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -78,6 +81,8 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
         val raw = getSyncFolder(context)
         val resolved = try {
             YandexDiskManager.resolveCaseInsensitivePath(context, raw)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             raw
         }
@@ -91,7 +96,10 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
         val token = YandexDiskManager.getToken(context) ?: return false
         return try {
             val resp = YandexDiskManager.api.createDirectory("OAuth $token", normalizePath(path))
+            if (resp.code() == 401) YandexDiskManager.clearToken(context)
             resp.isSuccessful || resp.code() == 409
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             false
         }
@@ -126,6 +134,8 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
     override suspend fun getFileMetadata(context: Context, remotePath: String): ResourceItem? {
         val token = YandexDiskManager.getToken(context) ?: return null
         return try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val clean = normalizePath(remotePath)
             val meta = YandexDiskManager.api.getResource("OAuth $token", clean, limit = 1)
             ResourceItem(
@@ -135,6 +145,8 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
                 size = meta.size,
                 modified = meta.modified
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -143,9 +155,13 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
     override suspend fun downloadText(context: Context, remotePath: String): String? {
         val token = YandexDiskManager.getToken(context) ?: return null
         return try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val clean = normalizePath(remotePath)
             val link = YandexDiskManager.api.getDownloadLink("OAuth $token", clean)
             YandexDiskManager.api.downloadFile(link.href).string()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: retrofit2.HttpException) {
             if (e.code() == 401) YandexDiskManager.clearToken(context)
             null
@@ -159,13 +175,25 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
         val authHeader = "OAuth $token"
         val cleanPath = normalizePath(remotePath)
         return try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val link = try {
                 YandexDiskManager.api.getUploadLink(authHeader, cleanPath)
-            } catch (_: Exception) {
-                val syncFolder = getSyncFolder(context)
-                ensureDirectory(context, syncFolder)
-                ensureDirectory(context, "$syncFolder/Progress")
-                YandexDiskManager.api.getUploadLink(authHeader, cleanPath)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: retrofit2.HttpException) {
+                if (e.code() == 401) {
+                    YandexDiskManager.clearToken(context)
+                    return false
+                }
+                if (e.code() == 404 || e.code() == 409) {
+                    val syncFolder = getSyncFolder(context)
+                    ensureDirectory(context, syncFolder)
+                    ensureDirectory(context, "$syncFolder/Progress")
+                    YandexDiskManager.api.getUploadLink(authHeader, cleanPath)
+                } else {
+                    throw e
+                }
             }
             val resp = YandexDiskManager.api.uploadFile(
                 link.href,
@@ -173,6 +201,8 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
             )
             if (resp.code() == 401) YandexDiskManager.clearToken(context)
             resp.isSuccessful
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             false
         }
@@ -320,6 +350,8 @@ object CloudProgressSyncHelper {
         var lastError: Exception? = null
 
         for (backend in backends) {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             if (!backend.hasNetworkConnection(context)) {
                 Log.d(TAG, "Skipping progress push to ${backend.displayName}: no network")
                 continue
@@ -338,6 +370,8 @@ object CloudProgressSyncHelper {
                     anySucceeded = true
                     Log.d(TAG, "Pushed progress to ${backend.displayName} for $syncKey (${payload.progress}%)")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Failed pushing progress to ${backend.displayName}: ${e.message}")
                 lastError = e
@@ -355,6 +389,8 @@ object CloudProgressSyncHelper {
     ) = withContext(Dispatchers.IO) {
         if (!backend.isConfigured(context) || !backend.hasNetworkConnection(context)) return@withContext
         try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val database = AppDatabase.getDatabase(context)
             val syncFolder = backend.resolveSyncFolder(context)
             val progressFolder = "$syncFolder/Progress"
@@ -371,11 +407,14 @@ object CloudProgressSyncHelper {
                 if (key.isNotEmpty()) localBooksByKey[key] = b
                 if (b.sha1.isNotEmpty()) localBooksBySha1[b.sha1] = b
             }
+            val dedupIndex = BookDeduplicationIndex(allBooks)
 
             val readerPrefs = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
             val safeProgressManager = SafeProgressManager.getInstance(context)
 
             for (item in progressItems) {
+                currentCoroutineContext().ensureActive()
+                if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
                 val itemName = item.name
                 if (!itemName.endsWith(".json", ignoreCase = true)) continue
                 try {
@@ -387,7 +426,8 @@ object CloudProgressSyncHelper {
                             cloud = cloudProgress,
                             localBooks = allBooks,
                             bySyncKey = localBooksByKey,
-                            bySha1 = localBooksBySha1
+                            bySha1 = localBooksBySha1,
+                            dedupIndex = dedupIndex
                         )
                         if (localBook != null) {
                             val resolved = BookReadingStatus.resolveIncomingCloudProgress(localBook, cloudProgress)
@@ -414,10 +454,14 @@ object CloudProgressSyncHelper {
                             }
                         }
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w(TAG, "Error downloading progress file $itemName from ${backend.displayName}: ${e.message}")
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Failed downloading progress from ${backend.displayName}: ${e.message}")
         }

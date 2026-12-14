@@ -131,6 +131,7 @@ class SyncWorker(
         val stateRepo = SyncStateRepository(context)
 
         try {
+            SyncCancellationManager.reset()
             stateRepo.updateState(true, "STARTED", 0)
             YandexSyncState.update {
                 it.copy(
@@ -163,9 +164,17 @@ class SyncWorker(
                     var totalUploaded = 0
                     var totalDownloaded = 0
                     val job = coroutineContext[Job]
+                    job?.invokeOnCompletion { cause ->
+                        if (cause != null) {
+                            SyncCancellationManager.setCancelled(true)
+                        }
+                    }
 
                     val isMulti = reachableBackends.size > 1
                     for ((index, backend) in reachableBackends.withIndex()) {
+                        if (SyncCancellationManager.isCancelled()) {
+                            throw CancellationException("Синхронизация отменена")
+                        }
                         progressTracker?.stop()
                         val tracker = SyncProgressTracker(context, backend.displayName)
                         progressTracker = tracker
@@ -179,13 +188,6 @@ class SyncWorker(
                             backend = backend
                         )
 
-                        job?.invokeOnCompletion {
-                            if (job.isCancelled) {
-                                orch.isCancelled = true
-                                SyncCancellationManager.setCancelled(true)
-                            }
-                        }
-
                         val isLast = index == reachableBackends.lastIndex
                         val stats = orch.syncInternal(
                             finalizeUiState = !isMulti || isLast,
@@ -194,11 +196,13 @@ class SyncWorker(
                         )
                         totalUploaded = stats.uploadedCount
                         totalDownloaded = stats.downloadedCount
-
-                        if (orch.isCancelled) break
                     }
 
-                    if (isMulti && !SyncCancellationManager.isCancelled()) {
+                    if (SyncCancellationManager.isCancelled()) {
+                        throw CancellationException("Синхронизация отменена")
+                    }
+
+                    if (isMulti) {
                         val finishMsg = "Синхронизация завершена! Загружено: $totalUploaded, скачано: $totalDownloaded"
                         progressTracker?.finishStage("Завершено", finishMsg)
                         progressTracker?.showFinalNotification("Синхронизация завершена", finishMsg, true)
@@ -220,6 +224,8 @@ class SyncWorker(
                     Result.success()
                 } catch (e: CancellationException) {
                     Log.d(TAG, "SyncWorker cancelled", e)
+                    progressTracker?.finishStage("Отмена", "Синхронизация отменена пользователем")
+                    progressTracker?.showFinalNotification("Синхронизация отменена", "Операция была отменена пользователем.", false)
                     stateRepo.updateState(false, "CANCELLED", 0)
                     YandexSyncState.update {
                         it.copy(
@@ -254,6 +260,22 @@ class SyncWorker(
                     fileManager.cleanup()
                 }
             }
+        } catch (e: CancellationException) {
+            Log.d(TAG, "SyncWorker cancelled before completion", e)
+            stateRepo.updateState(false, "CANCELLED", 0)
+            YandexSyncState.update {
+                it.copy(
+                    isRunning = false,
+                    stage = YandexSyncState.Stage.IDLE,
+                    statusText = "Синхронизация отменена",
+                    finished = true,
+                    success = false,
+                    error = "Синхронизация отменена"
+                )
+            }
+            SyncSettingsManager.setSyncing(context, false)
+            SyncCancellationManager.reset()
+            return Result.failure()
         } catch (e: Throwable) {
             SyncErrorHandler.logError("SyncWorker Fatal", e, false)
             val errMsg = e.localizedMessage ?: "Критическая ошибка синхронизации"
@@ -269,6 +291,7 @@ class SyncWorker(
             }
             try {
                 SyncSettingsManager.setSyncing(context, false)
+                SyncCancellationManager.reset()
             } catch (ex: Throwable) {
                 Log.e(TAG, "Failed to reset syncing flag on fatal error", ex)
             }

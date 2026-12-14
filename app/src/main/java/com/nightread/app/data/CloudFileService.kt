@@ -2,6 +2,9 @@ package com.nightread.app.data
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.asRequestBody
 import retrofit2.HttpException
@@ -26,14 +29,25 @@ class CloudFileService(private val context: Context) {
         val authHeader = "OAuth $token"
         val cleanPath = YandexDiskManager.normalizePath(remotePath)
         return try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val linkResponse = api.getDownloadLink(authHeader, cleanPath)
             val responseBody = api.downloadFile(linkResponse.href)
             destinationFile.outputStream().use { output ->
                 responseBody.byteStream().use { input ->
-                    input.copyTo(output)
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                    }
                 }
             }
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: HttpException) {
             if (e.code() == 401) {
                 Log.e(TAG, "Token expired while downloading $cleanPath. Clearing token.")
@@ -42,6 +56,7 @@ class CloudFileService(private val context: Context) {
             Log.e(TAG, "HTTP ${e.code()} downloading $cleanPath", e)
             false
         } catch (e: Exception) {
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             Log.e(TAG, "Failed to download $cleanPath", e)
             false
         }
@@ -56,6 +71,8 @@ class CloudFileService(private val context: Context) {
         val authHeader = "OAuth $token"
         val cleanPath = YandexDiskManager.normalizePath(remotePath)
         return try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val linkResponse = api.getUploadLink(authHeader, cleanPath)
             val baseBody = localFile.asRequestBody("application/octet-stream".toMediaType())
             val requestBody = if (onProgress != null) {
@@ -83,6 +100,8 @@ class CloudFileService(private val context: Context) {
             } else {
                 true
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: HttpException) {
             if (e.code() == 401) {
                 Log.e(TAG, "Token expired getting upload link for $cleanPath. Clearing token.")
@@ -91,6 +110,7 @@ class CloudFileService(private val context: Context) {
             Log.e(TAG, "HTTP ${e.code()} uploading $cleanPath", e)
             false
         } catch (e: Exception) {
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             Log.e(TAG, "Failed to upload $cleanPath", e)
             false
         }
@@ -101,6 +121,8 @@ class CloudFileService(private val context: Context) {
         val authHeader = "OAuth $token"
         val cleanPath = YandexDiskManager.normalizePath(remotePath)
         return try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val response = api.deleteResource(authHeader, cleanPath)
             if (!response.isSuccessful) {
                 if (response.code() == 401) {
@@ -111,6 +133,8 @@ class CloudFileService(private val context: Context) {
             } else {
                 true
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: HttpException) {
             if (e.code() == 401) {
                 YandexDiskManager.clearToken(context)
@@ -118,6 +142,7 @@ class CloudFileService(private val context: Context) {
             Log.e(TAG, "HTTP ${e.code()} deleting $cleanPath", e)
             false
         } catch (e: Exception) {
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             Log.e(TAG, "Failed to delete $cleanPath", e)
             false
         }

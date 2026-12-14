@@ -16,6 +16,7 @@ import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.CloudFileService
 import com.nightread.app.data.Sha1Extractor
 import com.nightread.app.data.SyncCacheManager
+import com.nightread.app.data.SyncCancellationManager
 import com.nightread.app.data.SyncOrchestrator
 import com.nightread.app.data.SyncProgressTracker
 import com.nightread.app.data.SyncSettingsManager
@@ -95,6 +96,7 @@ class SyncService : Service() {
 
     private fun startSync() {
         startTime = System.currentTimeMillis()
+        SyncCancellationManager.reset()
         Log.d(TAG, "Starting sync...")
 
         // Запускаем сбор состояния для уведомлений с debounce (sample)
@@ -134,6 +136,9 @@ class SyncService : Service() {
                 var totalDownloaded = 0
 
                 for ((index, backend) in backends.withIndex()) {
+                    if (SyncCancellationManager.isCancelled()) {
+                        throw CancellationException("Синхронизация отменена")
+                    }
                     progressTracker?.stop()
                     val tracker = SyncProgressTracker(context, backend.displayName)
                     progressTracker = tracker
@@ -155,14 +160,26 @@ class SyncService : Service() {
                         )
                     }.onFailure { error ->
                         when (error) {
-                            is CancellationException -> Log.d(TAG, "Sync cancelled by user")
+                            is CancellationException -> {
+                                Log.d(TAG, "Sync cancelled by user")
+                                YandexSyncState.update {
+                                    it.copy(
+                                        isRunning = false,
+                                        stage = YandexSyncState.Stage.IDLE,
+                                        statusText = "Синхронизация отменена",
+                                        finished = true,
+                                        success = false,
+                                        error = "Синхронизация отменена"
+                                    )
+                                }
+                            }
                             is IOException -> Log.e(TAG, "IO error during sync", error)
                             else -> Log.e(TAG, "Sync failed with unexpected error", error)
                         }
                     }.getOrNull() ?: break
                     totalUploaded = stats.uploadedCount
                     totalDownloaded = stats.downloadedCount
-                    if (orch.isCancelled) break
+                    if (orch.isCancelled || SyncCancellationManager.isCancelled()) break
                 }
                 
                 Log.d(TAG, "Sync completed")
@@ -185,7 +202,9 @@ class SyncService : Service() {
             return
         }
         
+        SyncCancellationManager.setCancelled(true)
         orchestrator?.isCancelled = true
+        YandexSyncState.duplicateResolution?.complete(emptyList())
         // Отменяем синхронизацию через корутины
         syncJob?.cancel()
     }
@@ -200,6 +219,7 @@ class SyncService : Service() {
         // Сбрасываем флаги
         isSyncRunning.set(false)
         SyncSettingsManager.setSyncing(this, false)
+        SyncCancellationManager.reset()
         
         // Очищаем ссылки
         orchestrator = null

@@ -6,12 +6,15 @@ import com.nightread.app.service.NewCoverExtractor
 import com.nightread.app.service.Fb2Parser
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -40,6 +43,8 @@ object YandexDiskManager {
                 val response = api.getResource(authHeader, cleanPath, limit = 500)
                 Log.d(TAG, "getFolders API Response: Code 200 (Success) for path='$cleanPath'")
                 response.embedded?.items?.filter { it.type == "dir" } ?: emptyList()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: retrofit2.HttpException) {
                 val code = e.code()
                 val errorBody = e.response()?.errorBody()?.string()
@@ -183,6 +188,8 @@ object YandexDiskManager {
             saveToken(context, token)
             Log.d("AUTH_ERROR", "connect: Token successfully validated and saved.")
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("AUTH_ERROR", "connect: Validation failed for token. Token NOT saved.", e)
             false
@@ -196,9 +203,13 @@ object YandexDiskManager {
         val progressFolder = "$syncFolder/Progress"
         val paths = listOf(syncFolder, progressFolder)
         for (path in paths) {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             try {
                 api.createDirectory(authHeader, path)
                 Log.d(TAG, "Directory created or verified: $path")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.d(TAG, "Directory already exists or could not be created: $path. Error: ${e.message}")
             }
@@ -222,6 +233,8 @@ object YandexDiskManager {
         
         var currentPath = "/"
         for (part in parts) {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             try {
                 Log.d(TAG, "resolveCaseInsensitivePath: Resolving part '$part' in currentPath='$currentPath'")
                 val response = api.getResource(
@@ -239,6 +252,8 @@ object YandexDiskManager {
                 } else {
                     currentPath = if (currentPath == "/") "/$part" else "$currentPath/$part"
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: retrofit2.HttpException) {
                 Log.e(TAG, "resolveCaseInsensitivePath API Error: Code ${e.code()}, Body: ${e.response()?.errorBody()?.string()}")
                 if (e.code() == 401) {
@@ -262,6 +277,8 @@ object YandexDiskManager {
             api.getResource(authHeader, cleanPath, limit = 1, fields = "type")
             Log.d(TAG, "checkPathExists: Path '$cleanPath' exists (Code 200)")
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.d(TAG, "checkPathExists: Path '$cleanPath' does not exist or failed: ${e.message}")
             false
@@ -277,8 +294,22 @@ object YandexDiskManager {
         var currentDelay = initialDelayMs
         var lastException: Throwable? = null
         for (attempt in 1..maxAttempts) {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             try {
                 return block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: retrofit2.HttpException) {
+                if (e.code() == 401 || e.code() == 403 || e.code() == 404) {
+                    throw e
+                }
+                lastException = e
+                Log.w(TAG, "Attempt $attempt failed (HTTP ${e.code()}): ${e.message}. Retrying in ${currentDelay}ms...")
+                if (attempt < maxAttempts) {
+                    kotlinx.coroutines.delay(currentDelay)
+                    currentDelay = (currentDelay * backoffFactor).toLong()
+                }
             } catch (e: Exception) {
                 lastException = e
                 Log.w(TAG, "Attempt $attempt failed: ${e.message}. Retrying in ${currentDelay}ms...")
@@ -303,11 +334,21 @@ object YandexDiskManager {
         val limit = 100 // Safe, standard limit that Yandex definitely supports
         var hasMore = true
         var page = 1
+        val maxPages = 2000
+        val seenNextUrls = HashSet<String>()
+        val seenOffsets = HashSet<Int>()
 
         val cleanPath = normalizePath(path)
         Log.d(TAG, "getAllFilesFromFolder: Starting listing for path='$cleanPath'. Prefix 'disk:' removed.")
 
         while (hasMore) {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+            if (page > maxPages) {
+                Log.w(TAG, "getAllFilesFromFolder: Reached safety page cap ($maxPages) for '$cleanPath', stopping pagination.")
+                break
+            }
+
             val response: ResourceResponse? = try {
                 retryWithDelay(maxAttempts = 3, initialDelayMs = 1500) {
                     if (!nextUrl.isNullOrBlank()) {
@@ -318,6 +359,8 @@ object YandexDiskManager {
                         api.getResource(authHeader, cleanPath, limit = limit, offset = offset)
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: retrofit2.HttpException) {
                 val code = e.code()
                 val errorBody = e.response()?.errorBody()?.string()
@@ -348,7 +391,8 @@ object YandexDiskManager {
             } else {
                 val fileItems = pageItems.filter { it.type == "file" }
                 items.addAll(fileItems)
-                
+                offset += pageItems.size
+
                 val total = embedded?.total ?: 0
                 Log.d(TAG, "getAllFilesFromFolder: Added ${fileItems.size} files. Total gathered so far: ${items.size}. Total files in folder: $total")
 
@@ -360,20 +404,24 @@ object YandexDiskManager {
 
                 // Retrieve _links.next link if available
                 val nextLinkObj = response.links?.get("next") ?: embedded?.links?.get("next")
-                val oldNextUrl = nextUrl
-                nextUrl = nextLinkObj?.href
+                val candidateNextUrl = nextLinkObj?.href
 
-                if (!nextUrl.isNullOrBlank() && nextUrl != oldNextUrl) {
+                if (!candidateNextUrl.isNullOrBlank() && seenNextUrls.add(candidateNextUrl)) {
+                    nextUrl = candidateNextUrl
                     page++
                     hasMore = true
                 } else {
-                    // Fallback pagination when _links.next is missing or unchanged
+                    // Fallback pagination when _links.next is missing or already seen
+                    nextUrl = null
                     val returnedLimit = embedded?.limit ?: limit
-                    offset += pageItems.size
-                    if (total > 0) {
-                        hasMore = offset < total
+                    hasMore = if (total > 0) {
+                        offset < total
                     } else {
-                        hasMore = pageItems.size >= returnedLimit
+                        pageItems.size >= returnedLimit
+                    }
+                    if (hasMore && !seenOffsets.add(offset)) {
+                        Log.w(TAG, "getAllFilesFromFolder: Detected repeated offset=$offset, stopping pagination.")
+                        hasMore = false
                     }
                     if (hasMore) {
                         page++
@@ -391,16 +439,27 @@ object YandexDiskManager {
         val authHeader = "OAuth $token"
         val cleanPath = normalizePath(path)
         try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             Log.d(TAG, "downloadFileToTemp: Downloading cleanPath='$cleanPath'")
             val linkResponse = api.getDownloadLink(authHeader, cleanPath)
             val responseBody = api.downloadFile(linkResponse.href)
             tempFile.outputStream().use { output ->
                 responseBody.byteStream().use { input ->
-                    input.copyTo(output)
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                    }
                 }
             }
             Log.d(TAG, "downloadFileToTemp successful for: $cleanPath")
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: retrofit2.HttpException) {
             Log.e(TAG, "downloadFileToTemp failed with HTTP error: Code ${e.code()}. Body: ${e.response()?.errorBody()?.string()}", e)
             if (e.code() == 401) {
@@ -417,6 +476,8 @@ object YandexDiskManager {
         val token = getToken(context) ?: return@withContext false
         val authHeader = "OAuth $token"
         try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val originalName = file.name
             val totalSize = file.length()
             
@@ -471,7 +532,10 @@ object YandexDiskManager {
             
             Log.d(TAG, "Uploaded book and cached SHA-1: $cleanPath")
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             Log.e(TAG, "Error uploading book: $cleanPath", e)
             false
         } finally {
@@ -496,6 +560,8 @@ object YandexDiskManager {
         val token = getToken(context) ?: return@withContext
         val authHeader = "OAuth $token"
         try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val database = AppDatabase.getDatabase(context)
             val book = database.bookDao().getBookBySha1(sha1) ?: return@withContext
             val effectiveChar = maxOf(progressChar, book.currentProgressChar)
@@ -512,10 +578,20 @@ object YandexDiskManager {
             val cleanPath = normalizePath("$syncFolder/Progress/$cloudProgressName")
             val link = try {
                 api.getUploadLink(authHeader, cleanPath)
-            } catch (e: Exception) {
-                Log.d(TAG, "Failed to get upload link, initializing directories... Error: ${e.message}")
-                initDirectories(authHeader, syncFolder)
-                api.getUploadLink(authHeader, cleanPath)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: retrofit2.HttpException) {
+                if (e.code() == 401) {
+                    clearToken(context)
+                    throw e
+                }
+                if (e.code() == 404 || e.code() == 409) {
+                    Log.d(TAG, "Failed to get upload link (${e.code()}), initializing directories...")
+                    initDirectories(authHeader, syncFolder)
+                    api.getUploadLink(authHeader, cleanPath)
+                } else {
+                    throw e
+                }
             }
             val uploadResp = api.uploadFile(link.href, json.toByteArray(StandardCharsets.UTF_8).toRequestBody("application/json".toMediaType()))
             if (!uploadResp.isSuccessful) {
@@ -523,6 +599,8 @@ object YandexDiskManager {
                 throw java.io.IOException("Failed uploading progress for $sha1: HTTP ${uploadResp.code()}")
             }
             Log.d(TAG, "Direct push progress for book $sha1 (key: $syncKey, pct=${payload.progress}%) successful.")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to push single progress to cloud", e)
             throw e
@@ -534,6 +612,8 @@ object YandexDiskManager {
         val syncFolder = getSyncFolder(context)
         val authHeader = "OAuth $token"
         try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val database = AppDatabase.getDatabase(context)
             val progressFolder = "$syncFolder/Progress"
             val progressItems = getAllFilesFromFolder(context, authHeader, progressFolder)
@@ -547,10 +627,13 @@ object YandexDiskManager {
                 if (key.isNotEmpty()) localBooksByKey[key] = b
                 if (b.sha1.isNotEmpty()) localBooksBySha1[b.sha1] = b
             }
+            val dedupIndex = BookDeduplicationIndex(allBooks)
 
             for (item in progressItems) {
+                currentCoroutineContext().ensureActive()
+                if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
                 val itemName = item.name ?: ""
-                if (itemName.endsWith(".json")) {
+                if (itemName.endsWith(".json", ignoreCase = true)) {
                     try {
                         val cleanPath = normalizePath(item.path ?: "$progressFolder/$itemName")
                         val linkResponse = api.getDownloadLink(authHeader, cleanPath)
@@ -563,7 +646,8 @@ object YandexDiskManager {
                                     cloud = cloudProgress,
                                     localBooks = allBooks,
                                     bySyncKey = localBooksByKey,
-                                    bySha1 = localBooksBySha1
+                                    bySha1 = localBooksBySha1,
+                                    dedupIndex = dedupIndex
                                 )
                                 if (localBook != null) {
                                     val resolved = BookReadingStatus.resolveIncomingCloudProgress(localBook, cloudProgress)
@@ -593,11 +677,15 @@ object YandexDiskManager {
                                 }
                             }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.e(TAG, "Error downloading individual progress file: $itemName", e)
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to download progress from cloud", e)
         }
@@ -611,6 +699,8 @@ object YandexDiskManager {
         val token = getToken(context) ?: return@withContext false
         val authHeader = "OAuth $token"
         try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val database = AppDatabase.getDatabase(context)
             val books = database.bookDao().getBooksWithProgressSync()
             val mergedMap = LinkedHashMap<String, BookProgressPayload>(existingCloudProgress)
@@ -631,9 +721,19 @@ object YandexDiskManager {
             val cleanPath = normalizePath("$syncFolder/sync_index.json")
             val link = try {
                 api.getUploadLink(authHeader, cleanPath)
-            } catch (e: Exception) {
-                initDirectories(authHeader, syncFolder)
-                api.getUploadLink(authHeader, cleanPath)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: retrofit2.HttpException) {
+                if (e.code() == 401) {
+                    clearToken(context)
+                    return@withContext false
+                }
+                if (e.code() == 404 || e.code() == 409) {
+                    initDirectories(authHeader, syncFolder)
+                    api.getUploadLink(authHeader, cleanPath)
+                } else {
+                    throw e
+                }
             }
             val uploadResp = api.uploadFile(link.href, json.toByteArray(StandardCharsets.UTF_8).toRequestBody("application/json".toMediaType()))
             if (!uploadResp.isSuccessful) {
@@ -643,6 +743,8 @@ object YandexDiskManager {
             }
             Log.d(TAG, "Sync manifest successfully pushed to cloud (${items.size} books).")
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to push sync manifest", e)
             false
@@ -654,6 +756,8 @@ object YandexDiskManager {
         val token = getToken(context) ?: return@withContext null
         val authHeader = "OAuth $token"
         try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val cleanPath = normalizePath("$syncFolder/sync_index.json")
             val linkResponse = api.getDownloadLink(authHeader, cleanPath)
             val body = api.downloadFile(linkResponse.href)
@@ -663,6 +767,8 @@ object YandexDiskManager {
                 return@withContext adapter.fromJson(jsonStr)
             }
             null
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.d(TAG, "No sync manifest found on cloud or failed to fetch: ${e.message}")
             null
@@ -672,12 +778,18 @@ object YandexDiskManager {
     suspend fun pushAllProgressToCloud(context: Context) = withContext(Dispatchers.IO) {
         val token = getToken(context) ?: return@withContext
         try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             pushSyncManifestToCloud(context)
             val database = AppDatabase.getDatabase(context)
             val books = database.bookDao().getStartedBookOffsets()
             for (book in books) {
+                currentCoroutineContext().ensureActive()
+                if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
                 pushProgressToCloud(context, book.sha1, book.currentProgressChar)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed to push all progress to cloud", e)
         }
@@ -697,7 +809,11 @@ object YandexDiskManager {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putLong("last_sync_time", System.currentTimeMillis()).apply()
         try {
-            com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(context)
+            com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
+                context = context,
+                forceReplace = true,
+                targetProvider = SyncProvider.YANDEX_DISK
+            )
         } catch (e: Exception) {
             android.util.Log.e("YandexDiskManager", "Error rescheduling auto sync", e)
         }
@@ -713,6 +829,8 @@ object YandexDiskManager {
         val authHeader = "OAuth $token"
         val cleanPath = normalizePath(path)
         try {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             Log.d(TAG, "deleteFile: Deleting resource '$cleanPath'")
             val response = api.deleteResource(authHeader, cleanPath, permanently = true)
             if (response.isSuccessful) {
@@ -722,6 +840,8 @@ object YandexDiskManager {
                 Log.e(TAG, "deleteFile failed with code: ${response.code()} for path: $cleanPath")
                 false
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "deleteFile failed for path: $cleanPath", e)
             false
@@ -748,6 +868,9 @@ class ProgressRequestBody(
         
         val countingSink = object : okio.ForwardingSink(sink) {
             override fun write(source: okio.Buffer, byteCount: Long) {
+                if (SyncCancellationManager.isCancelled()) {
+                    throw java.io.IOException("Upload cancelled by user")
+                }
                 super.write(source, byteCount)
                 bytesWritten += byteCount
                 onProgress(bytesWritten, total)

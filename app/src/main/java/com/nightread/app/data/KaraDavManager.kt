@@ -38,8 +38,14 @@ import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 
 data class KaraDavConfig(
     val serverUrl: String = "",
@@ -193,7 +199,11 @@ object KaraDavManager {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putLong(KEY_LAST_SYNC_TIME, System.currentTimeMillis()).apply()
         try {
-            com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(context)
+            com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
+                context = context,
+                forceReplace = true,
+                targetProvider = SyncProvider.KARADAV
+            )
         } catch (e: Exception) {
             Log.e(TAG, "Error rescheduling auto sync", e)
         }
@@ -313,6 +323,35 @@ object KaraDavManager {
             current = current.priorResponse
         }
         return result
+    }
+
+    private suspend fun Call.awaitCancellable(): Response {
+        if (SyncCancellationManager.isCancelled()) {
+            throw CancellationException("Синхронизация отменена")
+        }
+        currentCoroutineContext().ensureActive()
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation {
+                runCatching { cancel() }
+            }
+            enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (!cont.isCancelled) {
+                        cont.resumeWith(Result.failure(e))
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (!cont.isActive) {
+                        runCatching { response.close() }
+                        return
+                    }
+                    cont.resume(response) { _, res, _ ->
+                        runCatching { res.close() }
+                    }
+                }
+            })
+        }
     }
 
     private fun configureInsecureSsl(builder: OkHttpClient.Builder) {
@@ -468,7 +507,7 @@ object KaraDavManager {
             .header("Depth", "1")
             .build()
 
-        client.newCall(request).execute().use { resp ->
+        client.newCall(request).awaitCancellable().use { resp ->
             if (resp.code == 404) {
                 return@withContext emptyList()
             }
@@ -490,6 +529,8 @@ object KaraDavManager {
     suspend fun listFolders(context: Context, folderPath: String = "/"): List<ResourceItem> {
         return try {
             listResources(context, folderPath).filter { it.type == "dir" }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error listing folders for $folderPath", e)
             emptyList()
@@ -510,11 +551,13 @@ object KaraDavManager {
             .build()
 
         try {
-            client.newCall(request).execute().use { resp ->
+            client.newCall(request).awaitCancellable().use { resp ->
                 if (!resp.isSuccessful && resp.code != 207) return@withContext null
                 val xml = resp.body?.string().orEmpty()
                 parsePropfindResponse(xml, config, requestedFolder = null).firstOrNull()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Failed to get metadata for $cleanPath: ${e.message}")
             null
@@ -531,6 +574,10 @@ object KaraDavManager {
         val segments = cleanPath.split('/').filter { it.isNotEmpty() }
         var current = ""
         for (segment in segments) {
+            if (SyncCancellationManager.isCancelled()) {
+                throw CancellationException("Синхронизация отменена")
+            }
+            currentCoroutineContext().ensureActive()
             current += "/$segment"
             if (directoryExists(client, config, current)) continue
             val url = buildUrl(config, current, isCollection = true)
@@ -538,7 +585,7 @@ object KaraDavManager {
                 .url(url)
                 .method("MKCOL", ByteArray(0).toRequestBody(null))
                 .build()
-            client.newCall(mkcolReq).execute().use { resp ->
+            client.newCall(mkcolReq).awaitCancellable().use { resp ->
                 val ok = resp.code in listOf(200, 201, 204, 301, 302, 405)
                 if (!ok) {
                     if (resp.code == 401) throw IOException("HTTP 401: Ошибка авторизации KaraDAV")
@@ -550,7 +597,7 @@ object KaraDavManager {
         true
     }
 
-    private fun directoryExists(client: OkHttpClient, config: KaraDavConfig, folderPath: String): Boolean {
+    private suspend fun directoryExists(client: OkHttpClient, config: KaraDavConfig, folderPath: String): Boolean {
         val url = buildUrl(config, folderPath, isCollection = true)
         val req = Request.Builder()
             .url(url)
@@ -558,10 +605,12 @@ object KaraDavManager {
             .header("Depth", "0")
             .build()
         return try {
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).awaitCancellable().use { resp ->
                 if (resp.code == 401) throw IOException("HTTP 401: Ошибка авторизации KaraDAV")
                 resp.isSuccessful || resp.code == 207
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: IOException) {
             if (e.message?.contains("401") == true) throw e
             false
@@ -577,7 +626,7 @@ object KaraDavManager {
 
         try {
             val request = Request.Builder().url(url).get().build()
-            client.newCall(request).execute().use { resp ->
+            client.newCall(request).awaitCancellable().use { resp ->
                 if (!resp.isSuccessful) {
                     Log.e(TAG, "Download failed ($cleanPath): HTTP ${resp.code}")
                     return@withContext false
@@ -586,11 +635,23 @@ object KaraDavManager {
                 destinationFile.parentFile?.let { if (!it.exists()) it.mkdirs() }
                 destinationFile.outputStream().use { out ->
                     body.byteStream().use { input ->
-                        input.copyTo(out)
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            if (SyncCancellationManager.isCancelled()) {
+                                throw CancellationException("Синхронизация отменена")
+                            }
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            out.write(buffer, 0, read)
+                        }
                     }
                 }
                 true
             }
+        } catch (e: CancellationException) {
+            runCatching { if (destinationFile.exists()) destinationFile.delete() }
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Download error ($cleanPath)", e)
             false
@@ -606,7 +667,7 @@ object KaraDavManager {
 
         return@withContext try {
             val request = Request.Builder().url(url).get().build()
-            client.newCall(request).execute().use { resp ->
+            client.newCall(request).awaitCancellable().use { resp ->
                 if (resp.code == 404) return@withContext null
                 if (!resp.isSuccessful) {
                     Log.w(TAG, "downloadText ($cleanPath) HTTP ${resp.code}")
@@ -614,6 +675,8 @@ object KaraDavManager {
                 }
                 resp.body?.string()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.d(TAG, "downloadText failed for $cleanPath: ${e.message}")
             null
@@ -654,7 +717,7 @@ object KaraDavManager {
                 .put(requestBody)
                 .header("Overwrite", "T")
                 .build()
-            return client.newCall(req).execute().use { it.code }
+            return client.newCall(req).awaitCancellable().use { it.code }
         }
 
         try {
@@ -672,6 +735,8 @@ object KaraDavManager {
                 Log.e(TAG, "Upload failed ($cleanPath): HTTP $code")
                 false
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Upload error ($cleanPath)", e)
             false
@@ -693,7 +758,7 @@ object KaraDavManager {
                 .put(body)
                 .header("Overwrite", "T")
                 .build()
-            return client.newCall(req).execute().use { it.code }
+            return client.newCall(req).awaitCancellable().use { it.code }
         }
 
         try {
@@ -711,6 +776,8 @@ object KaraDavManager {
                 Log.e(TAG, "uploadJson failed ($cleanPath): HTTP $code")
                 false
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "uploadJson error ($cleanPath)", e)
             false
@@ -726,9 +793,11 @@ object KaraDavManager {
 
         try {
             val req = Request.Builder().url(url).delete().build()
-            client.newCall(req).execute().use { resp ->
+            client.newCall(req).awaitCancellable().use { resp ->
                 resp.code in listOf(200, 202, 204, 404)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Delete error ($cleanPath)", e)
             false
