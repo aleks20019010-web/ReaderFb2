@@ -20,6 +20,7 @@ class NewBooksFragment : Fragment() {
 
     private lateinit var rvNewBooks: RecyclerView
     private lateinit var adapter: BookAdapter
+    private lateinit var selectionHelper: BookSelectionHelper
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -35,13 +36,6 @@ class NewBooksFragment : Fragment() {
         GalaxyBgHelper.applyBackground(view)
 
         val glassHeader = view.findViewById<View>(R.id.glassHeader)
-        glassHeader.findViewById<TextView>(R.id.header_title).text = getString(R.string.title_new_books)
-        val btnLeft = glassHeader.findViewById<ImageButton>(R.id.header_btn_left)
-        btnLeft.setImageResource(R.drawable.ic_action_menu)
-        btnLeft.setOnClickListener {
-            (activity as? MainActivity)?.openDrawer()
-        }
-
         rvNewBooks = view.findViewById(R.id.rvNewBooks)
         rvNewBooks.layoutManager = GridLayoutManager(requireContext(), 3)
 
@@ -61,6 +55,24 @@ class NewBooksFragment : Fragment() {
         )
         rvNewBooks.adapter = adapter
 
+        selectionHelper = BookSelectionHelper(
+            context = requireContext(),
+            activity = activity,
+            glassHeader = glassHeader,
+            adapter = adapter,
+            lifecycleOwner = viewLifecycleOwner,
+            backPressedDispatcher = requireActivity().onBackPressedDispatcher,
+            normalTitle = getString(R.string.title_new_books),
+            normalLeftIconRes = R.drawable.ic_action_menu,
+            onNormalLeftClick = { (activity as? MainActivity)?.openDrawer() },
+            onBooksDeleted = { loadNewBooks() }
+        )
+
+        loadNewBooks()
+    }
+
+    override fun onResume() {
+        super.onResume()
         loadNewBooks()
     }
 
@@ -71,6 +83,7 @@ class NewBooksFragment : Fragment() {
                 db.bookDao().getRecentlyAddedBooks()
             }
             adapter.updateData(newBooks)
+            selectionHelper.refreshHeaderUi()
         }
     }
 }

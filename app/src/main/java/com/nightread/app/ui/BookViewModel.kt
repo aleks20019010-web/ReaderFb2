@@ -211,6 +211,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                         filePath = permanentFile.absolutePath,
                         title = bookTitle
                     )
+                    runCatching { database.deletedBookDao().deleteBySha1s(listOf(finalBook.sha1)) }
                     if (duplicateMatch != null) {
                         val merged = BookDeduplicator.mergeDuplicate(duplicateMatch.existing, finalBook)
                         bookDao.updateBook(merged)
@@ -235,24 +236,38 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun deleteBook(book: BookEntity, context: Context? = null) {
+    fun deleteBook(
+        book: BookEntity,
+        context: Context? = null,
+        deleteFromDevice: Boolean = false,
+        onComplete: ((com.nightread.app.data.BookDeletionResult) -> Unit)? = null
+    ) {
+        deleteBooks(listOf(book), deleteFromDevice = deleteFromDevice, context = context, onComplete = onComplete)
+    }
+
+    fun deleteBooks(
+        books: List<BookEntity>,
+        deleteFromDevice: Boolean,
+        context: Context? = null,
+        onComplete: ((com.nightread.app.data.BookDeletionResult) -> Unit)? = null
+    ) {
+        val ctx = context?.applicationContext ?: getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                bookDao.deleteBookBySha1(book.sha1)
-                val ctx = context?.applicationContext ?: getApplication<Application>()
-                if (book.filePath != null) {
-                    val f = File(book.filePath)
-                    if (f.exists() && f.absolutePath.startsWith(ctx.filesDir.absolutePath)) {
-                        f.delete()
-                    }
-                }
-                val cover1 = File(ctx.filesDir, "covers/cover_${book.sha1}.jpg")
-                if (cover1.exists()) cover1.delete()
-                val cover2 = File(ctx.filesDir, "covers/${book.sha1}.jpg")
-                if (cover2.exists()) cover2.delete()
-                ScannerPreferences(ctx).clearDuplicateSkippedCache()
+            val result = try {
+                com.nightread.app.data.BookDeletionManager.deleteBooks(
+                    context = ctx,
+                    books = books,
+                    deleteFromDevice = deleteFromDevice,
+                    recordAsDeleted = true
+                )
             } catch (e: Exception) {
-                Log.e("BookViewModel", "Error deleting book: ${book.title}", e)
+                Log.e("BookViewModel", "Error deleting books", e)
+                com.nightread.app.data.BookDeletionResult(0, 0, 0, books.size)
+            }
+            if (onComplete != null) {
+                withContext(Dispatchers.Main) {
+                    onComplete(result)
+                }
             }
         }
     }
@@ -347,6 +362,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                     filePath = permanentFile.absolutePath,
                     title = bookTitle
                 )
+                runCatching { database.deletedBookDao().deleteBySha1s(listOf(finalBook.sha1)) }
                 val isNew = bookDao.importOrUpdateBookReturningIsNew(finalBook)
                 withContext(Dispatchers.Main) {
                     if (isNew) {
@@ -370,6 +386,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 bookDao.deleteAllScannedFiles()
+                database.deletedBookDao().deleteAllDeletedBooks()
                 ScannerPreferences(getApplication<Application>().applicationContext).clearDuplicateSkippedCache()
             } catch (e: Exception) {
                 Log.e("BookViewModel", "Error clearing cache", e)
@@ -381,6 +398,8 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 bookDao.deleteAllBooks()
+                bookDao.deleteAllScannedFiles()
+                database.deletedBookDao().deleteAllDeletedBooks()
                 ScannerPreferences(getApplication<Application>().applicationContext).clearDuplicateSkippedCache()
             } catch (e: Exception) {
                 Log.e("BookViewModel", "Error clearing library", e)

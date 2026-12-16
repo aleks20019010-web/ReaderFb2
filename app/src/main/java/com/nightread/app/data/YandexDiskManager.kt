@@ -29,18 +29,23 @@ import java.util.concurrent.TimeUnit
 object YandexDiskManager {
 
 
-    suspend fun getFolders(context: Context, path: String = "/"): List<ResourceItem> {
+    suspend fun getFolders(
+        context: Context,
+        path: String = "/",
+        throwOnError: Boolean = false
+    ): List<ResourceItem> {
         return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val token = getToken(context) ?: return@withContext emptyList()
+            val token = getToken(context)
+                ?: if (throwOnError) throw IllegalStateException("Требуется авторизация Яндекс Диска") else return@withContext emptyList()
             val authHeader = "OAuth $token"
             val cleanPath = normalizePath(path)
             Log.d(TAG, "getFolders: Requesting path='$cleanPath'. Prefix 'disk:' removed.")
-            
+
             val maskedToken = if (token.length > 8) "${token.take(4)}...${token.takeLast(4)}" else "***"
             Log.d(TAG, "getFolders Auth Header: 'OAuth $maskedToken' (Length: ${token.length})")
 
             try {
-                val response = api.getResource(authHeader, cleanPath, limit = 500)
+                val response = metadataApi.getResource(authHeader, cleanPath, limit = 500)
                 Log.d(TAG, "getFolders API Response: Code 200 (Success) for path='$cleanPath'")
                 response.embedded?.items?.filter { it.type == "dir" } ?: emptyList()
             } catch (e: CancellationException) {
@@ -53,9 +58,11 @@ object YandexDiskManager {
                     Log.e(TAG, "Token expired/invalid. Clearing token.")
                     clearToken(context)
                 }
+                if (throwOnError) throw e
                 emptyList()
             } catch (e: Exception) {
                 Log.e(TAG, "getFolders Connection/Parsing Error: ${e.message}", e)
+                if (throwOnError) throw e
                 emptyList()
             }
         }
@@ -102,16 +109,39 @@ object YandexDiskManager {
     private val okHttpClient = OkHttpClient.Builder()
         .connectionPool(okhttp3.ConnectionPool(8, 30, TimeUnit.SECONDS))
         .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(25, TimeUnit.SECONDS)
+        .callTimeout(5, TimeUnit.MINUTES)
         .retryOnConnectionFailure(true)
+        .eventListenerFactory(SyncCancellationManager.newOkHttpEventListenerFactory())
+        .addInterceptor { chain ->
+            if (SyncCancellationManager.isCancelled()) {
+                throw java.io.IOException("Синхронизация отменена")
+            }
+            chain.proceed(chain.request())
+        }
         .build()
+
+    private val metadataOkHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .callTimeout(25, TimeUnit.SECONDS)
+            .build()
+    }
 
     val api: YandexDiskApi by lazy {
         Retrofit.Builder()
             .baseUrl(BASE_URL)
             .client(okHttpClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(YandexDiskApi::class.java)
+    }
+
+    private val metadataApi: YandexDiskApi by lazy {
+        Retrofit.Builder()
+            .baseUrl(BASE_URL)
+            .client(metadataOkHttpClient)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
             .create(YandexDiskApi::class.java)
@@ -164,7 +194,7 @@ object YandexDiskManager {
         val token = getToken(context) ?: throw IllegalStateException("Not authorized")
         try {
             retryWithDelay(maxAttempts = 2, initialDelayMs = 500) {
-                api.getDiskInfo("OAuth $token")
+                metadataApi.getDiskInfo("OAuth $token")
             }
         } catch (e: CancellationException) {
             throw e
@@ -189,7 +219,7 @@ object YandexDiskManager {
             val authHeader = "OAuth $token"
             Log.d("AUTH_ERROR", "connect: Validating received token...")
             retryWithDelay(maxAttempts = 2, initialDelayMs = 500) {
-                api.getDiskInfo(authHeader)
+                metadataApi.getDiskInfo(authHeader)
             }
             saveToken(context, token)
             Log.d("AUTH_ERROR", "connect: Token successfully validated and saved.")
@@ -214,18 +244,21 @@ object YandexDiskManager {
      * Creates folders on Yandex Disk if they don't already exist
      */
     private suspend fun initDirectories(authHeader: String, syncFolder: String) {
-        val progressFolder = "$syncFolder/Progress"
-        val paths = listOf(syncFolder, progressFolder)
-        for (path in paths) {
+        val cleanSyncFolder = normalizePath(syncFolder)
+        val progressFolder = normalizePath("$cleanSyncFolder/Progress")
+        val segments = progressFolder.split('/').filter { it.isNotEmpty() }
+        var current = ""
+        for (segment in segments) {
             currentCoroutineContext().ensureActive()
             if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+            current += "/$segment"
             try {
-                api.createDirectory(authHeader, path)
-                Log.d(TAG, "Directory created or verified: $path")
+                val resp = metadataApi.createDirectory(authHeader, current)
+                Log.d(TAG, "Directory create status=${resp.code()}: $current")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.d(TAG, "Directory already exists or could not be created: $path. Error: ${e.message}")
+                Log.d(TAG, "Directory already exists or could not be created: $current. Error: ${e.message}")
             }
         }
     }
@@ -233,25 +266,30 @@ object YandexDiskManager {
     suspend fun resolveCaseInsensitivePath(context: Context, path: String): String {
         val token = getToken(context) ?: return path
         val authHeader = "OAuth $token"
-        
+
         val cleanPath = normalizePath(path)
         Log.d(TAG, "resolveCaseInsensitivePath: input='$path' -> cleanPath='$cleanPath'")
-        if (checkPathExists(authHeader, cleanPath)) {
+        val existsStatus = checkPathExists(context, authHeader, cleanPath)
+        if (existsStatus == PathCheckStatus.EXISTS) {
             Log.d(TAG, "resolveCaseInsensitivePath: Path '$cleanPath' exists as-is.")
             return cleanPath
         }
-        
-        Log.d(TAG, "resolveCaseInsensitivePath: Path '$cleanPath' does not exist as-is. Resolving case-insensitively.")
+        if (existsStatus == PathCheckStatus.ERROR) {
+            Log.w(TAG, "resolveCaseInsensitivePath: Network/auth error checking '$cleanPath', skipping segment walk.")
+            return cleanPath
+        }
+
+        Log.d(TAG, "resolveCaseInsensitivePath: Path '$cleanPath' does not exist as-is (404). Resolving case-insensitively.")
         val parts = cleanPath.split("/").filter { it.isNotEmpty() }
         if (parts.isEmpty()) return "/"
-        
+
         var currentPath = "/"
         for (part in parts) {
             currentCoroutineContext().ensureActive()
             if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             try {
                 Log.d(TAG, "resolveCaseInsensitivePath: Resolving part '$part' in currentPath='$currentPath'")
-                val response = api.getResource(
+                val response = metadataApi.getResource(
                     token = authHeader,
                     path = currentPath,
                     limit = 500,
@@ -272,11 +310,12 @@ object YandexDiskManager {
                 Log.e(TAG, "resolveCaseInsensitivePath API Error: Code ${e.code()}, Body: ${e.response()?.errorBody()?.string()}")
                 if (e.code() == 401) {
                     clearToken(context)
+                    throw e
                 }
                 currentPath = if (currentPath == "/") "/$part" else "$currentPath/$part"
             } catch (e: Exception) {
                 Log.e(TAG, "resolveCaseInsensitivePath Error resolving path part: $part in $currentPath", e)
-                currentPath = if (currentPath == "/") "/$part" else "$currentPath/$part"
+                return cleanPath
             }
         }
         val finalPath = normalizePath(currentPath)
@@ -284,18 +323,27 @@ object YandexDiskManager {
         return finalPath
     }
 
-    private suspend fun checkPathExists(authHeader: String, path: String): Boolean {
+    private enum class PathCheckStatus { EXISTS, NOT_FOUND, ERROR }
+
+    private suspend fun checkPathExists(context: Context, authHeader: String, path: String): PathCheckStatus {
         val cleanPath = normalizePath(path)
         return try {
             Log.d(TAG, "checkPathExists: Checking cleanPath='$cleanPath'")
-            api.getResource(authHeader, cleanPath, limit = 1, fields = "type")
+            metadataApi.getResource(authHeader, cleanPath, limit = 1, fields = "type")
             Log.d(TAG, "checkPathExists: Path '$cleanPath' exists (Code 200)")
-            true
+            PathCheckStatus.EXISTS
         } catch (e: CancellationException) {
             throw e
+        } catch (e: retrofit2.HttpException) {
+            Log.d(TAG, "checkPathExists: Path '$cleanPath' HTTP ${e.code()}")
+            if (e.code() == 401) {
+                clearToken(context)
+                throw e
+            }
+            if (e.code() == 404) PathCheckStatus.NOT_FOUND else PathCheckStatus.ERROR
         } catch (e: Exception) {
-            Log.d(TAG, "checkPathExists: Path '$cleanPath' does not exist or failed: ${e.message}")
-            false
+            Log.d(TAG, "checkPathExists: Path '$cleanPath' failed: ${e.message}")
+            PathCheckStatus.ERROR
         }
     }
 
@@ -368,10 +416,10 @@ object YandexDiskManager {
                 retryWithDelay(maxAttempts = 3, initialDelayMs = 1500) {
                     if (!nextUrl.isNullOrBlank()) {
                         Log.d(TAG, "getAllFilesFromFolder: Fetching page $page via _links.next: $nextUrl")
-                        api.getResourcesByUrl(authHeader, nextUrl!!)
+                        metadataApi.getResourcesByUrl(authHeader, nextUrl!!)
                     } else {
                         Log.d(TAG, "getAllFilesFromFolder: Fetching page $page via path: $cleanPath, limit=$limit, offset=$offset")
-                        api.getResource(authHeader, cleanPath, limit = limit, offset = offset)
+                        metadataApi.getResource(authHeader, cleanPath, limit = limit, offset = offset)
                     }
                 }
             } catch (e: CancellationException) {
@@ -524,7 +572,10 @@ object YandexDiskManager {
             
             val progressBody = ProgressRequestBody(baseBody) { bytesWritten, total ->
                 val currentTotal = if (total > 0) total else totalSize
-                if (bytesWritten - lastUpdateBytes >= updateThreshold || bytesWritten == currentTotal) {
+                if (bytesWritten < lastUpdateBytes) {
+                    lastUpdateBytes = 0L
+                }
+                if (bytesWritten - lastUpdateBytes >= updateThreshold || bytesWritten >= currentTotal) {
                     lastUpdateBytes = bytesWritten
                     YandexSyncState.update {
                         it.copy(

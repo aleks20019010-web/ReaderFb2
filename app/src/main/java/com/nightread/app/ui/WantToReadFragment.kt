@@ -21,6 +21,7 @@ class WantToReadFragment : Fragment() {
     private lateinit var rvWantToRead: RecyclerView
     private lateinit var layoutEmptyState: View
     private lateinit var adapter: BookAdapter
+    private lateinit var selectionHelper: BookSelectionHelper
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -36,13 +37,6 @@ class WantToReadFragment : Fragment() {
         GalaxyBgHelper.applyBackground(view)
 
         val glassHeader = view.findViewById<View>(R.id.glassHeader)
-        glassHeader.findViewById<TextView>(R.id.header_title).text = getString(R.string.drawer_want_to_read)
-        val btnLeft = glassHeader.findViewById<ImageButton>(R.id.header_btn_left)
-        btnLeft.setImageResource(R.drawable.ic_action_menu)
-        btnLeft.setOnClickListener {
-            (activity as? MainActivity)?.openDrawer()
-        }
-
         rvWantToRead = view.findViewById(R.id.rvWantToRead)
         layoutEmptyState = view.findViewById(R.id.layoutEmptyState)
 
@@ -64,6 +58,18 @@ class WantToReadFragment : Fragment() {
         )
         rvWantToRead.adapter = adapter
 
+        selectionHelper = BookSelectionHelper(
+            context = requireContext(),
+            activity = activity,
+            glassHeader = glassHeader,
+            adapter = adapter,
+            lifecycleOwner = viewLifecycleOwner,
+            backPressedDispatcher = requireActivity().onBackPressedDispatcher,
+            normalTitle = getString(R.string.drawer_want_to_read),
+            normalLeftIconRes = R.drawable.ic_action_menu,
+            onNormalLeftClick = { (activity as? MainActivity)?.openDrawer() }
+        )
+
         loadWantToReadBooks()
     }
 
@@ -72,6 +78,7 @@ class WantToReadFragment : Fragment() {
             val db = AppDatabase.getDatabase(requireContext())
             db.bookDao().getWantToReadBooks().collect { books ->
                 adapter.updateData(books)
+                selectionHelper.refreshHeaderUi()
                 if (books.isEmpty()) {
                     layoutEmptyState.visibility = View.VISIBLE
                     rvWantToRead.visibility = View.GONE

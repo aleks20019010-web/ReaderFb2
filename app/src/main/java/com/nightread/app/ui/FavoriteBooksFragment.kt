@@ -21,6 +21,7 @@ class FavoriteBooksFragment : Fragment() {
     private lateinit var rvBooks: RecyclerView
     private lateinit var tvEmpty: TextView
     private lateinit var adapter: BookAdapter
+    private lateinit var selectionHelper: BookSelectionHelper
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -36,13 +37,6 @@ class FavoriteBooksFragment : Fragment() {
         GalaxyBgHelper.applyBackground(view)
 
         val glassHeader = view.findViewById<View>(R.id.glassHeader)
-        glassHeader.findViewById<TextView>(R.id.header_title).text = getString(R.string.drawer_favorites)
-        val btnLeft = glassHeader.findViewById<ImageButton>(R.id.header_btn_left)
-        btnLeft.setImageResource(R.drawable.ic_action_menu)
-        btnLeft.setOnClickListener {
-            (activity as? MainActivity)?.openDrawer()
-        }
-
         rvBooks = view.findViewById(R.id.rvBooks)
         tvEmpty = view.findViewById(R.id.tvEmpty)
 
@@ -61,6 +55,18 @@ class FavoriteBooksFragment : Fragment() {
         })
         rvBooks.adapter = adapter
 
+        selectionHelper = BookSelectionHelper(
+            context = requireContext(),
+            activity = activity,
+            glassHeader = glassHeader,
+            adapter = adapter,
+            lifecycleOwner = viewLifecycleOwner,
+            backPressedDispatcher = requireActivity().onBackPressedDispatcher,
+            normalTitle = getString(R.string.drawer_favorites),
+            normalLeftIconRes = R.drawable.ic_action_menu,
+            onNormalLeftClick = { (activity as? MainActivity)?.openDrawer() }
+        )
+
         loadFavoriteBooks()
     }
 
@@ -69,6 +75,7 @@ class FavoriteBooksFragment : Fragment() {
             val db = AppDatabase.getDatabase(requireContext())
             db.bookDao().getFavoriteBooks().collect { books ->
                 adapter.updateData(books)
+                selectionHelper.refreshHeaderUi()
                 if (books.isEmpty()) {
                     tvEmpty.visibility = View.VISIBLE
                     rvBooks.visibility = View.GONE

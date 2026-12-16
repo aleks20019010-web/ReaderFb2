@@ -502,6 +502,16 @@ class MainActivity : BaseActivity() {
         }
     }
 
+    fun isDrawerOpen(): Boolean {
+        return ::drawerLayout.isInitialized && drawerLayout.isDrawerOpen(androidx.core.view.GravityCompat.START)
+    }
+
+    fun closeDrawer() {
+        if (::drawerLayout.isInitialized) {
+            drawerLayout.closeDrawer(androidx.core.view.GravityCompat.START)
+        }
+    }
+
     fun hasStoragePermission(): Boolean {
         return com.nightread.app.util.StoragePermissionHelper.hasStoragePermission(this)
     }

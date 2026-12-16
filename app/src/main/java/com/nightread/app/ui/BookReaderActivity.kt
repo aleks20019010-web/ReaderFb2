@@ -375,18 +375,24 @@ class BookReaderActivity : FragmentActivity() {
         if (openedBookSha1.isNotEmpty()) {
             val sp = getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
             val offset = sp.getInt("book_char_offset_$openedBookSha1", -1)
-            if (offset >= 0) {
+            val page = sp.getInt("book_page_$openedBookSha1", 0)
+            val totalPages = sp.getInt("book_total_pages_$openedBookSha1", 0)
+            if (offset > 0 || page > 0) {
+                val safeOffset = offset.coerceAtLeast(0)
+                val existingTs = sp.getLong("book_last_timestamp_$openedBookSha1", 0L)
+                val ts = if (existingTs > 0L) existingTs else System.currentTimeMillis()
                 sp.edit()
-                    .putInt("book_char_offset_$openedBookSha1", offset)
-                    .putLong("book_last_timestamp_$openedBookSha1", System.currentTimeMillis())
+                    .putInt("book_char_offset_$openedBookSha1", safeOffset)
+                    .putLong("book_last_timestamp_$openedBookSha1", ts)
                     .commit()
 
                 try {
-                    com.nightread.app.data.SafeProgressManager.getInstance(this).saveProgressSync(
+                    com.nightread.app.data.SafeProgressManager.getInstance(this).saveProgressWithTimestamp(
                         bookId = openedBookSha1,
-                        pageIndex = 0,
-                        totalPages = 0,
-                        textOffset = offset
+                        pageIndex = page,
+                        totalPages = totalPages,
+                        textOffset = safeOffset,
+                        timestamp = ts
                     )
                 } catch (e: Exception) {
                     android.util.Log.e("BookReaderActivity", "Failed to flush progress onPause", e)

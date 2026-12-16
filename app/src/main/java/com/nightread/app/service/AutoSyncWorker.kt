@@ -112,7 +112,7 @@ class AutoSyncWorker(
                         }
 
                         progressTracker?.stop()
-                        val tracker = SyncProgressTracker(context, backend.displayName)
+                        val tracker = SyncProgressTracker(context, backend.displayName, silent = true)
                         progressTracker = tracker
 
                         val orch = SyncOrchestrator(

@@ -622,6 +622,7 @@ fun ReaderComposeScreen(
             )
             context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
                 .putInt("book_page_$sha1", currentWebViewPage)
+                .putInt("book_total_pages_$sha1", totalWebViewPages)
                 .putInt("book_char_offset_$sha1", effectiveOffset)
                 .putLong("book_last_timestamp_$sha1", now)
                 .apply()
@@ -635,6 +636,10 @@ fun ReaderComposeScreen(
     val latestMainTextLength by rememberUpdatedState(mainText.length)
 
     DisposableEffect(lifecycleOwner, sha1) {
+        var lastDispatchedOffset = -1
+        var lastDispatchedPage = -1
+        var lastDispatchedAt = 0L
+
         fun persistProgressAsync() {
             val rawOffsetToSave = latestSavedOffset
             val pageToSave = latestWebViewPage
@@ -651,8 +656,19 @@ fun ReaderComposeScreen(
                     return
                 }
                 val now = System.currentTimeMillis()
+                if (quickEffectiveOffset == lastDispatchedOffset &&
+                    pageToSave == lastDispatchedPage &&
+                    now - lastDispatchedAt < 1500L
+                ) {
+                    return
+                }
+                lastDispatchedOffset = quickEffectiveOffset
+                lastDispatchedPage = pageToSave
+                lastDispatchedAt = now
+
                 context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
                     .putInt("book_page_$sha1", pageToSave)
+                    .putInt("book_total_pages_$sha1", totalToSave)
                     .putInt("book_char_offset_$sha1", quickEffectiveOffset)
                     .putLong("book_last_timestamp_$sha1", now)
                     .apply()
@@ -687,6 +703,7 @@ fun ReaderComposeScreen(
                         )
                         context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
                             .putInt("book_page_$sha1", pageToSave)
+                            .putInt("book_total_pages_$sha1", totalToSave)
                             .putInt("book_char_offset_$sha1", effectiveOffset)
                             .putLong("book_last_timestamp_$sha1", now)
                             .apply()

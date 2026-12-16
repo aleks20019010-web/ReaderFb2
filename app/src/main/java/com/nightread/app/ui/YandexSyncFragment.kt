@@ -125,6 +125,8 @@ class YandexSyncFragment : Fragment() {
     private var duplicatesDialogShowing = false
     private var duplicatesDialog: AlertDialog? = null
     private var activeDialog: AlertDialog? = null
+    private var progressPullJob: kotlinx.coroutines.Job? = null
+    private var yandexInfoJob: kotlinx.coroutines.Job? = null
 
     private val authLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (!isAdded) return@registerForActivityResult
@@ -286,12 +288,16 @@ class YandexSyncFragment : Fragment() {
         }
 
         btnSyncNow.setOnClickListener {
-            val mode = if (selectedProvider == SyncProvider.KARADAV) {
-                SyncWorker.PROVIDER_KARADAV
+            if (YandexSyncState.state.value.isRunning) {
+                cancelForegroundSync()
             } else {
-                SyncWorker.PROVIDER_YANDEX
+                val mode = if (selectedProvider == SyncProvider.KARADAV) {
+                    SyncWorker.PROVIDER_KARADAV
+                } else {
+                    SyncWorker.PROVIDER_YANDEX
+                }
+                startSyncWithPermissionsCheck(mode)
             }
-            startSyncWithPermissionsCheck(mode)
         }
 
         btnSyncBoth.setOnClickListener {
@@ -347,7 +353,8 @@ class YandexSyncFragment : Fragment() {
             if (SyncSettingsManager.isSyncing(ctx) || YandexSyncState.state.value.isRunning) {
                 return
             }
-            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            progressPullJob?.cancel()
+            progressPullJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
                 if (SyncSettingsManager.isSyncing(ctx) || YandexSyncState.state.value.isRunning) {
                     return@launch
                 }
@@ -367,11 +374,8 @@ class YandexSyncFragment : Fragment() {
                 } catch (_: Exception) {
                     false
                 }
-                if (isWorkerActive) {
+                if (isWorkerActive || SyncCancellationManager.isCancelled()) {
                     return@launch
-                }
-                if (SyncCancellationManager.isCancelled()) {
-                    SyncCancellationManager.reset()
                 }
                 val activeBackend = SyncBackendFactory.create(ctx, selectedProvider)
                 if (activeBackend.isConfigured(ctx)) {
@@ -381,6 +385,12 @@ class YandexSyncFragment : Fragment() {
         } catch (e: Exception) {
             Log.e("SYNC_FRAGMENT_ERROR", "Error inside onResume updateUi", e)
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        progressPullJob?.cancel()
+        progressPullJob = null
     }
 
     private fun updateUi() {
@@ -479,7 +489,8 @@ class YandexSyncFragment : Fragment() {
             txtStorage.visibility = View.VISIBLE
             progressStorage.visibility = View.VISIBLE
 
-            viewLifecycleOwner.lifecycleScope.launch {
+            yandexInfoJob?.cancel()
+            yandexInfoJob = viewLifecycleOwner.lifecycleScope.launch {
                 try {
                     val info = YandexDiskManager.getDiskInfo(ctx)
                     if (!isAdded) return@launch
@@ -528,6 +539,8 @@ class YandexSyncFragment : Fragment() {
                 }
             }
         } else {
+            yandexInfoJob?.cancel()
+            yandexInfoJob = null
             statusValue.text = getString(R.string.sync_status_not_authorized)
             statusValue.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
             btnConnect.visibility = View.VISIBLE
@@ -770,9 +783,54 @@ class YandexSyncFragment : Fragment() {
     }
 
     private fun startForegroundSync(providerMode: String) {
-        val ctx = requireContext()
+        val ctx = context ?: return
+        val appCtx = ctx.applicationContext
+        progressPullJob?.cancel()
+        progressPullJob = null
+
+        if (YandexSyncState.state.value.isRunning) {
+            CustomToast.show(ctx, "Синхронизация уже выполняется!")
+            return
+        }
+
+        if (SyncSettingsManager.isSyncing(appCtx)) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                val isActuallyActive = withContext(Dispatchers.IO) {
+                    try {
+                        val wm = androidx.work.WorkManager.getInstance(appCtx)
+                        val manualInfos = wm.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
+                        val yandexAutoInfos = wm.getWorkInfosForUniqueWork("YandexAutoSyncWork").get()
+                        val karaDavAutoInfos = wm.getWorkInfosForUniqueWork("KaraDavAutoSyncWork").get()
+                        manualInfos.any {
+                            it.state == androidx.work.WorkInfo.State.RUNNING ||
+                                it.state == androidx.work.WorkInfo.State.ENQUEUED
+                        } || yandexAutoInfos.any {
+                            it.state == androidx.work.WorkInfo.State.RUNNING
+                        } || karaDavAutoInfos.any {
+                            it.state == androidx.work.WorkInfo.State.RUNNING
+                        }
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+                if (!isAdded) return@launch
+                if (isActuallyActive) {
+                    CustomToast.show(appCtx, "Синхронизация уже выполняется!")
+                    return@launch
+                }
+                SyncSettingsManager.setSyncing(appCtx, false)
+                SyncCancellationManager.reset()
+                launchForegroundSyncWorker(appCtx, providerMode)
+            }
+            return
+        }
+
+        launchForegroundSyncWorker(appCtx, providerMode)
+    }
+
+    private fun launchForegroundSyncWorker(ctx: android.content.Context, providerMode: String) {
         try {
-            if (SyncSettingsManager.isSyncing(ctx) || YandexSyncState.state.value.isRunning) {
+            if (YandexSyncState.state.value.isRunning) {
                 CustomToast.show(ctx, "Синхронизация уже выполняется!")
                 return
             }
@@ -859,6 +917,8 @@ class YandexSyncFragment : Fragment() {
 
     private fun cancelForegroundSync() {
         val ctx = requireContext().applicationContext
+        progressPullJob?.cancel()
+        progressPullJob = null
         SyncCancellationManager.setCancelled(true)
         YandexSyncState.duplicateResolution?.complete(emptyList())
         YandexSyncState.update {
@@ -874,29 +934,26 @@ class YandexSyncFragment : Fragment() {
         wm.cancelUniqueWork("YandexAutoSyncWork")
         wm.cancelUniqueWork("KaraDavAutoSyncWork")
         wm.cancelAllWorkByTag("YandexSyncWork")
-        CustomToast.show(requireContext(), "Запрос на отмену отправлен")
+        CustomToast.show(ctx, "Запрос на отмену отправлен")
 
-        viewLifecycleOwner.lifecycleScope.launch {
-            val stillRunning = withContext(Dispatchers.IO) {
-                var active = true
-                repeat(10) {
-                    kotlinx.coroutines.delay(250)
-                    active = try {
-                        val manualInfos = wm.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
-                        val yandexAutoInfos = wm.getWorkInfosForUniqueWork("YandexAutoSyncWork").get()
-                        val karaDavAutoInfos = wm.getWorkInfosForUniqueWork("KaraDavAutoSyncWork").get()
-                        manualInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING || it.state == androidx.work.WorkInfo.State.ENQUEUED } ||
-                            yandexAutoInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING } ||
-                            karaDavAutoInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING }
-                    } catch (_: Exception) {
-                        false
-                    }
-                    if (!active) return@withContext false
+        // Detached IO scope so cleanup completes even if user navigates away immediately
+        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            var active = true
+            repeat(12) {
+                kotlinx.coroutines.delay(250)
+                active = try {
+                    val manualInfos = wm.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
+                    val yandexAutoInfos = wm.getWorkInfosForUniqueWork("YandexAutoSyncWork").get()
+                    val karaDavAutoInfos = wm.getWorkInfosForUniqueWork("KaraDavAutoSyncWork").get()
+                    manualInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING || it.state == androidx.work.WorkInfo.State.ENQUEUED } ||
+                        yandexAutoInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING } ||
+                        karaDavAutoInfos.any { it.state == androidx.work.WorkInfo.State.RUNNING }
+                } catch (_: Exception) {
+                    false
                 }
-                active
+                if (!active) return@repeat
             }
-            if (!isAdded) return@launch
-            if (!stillRunning && (YandexSyncState.state.value.isRunning || SyncSettingsManager.isSyncing(ctx))) {
+            if (!active && (YandexSyncState.state.value.isRunning || SyncSettingsManager.isSyncing(ctx))) {
                 SyncSettingsManager.setSyncing(ctx, false)
                 SyncCancellationManager.reset()
                 YandexSyncState.update {
@@ -1122,6 +1179,10 @@ class YandexSyncFragment : Fragment() {
 
     override fun onDestroyView() {
         super.onDestroyView()
+        progressPullJob?.cancel()
+        progressPullJob = null
+        yandexInfoJob?.cancel()
+        yandexInfoJob = null
         duplicatesDialog?.dismiss()
         duplicatesDialog = null
         activeDialog?.dismiss()
@@ -1135,7 +1196,7 @@ class YandexSyncFragment : Fragment() {
             return
         }
 
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val pd = android.app.ProgressDialog(ctx).apply {
                 setMessage("Загрузка папок...")
                 setCancelable(false)
@@ -1143,11 +1204,32 @@ class YandexSyncFragment : Fragment() {
                 applyStarryBackground()
             }
 
-            val folders = withContext(Dispatchers.IO) {
-                YandexDiskManager.getFolders(ctx, "/")
+            var fetchError: Exception? = null
+            val folders = try {
+                withContext(Dispatchers.IO) {
+                    try {
+                        YandexDiskManager.getFolders(ctx, "/", throwOnError = true)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        fetchError = e
+                        emptyList()
+                    }
+                }
+            } finally {
+                if (pd.isShowing) {
+                    runCatching { pd.dismiss() }
+                }
             }
-            pd.dismiss()
             if (!isAdded) return@launch
+
+            if (fetchError != null) {
+                CustomToast.show(ctx, com.nightread.app.data.SyncErrorHandler.getUserFriendlyMessage(fetchError!!))
+                if (!YandexDiskManager.isAuthorized(ctx)) {
+                    updateUi()
+                }
+                return@launch
+            }
 
             val folderNames = folders.map { it.name }.toMutableList()
             folderNames.add(0, "/")
@@ -1175,7 +1257,7 @@ class YandexSyncFragment : Fragment() {
             return
         }
 
-        lifecycleScope.launch {
+        viewLifecycleOwner.lifecycleScope.launch {
             val pd = android.app.ProgressDialog(ctx).apply {
                 setMessage("Чтение папок KaraDAV...")
                 setCancelable(false)
@@ -1183,11 +1265,29 @@ class YandexSyncFragment : Fragment() {
                 applyStarryBackground()
             }
 
-            val folders = withContext(Dispatchers.IO) {
-                KaraDavSyncBackend(ctx).listFolders(ctx, "/")
+            var fetchError: Exception? = null
+            val folders = try {
+                withContext(Dispatchers.IO) {
+                    try {
+                        KaraDavSyncBackend(ctx).listFolders(ctx, "/", throwOnError = true)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        fetchError = e
+                        emptyList()
+                    }
+                }
+            } finally {
+                if (pd.isShowing) {
+                    runCatching { pd.dismiss() }
+                }
             }
-            pd.dismiss()
             if (!isAdded) return@launch
+
+            if (fetchError != null) {
+                CustomToast.show(ctx, com.nightread.app.data.SyncErrorHandler.getUserFriendlyMessage(fetchError!!))
+                return@launch
+            }
 
             val folderPaths = folders.map { it.path }.toMutableList()
             if (!folderPaths.contains("/")) folderPaths.add(0, "/")

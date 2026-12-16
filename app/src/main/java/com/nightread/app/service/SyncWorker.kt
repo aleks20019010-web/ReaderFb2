@@ -153,6 +153,7 @@ class SyncWorker(
 
             return withContext(Dispatchers.IO) {
                 var progressTracker: SyncProgressTracker? = null
+                var terminalUiFinalized = false
                 try {
                     SyncSettingsManager.setSyncing(context, true)
 
@@ -182,6 +183,7 @@ class SyncWorker(
                         progressTracker?.stop()
                         val tracker = SyncProgressTracker(context, backend.displayName)
                         progressTracker = tracker
+                        tracker.startStage("Подготовка", 0, "Подключение к ${backend.displayName}...")
 
                         val orch = SyncOrchestrator(
                             context = context,
@@ -193,14 +195,23 @@ class SyncWorker(
                         )
 
                         if (!isMulti) {
-                            val stats = orch.syncInternal(
-                                finalizeUiState = true,
-                                priorUploaded = totalUploaded,
-                                priorDownloaded = totalDownloaded
-                            )
-                            totalUploaded = stats.uploadedCount
-                            totalDownloaded = stats.downloadedCount
-                            succeededProviders.add(backend.displayName)
+                            try {
+                                val stats = orch.syncInternal(
+                                    finalizeUiState = true,
+                                    priorUploaded = totalUploaded,
+                                    priorDownloaded = totalDownloaded
+                                )
+                                terminalUiFinalized = true
+                                totalUploaded = stats.uploadedCount
+                                totalDownloaded = stats.downloadedCount
+                                succeededProviders.add(backend.displayName)
+                            } catch (ce: CancellationException) {
+                                terminalUiFinalized = true
+                                throw ce
+                            } catch (t: Throwable) {
+                                terminalUiFinalized = true
+                                throw t
+                            }
                         } else {
                             try {
                                 val stats = orch.syncInternal(
@@ -231,6 +242,20 @@ class SyncWorker(
                             val combinedErr = failedErrors.joinToString("\n")
                             progressTracker?.finishStage("Ошибка", combinedErr)
                             progressTracker?.showFinalNotification("Синхронизация прервана", combinedErr, false)
+                            YandexSyncState.update {
+                                it.copy(
+                                    isRunning = false,
+                                    stage = YandexSyncState.Stage.ERROR,
+                                    statusText = combinedErr,
+                                    finished = true,
+                                    success = false,
+                                    error = combinedErr,
+                                    downloadedCount = totalDownloaded,
+                                    uploadedCount = totalUploaded,
+                                    providerTitle = combinedTitle
+                                )
+                            }
+                            terminalUiFinalized = true
                             throw Exception(combinedErr, lastFailure)
                         } else if (failedErrors.isNotEmpty()) {
                             val partialMsg = "Готово (${succeededProviders.joinToString(", ")}), но с ошибками:\n" +
@@ -251,6 +276,7 @@ class SyncWorker(
                                     providerTitle = combinedTitle
                                 )
                             }
+                            terminalUiFinalized = true
                             return@withContext Result.failure()
                         } else {
                             val finishMsg = "Синхронизация завершена! Загружено: $totalUploaded, скачано: $totalDownloaded"
@@ -268,6 +294,7 @@ class SyncWorker(
                                     providerTitle = combinedTitle
                                 )
                             }
+                            terminalUiFinalized = true
                         }
                     }
 
@@ -275,34 +302,46 @@ class SyncWorker(
                     Result.success()
                 } catch (e: CancellationException) {
                     Log.d(TAG, "SyncWorker cancelled", e)
-                    progressTracker?.finishStage("Отмена", "Синхронизация отменена пользователем")
-                    progressTracker?.showFinalNotification("Синхронизация отменена", "Операция была отменена пользователем.", false)
-                    stateRepo.updateState(false, "CANCELLED", 0)
-                    YandexSyncState.update {
-                        it.copy(
-                            isRunning = false,
-                            stage = YandexSyncState.Stage.IDLE,
-                            statusText = "Синхронизация отменена",
-                            finished = true,
-                            success = false,
-                            error = "Синхронизация отменена"
-                        )
+                    if (!terminalUiFinalized) {
+                        progressTracker?.finishStage("Отмена", "Синхронизация отменена пользователем")
+                        progressTracker?.showFinalNotification("Синхронизация отменена", "Операция была отменена пользователем.", false)
+                        YandexSyncState.update {
+                            it.copy(
+                                isRunning = false,
+                                stage = YandexSyncState.Stage.IDLE,
+                                statusText = "Синхронизация отменена",
+                                finished = true,
+                                success = false,
+                                error = "Синхронизация отменена"
+                            )
+                        }
                     }
+                    stateRepo.updateState(false, "CANCELLED", 0)
                     Result.failure()
                 } catch (e: Throwable) {
                     SyncErrorHandler.logError("SyncWorker", e, false)
                     val errMsg = SyncErrorHandler.getUserFriendlyMessage(e)
-                    stateRepo.updateState(false, "ERROR", 0, errMsg)
-                    YandexSyncState.update {
-                        it.copy(
-                            isRunning = false,
-                            stage = YandexSyncState.Stage.ERROR,
-                            statusText = errMsg,
-                            finished = true,
-                            success = false,
-                            error = errMsg
-                        )
+                    if (!terminalUiFinalized) {
+                        val tracker = progressTracker
+                        if (tracker != null) {
+                            tracker.showFinalNotification("Ошибка синхронизации", errMsg, false)
+                        } else {
+                            runCatching {
+                                (context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager)?.cancel(2002)
+                            }
+                        }
+                        YandexSyncState.update {
+                            it.copy(
+                                isRunning = false,
+                                stage = YandexSyncState.Stage.ERROR,
+                                statusText = errMsg,
+                                finished = true,
+                                success = false,
+                                error = errMsg
+                            )
+                        }
                     }
+                    stateRepo.updateState(false, "ERROR", 0, errMsg)
                     Result.failure()
                 } finally {
                     progressTracker?.stop()
@@ -313,6 +352,9 @@ class SyncWorker(
             }
         } catch (e: CancellationException) {
             Log.d(TAG, "SyncWorker cancelled before completion", e)
+            runCatching {
+                (context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager)?.cancel(2002)
+            }
             stateRepo.updateState(false, "CANCELLED", 0)
             YandexSyncState.update {
                 it.copy(

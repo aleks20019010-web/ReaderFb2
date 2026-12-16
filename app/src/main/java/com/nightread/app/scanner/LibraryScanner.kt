@@ -97,6 +97,17 @@ class LibraryScanner(
             if (!hasSupportedBookExtension(file.name)) return@withContext false
 
             val normalizedPath = normalizePathFast(file.absolutePath)
+            val db = AppDatabase.getDatabase(context)
+            val deletedDao = db.deletedBookDao()
+            val deletedPaths = try {
+                deletedDao.getAllDeletedPaths().map { normalizePathFast(it) }.toHashSet()
+            } catch (_: Throwable) {
+                emptySet()
+            }
+            if (normalizedPath in deletedPaths || file.absolutePath in deletedPaths) {
+                return@withContext false
+            }
+
             val existingPaths = try {
                 bookDao.getAllBookPaths().map { normalizePathFast(it) }.toHashSet()
             } catch (_: Throwable) {
@@ -115,6 +126,14 @@ class LibraryScanner(
 
             val result = withTimeoutOrNull(TIMEOUT_PER_BOOK_MS) { processBook(file) }
             if (result is ProcessResult.Success) {
+                val deletedSha1s = try {
+                    deletedDao.getAllDeletedSha1s().toHashSet()
+                } catch (_: Throwable) {
+                    emptySet()
+                }
+                if (result.entity.sha1 in deletedSha1s) {
+                    return@withContext false
+                }
                 val isNew = bookDao.importOrUpdateBookReturningIsNew(result.entity)
                 updateCache(listOf(result), listOf(file))
                 if (isNew) {
@@ -273,10 +292,25 @@ class LibraryScanner(
         )
         Log.d(TAG, "Discovered ${discoveredFiles.size} candidate files (existing DB paths: ${existingPaths.size / 2})")
 
+        val deletedPathsSet = withContext(Dispatchers.IO) {
+            try {
+                val rawDeleted = AppDatabase.getDatabase(context).deletedBookDao().getAllDeletedPaths()
+                val set = HashSet<String>(rawDeleted.size * 2)
+                for (p in rawDeleted) {
+                    set.add(p)
+                    set.add(normalizePathFast(p))
+                }
+                set
+            } catch (_: Throwable) {
+                HashSet<String>()
+            }
+        }
+
         val booksToProcess = discoveredFiles.filter { file ->
             val path = file.absolutePath
             val norm = normalizePathFast(path)
             if (path in existingPaths || norm in existingPaths) return@filter false
+            if (path in deletedPathsSet || norm in deletedPathsSet) return@filter false
             if (duplicateSkippedCache.isNotEmpty()) {
                 val sig = "$norm|${file.length()}|${file.lastModified()}"
                 if (sig in duplicateSkippedCache) return@filter false
@@ -1009,6 +1043,17 @@ class LibraryScanner(
         var skippedCount = 0
 
         val sortedBooks = books.sortedBy { it.length() }
+        val deletedDao = AppDatabase.getDatabase(context).deletedBookDao()
+        val deletedSha1s = withContext(Dispatchers.IO) {
+            try { deletedDao.getAllDeletedSha1s().toHashSet() } catch (_: Throwable) { emptySet() }
+        }
+        val deletedPaths = withContext(Dispatchers.IO) {
+            try {
+                deletedDao.getAllDeletedPaths().map { normalizePathFast(it) }.toHashSet()
+            } catch (_: Throwable) {
+                emptySet()
+            }
+        }
 
         sortedBooks.chunked(BATCH_SIZE).forEachIndexed { _, batch ->
             if (!_isScanning.get()) {
@@ -1017,7 +1062,11 @@ class LibraryScanner(
 
             val batchResults = processBookBatch(batch)
             val fileByPath = batch.associateBy { it.absolutePath }
-            val entities = batchResults.mapNotNull { it.entity }
+            val allParsedEntities = batchResults.mapNotNull { it.entity }
+            val entities = allParsedEntities.filter { entity ->
+                val normPath = entity.filePath?.let { normalizePathFast(it) }
+                entity.sha1 !in deletedSha1s && (normPath == null || normPath !in deletedPaths)
+            }
             skippedCount += (batch.size - entities.size)
 
             if (entities.isNotEmpty()) {

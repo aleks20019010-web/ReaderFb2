@@ -66,6 +66,9 @@ interface ReadingProgressDao {
 
     @Query("DELETE FROM reading_progress WHERE bookId = :bookId")
     suspend fun deleteProgress(bookId: String)
+
+    @Query("DELETE FROM reading_progress WHERE bookId IN (:bookIds)")
+    suspend fun deleteProgressByBookIds(bookIds: List<String>)
 }
 
 /**
@@ -474,5 +477,40 @@ class SafeProgressManager private constructor(context: Context) {
 
     fun clearLastOpenedBookId() {
         prefs.edit().remove(KEY_LAST_OPENED_BOOK_ID).apply()
+    }
+
+    suspend fun clearProgress(bookId: String) {
+        clearProgress(listOf(bookId))
+    }
+
+    suspend fun clearProgress(bookIds: List<String>) = withContext(Dispatchers.IO) {
+        if (bookIds.isEmpty()) return@withContext
+        val lastId = getLastOpenedBookId()
+        val editor = prefs.edit()
+        for (bookId in bookIds) {
+            if (bookId.isBlank()) continue
+            memoryCache.remove(bookId)
+            editor.remove("page_$bookId")
+                .remove("total_$bookId")
+                .remove("time_$bookId")
+                .remove("offset_$bookId")
+                .remove("last_checkpoint_page_$bookId")
+            if (lastId == bookId) {
+                editor.remove(KEY_LAST_OPENED_BOOK_ID)
+            }
+            try {
+                val cpFile = File(checkpointsDir, "${bookId}_checkpoint.json")
+                if (cpFile.exists()) cpFile.delete()
+            } catch (_: Exception) {}
+        }
+        editor.apply()
+
+        bookIds.filter { it.isNotBlank() }.chunked(200).forEach { chunk ->
+            try {
+                progressDao?.deleteProgressByBookIds(chunk)
+            } catch (e: Exception) {
+                Log.e(TAG, "Ошибка удаления прогресса из Room БД: ${e.message}")
+            }
+        }
     }
 }

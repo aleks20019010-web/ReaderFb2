@@ -7,9 +7,11 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -55,6 +57,8 @@ fun LibraryComposeUI(
     isGridView: Boolean = true,
     isSearchActive: Boolean = false,
     searchQuery: String = "",
+    isSelectionMode: Boolean = false,
+    selectedSha1s: Set<String> = emptySet(),
     onSearchQueryChanged: (String) -> Unit = {},
     onSearchActiveChanged: (Boolean) -> Unit = {},
     onScanClicked: () -> Unit,
@@ -64,7 +68,13 @@ fun LibraryComposeUI(
     onSortClicked: () -> Unit = {},
     onCancelScanClicked: () -> Unit = {},
     onMenuClicked: () -> Unit,
-    onBookClicked: (BookEntity) -> Unit
+    onBookClicked: (BookEntity) -> Unit,
+    onStartSelectionModeClicked: () -> Unit = {},
+    onEnterSelectionMode: (BookEntity) -> Unit = {},
+    onToggleSelection: (BookEntity) -> Unit = {},
+    onSelectAllClicked: () -> Unit = {},
+    onExitSelectionMode: () -> Unit = {},
+    onBatchDeleteClicked: () -> Unit = {}
 ) {
     var visibleBanner by remember { mutableStateOf(false) }
 
@@ -87,12 +97,18 @@ fun LibraryComposeUI(
             GlassmorphicTopBar(
                 title = headerTitle,
                 bookCount = books.size,
+                isSelectionMode = isSelectionMode,
+                selectedCount = selectedSha1s.size,
                 onMenuClicked = onMenuClicked,
                 onScanClicked = onScanClicked,
                 onSearchClicked = onSearchClicked,
                 onViewModeClicked = onViewModeClicked,
                 onManualImportClicked = onManualImportClicked,
-                onSortClicked = onSortClicked
+                onSortClicked = onSortClicked,
+                onStartSelectionModeClicked = onStartSelectionModeClicked,
+                onSelectAllClicked = onSelectAllClicked,
+                onExitSelectionMode = onExitSelectionMode,
+                onBatchDeleteClicked = onBatchDeleteClicked
             )
 
             if (isSearchActive) {
@@ -183,9 +199,25 @@ fun LibraryComposeUI(
                 GlassEmptyState(onScanClicked = onScanClicked)
             } else {
                 if (isGridView) {
-                    GlassBookGrid(books = books, isScanning = isScanning, onBookClicked = onBookClicked)
+                    GlassBookGrid(
+                        books = books,
+                        isScanning = isScanning,
+                        isSelectionMode = isSelectionMode,
+                        selectedSha1s = selectedSha1s,
+                        onBookClicked = onBookClicked,
+                        onEnterSelectionMode = onEnterSelectionMode,
+                        onToggleSelection = onToggleSelection
+                    )
                 } else {
-                    GlassBookList(books = books, isScanning = isScanning, onBookClicked = onBookClicked)
+                    GlassBookList(
+                        books = books,
+                        isScanning = isScanning,
+                        isSelectionMode = isSelectionMode,
+                        selectedSha1s = selectedSha1s,
+                        onBookClicked = onBookClicked,
+                        onEnterSelectionMode = onEnterSelectionMode,
+                        onToggleSelection = onToggleSelection
+                    )
                 }
             }
         }
@@ -199,12 +231,18 @@ fun LibraryComposeUI(
 private fun GlassmorphicTopBar(
     title: String = "Библиотека",
     bookCount: Int,
+    isSelectionMode: Boolean = false,
+    selectedCount: Int = 0,
     onMenuClicked: () -> Unit,
     onScanClicked: () -> Unit,
     onSearchClicked: () -> Unit,
     onViewModeClicked: () -> Unit,
     onManualImportClicked: () -> Unit,
-    onSortClicked: () -> Unit
+    onSortClicked: () -> Unit,
+    onStartSelectionModeClicked: () -> Unit = {},
+    onSelectAllClicked: () -> Unit = {},
+    onExitSelectionMode: () -> Unit = {},
+    onBatchDeleteClicked: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
 
@@ -243,39 +281,46 @@ private fun GlassmorphicTopBar(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(Color(0xFF2A3754).copy(alpha = 0.6f))
-                        .clickable { onMenuClicked() },
+                        .clickable {
+                            if (isSelectionMode) onExitSelectionMode() else onMenuClicked()
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Menu,
-                        contentDescription = "Menu",
+                        imageVector = if (isSelectionMode) Icons.Default.Close else Icons.Default.Menu,
+                        contentDescription = if (isSelectionMode) "Отменить выбор" else "Menu",
                         tint = colorScheme.tertiary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(8.dp))
 
                 Column {
                     Text(
-                        text = title,
+                        text = if (isSelectionMode) "Выбрано: $selectedCount" else title,
                         color = colorScheme.onSurface,
-                        fontSize = 17.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.3.sp
+                        letterSpacing = 0.2.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "$bookCount книг",
+                        text = if (isSelectionMode) "из $bookCount книг" else "$bookCount книг",
                         color = colorScheme.secondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
@@ -283,15 +328,49 @@ private fun GlassmorphicTopBar(
                 }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                GlassActionIcon(Icons.Default.Refresh, "Сканировать книги") { onScanClicked() }
-                GlassActionIcon(Icons.Default.Search, "Поиск книг") { onSearchClicked() }
-                GlassActionIcon(Icons.Default.GridView, "Смена вида") { onViewModeClicked() }
-                GlassActionIcon(Icons.Default.FolderOpen, "Ручной импорт") { onManualImportClicked() }
-                GlassActionIcon(Icons.Default.Sort, "Сортировка") { onSortClicked() }
+            if (isSelectionMode) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassActionIcon(
+                        imageVector = Icons.Default.DoneAll,
+                        description = if (selectedCount >= bookCount && bookCount > 0) "Снять выделение" else "Выбрать все",
+                        onClick = onSelectAllClicked
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (selectedCount > 0) Color(0xFFEF4444).copy(alpha = 0.25f)
+                                else Color(0xFF222C44).copy(alpha = 0.35f)
+                            )
+                            .clickable(enabled = selectedCount > 0) { onBatchDeleteClicked() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Удалить выбранные",
+                            tint = if (selectedCount > 0) Color(0xFFFF6B6B) else colorScheme.secondary.copy(alpha = 0.4f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (bookCount > 0) {
+                        GlassActionIcon(Icons.Default.Checklist, "Выбрать книги") { onStartSelectionModeClicked() }
+                    }
+                    GlassActionIcon(Icons.Default.Refresh, "Сканировать книги") { onScanClicked() }
+                    GlassActionIcon(Icons.Default.Search, "Поиск книг") { onSearchClicked() }
+                    GlassActionIcon(Icons.Default.GridView, "Смена вида") { onViewModeClicked() }
+                    GlassActionIcon(Icons.Default.FolderOpen, "Ручной импорт") { onManualImportClicked() }
+                    GlassActionIcon(Icons.Default.Sort, "Сортировка") { onSortClicked() }
+                }
             }
         }
     }
@@ -302,7 +381,7 @@ private fun GlassActionIcon(imageVector: ImageVector, description: String, onCli
     val colorScheme = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
-            .size(34.dp)
+            .size(30.dp)
             .clip(CircleShape)
             .background(Color(0xFF222C44).copy(alpha = 0.5f))
             .clickable { onClick() },
@@ -312,7 +391,7 @@ private fun GlassActionIcon(imageVector: ImageVector, description: String, onCli
             imageVector = imageVector,
             contentDescription = description,
             tint = colorScheme.tertiary.copy(alpha = 0.9f),
-            modifier = Modifier.size(17.dp)
+            modifier = Modifier.size(16.dp)
         )
     }
 }
@@ -321,11 +400,19 @@ private fun GlassActionIcon(imageVector: ImageVector, description: String, onCli
 // 4. СЕТКА КНИГ (3 КОЛОНКИ С ПУЛЬСИРУЮЩИМИ 3D ОБЛОЖКАМИ)
 // =========================================================
 @Composable
-private fun GlassBookGrid(books: List<BookEntity>, isScanning: Boolean = false, onBookClicked: (BookEntity) -> Unit) {
+private fun GlassBookGrid(
+    books: List<BookEntity>,
+    isScanning: Boolean = false,
+    isSelectionMode: Boolean = false,
+    selectedSha1s: Set<String> = emptySet(),
+    onBookClicked: (BookEntity) -> Unit,
+    onEnterSelectionMode: (BookEntity) -> Unit = {},
+    onToggleSelection: (BookEntity) -> Unit = {}
+) {
     val uniqueBooks = remember(books) { books.distinctBy { it.sha1 } }
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     LaunchedEffect(isScanning, uniqueBooks.firstOrNull()?.sha1) {
-        if (uniqueBooks.isNotEmpty()) {
+        if (uniqueBooks.isNotEmpty() && !isSelectionMode) {
             gridState.scrollToItem(0)
         }
     }
@@ -364,22 +451,34 @@ private fun GlassBookGrid(books: List<BookEntity>, isScanning: Boolean = false, 
             items = uniqueBooks,
             key = { it.sha1 }
         ) { book ->
+            val isSelected = selectedSha1s.contains(book.sha1)
             GlassBookCard(
                 book = book,
                 pulseScale = pulseScale,
                 glowAlpha = glowAlpha,
-                onClicked = { onBookClicked(book) }
+                isSelectionMode = isSelectionMode,
+                isSelected = isSelected,
+                onClicked = {
+                    if (isSelectionMode) onToggleSelection(book) else onBookClicked(book)
+                },
+                onLongClicked = {
+                    if (isSelectionMode) onToggleSelection(book) else onEnterSelectionMode(book)
+                }
             )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GlassBookCard(
     book: BookEntity,
     pulseScale: Float = 1.0f,
     glowAlpha: Float = 0.35f,
-    onClicked: () -> Unit
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onClicked: () -> Unit,
+    onLongClicked: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val coverUri = remember(book.coverPath) {
@@ -436,21 +535,34 @@ private fun GlassBookCard(
                     )
                 )
             )
-            .clickable { onClicked() }
+            .combinedClickable(
+                onClick = { onClicked() },
+                onLongClick = { onLongClicked() }
+            )
             .drawBehind {
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            colorScheme.tertiary.copy(alpha = 0.45f),
-                            colorScheme.outline.copy(alpha = 0.18f),
-                            colorScheme.tertiary.copy(alpha = 0.35f)
-                        )
-                    ),
-                    cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
-                    size = Size(size.width - 2f, size.height - 2f),
-                    topLeft = Offset(1f, 1f),
-                    style = Stroke(width = 1.2f)
-                )
+                if (isSelectionMode && isSelected) {
+                    drawRoundRect(
+                        color = colorScheme.primary,
+                        cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                        size = Size(size.width - 4f, size.height - 4f),
+                        topLeft = Offset(2f, 2f),
+                        style = Stroke(width = 3.dp.toPx())
+                    )
+                } else {
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                colorScheme.tertiary.copy(alpha = 0.45f),
+                                colorScheme.outline.copy(alpha = 0.18f),
+                                colorScheme.tertiary.copy(alpha = 0.35f)
+                            )
+                        ),
+                        cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                        size = Size(size.width - 2f, size.height - 2f),
+                        topLeft = Offset(1f, 1f),
+                        style = Stroke(width = 1.2f)
+                    )
+                }
             }
     ) {
         Column(
@@ -602,6 +714,42 @@ private fun GlassBookCard(
                 }
             }
         }
+
+        if (isSelectionMode) {
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(colorScheme.primary.copy(alpha = 0.22f))
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isSelected) colorScheme.primary
+                        else Color(0xFF0F172A).copy(alpha = 0.7f)
+                    )
+                    .border(
+                        width = 1.5.dp,
+                        color = if (isSelected) colorScheme.onPrimary else Color.White.copy(alpha = 0.85f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Выбрано",
+                        tint = colorScheme.onPrimary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -692,11 +840,19 @@ private fun GlassEmptyState(onScanClicked: () -> Unit) {
 }
 
 @Composable
-private fun GlassBookList(books: List<BookEntity>, isScanning: Boolean = false, onBookClicked: (BookEntity) -> Unit) {
+private fun GlassBookList(
+    books: List<BookEntity>,
+    isScanning: Boolean = false,
+    isSelectionMode: Boolean = false,
+    selectedSha1s: Set<String> = emptySet(),
+    onBookClicked: (BookEntity) -> Unit,
+    onEnterSelectionMode: (BookEntity) -> Unit = {},
+    onToggleSelection: (BookEntity) -> Unit = {}
+) {
     val uniqueBooks = remember(books) { books.distinctBy { it.sha1 } }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     LaunchedEffect(isScanning, uniqueBooks.firstOrNull()?.sha1) {
-        if (uniqueBooks.isNotEmpty()) {
+        if (uniqueBooks.isNotEmpty() && !isSelectionMode) {
             listState.scrollToItem(0)
         }
     }
@@ -712,13 +868,31 @@ private fun GlassBookList(books: List<BookEntity>, isScanning: Boolean = false, 
             items = uniqueBooks,
             key = { it.sha1 }
         ) { book ->
-            GlassBookRowItem(book = book, onClicked = { onBookClicked(book) })
+            val isSelected = selectedSha1s.contains(book.sha1)
+            GlassBookRowItem(
+                book = book,
+                isSelectionMode = isSelectionMode,
+                isSelected = isSelected,
+                onClicked = {
+                    if (isSelectionMode) onToggleSelection(book) else onBookClicked(book)
+                },
+                onLongClicked = {
+                    if (isSelectionMode) onToggleSelection(book) else onEnterSelectionMode(book)
+                }
+            )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GlassBookRowItem(book: BookEntity, onClicked: () -> Unit) {
+private fun GlassBookRowItem(
+    book: BookEntity,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onClicked: () -> Unit,
+    onLongClicked: () -> Unit = {}
+) {
     val colorScheme = MaterialTheme.colorScheme
     val coverUri = remember(book.coverPath) {
         if (!book.coverPath.isNullOrBlank()) {
@@ -742,13 +916,20 @@ private fun GlassBookRowItem(book: BookEntity, onClicked: () -> Unit) {
             .background(
                 brush = Brush.horizontalGradient(
                     listOf(
-                        Color(0xFF202A42).copy(alpha = 0.8f),
-                        Color(0xFF131A2B).copy(alpha = 0.9f)
+                        if (isSelectionMode && isSelected) colorScheme.primary.copy(alpha = 0.25f) else Color(0xFF202A42).copy(alpha = 0.8f),
+                        if (isSelectionMode && isSelected) colorScheme.primary.copy(alpha = 0.14f) else Color(0xFF131A2B).copy(alpha = 0.9f)
                     )
                 )
             )
-            .clickable { onClicked() }
-            .border(1.dp, colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = { onClicked() },
+                onLongClick = { onLongClicked() }
+            )
+            .border(
+                width = if (isSelectionMode && isSelected) 2.dp else 1.dp,
+                color = if (isSelectionMode && isSelected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.3f),
+                shape = RoundedCornerShape(14.dp)
+            )
             .padding(10.dp)
     ) {
         Row(
@@ -813,6 +994,33 @@ private fun GlassBookRowItem(book: BookEntity, onClicked: () -> Unit) {
                     color = colorScheme.primary,
                     trackColor = colorScheme.surfaceVariant
                 )
+            }
+
+            if (isSelectionMode) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isSelected) colorScheme.primary
+                            else Color(0xFF0F172A).copy(alpha = 0.7f)
+                        )
+                        .border(
+                            width = 1.5.dp,
+                            color = if (isSelected) colorScheme.onPrimary else Color.White.copy(alpha = 0.85f),
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Выбрано",
+                            tint = colorScheme.onPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
             }
         }
     }

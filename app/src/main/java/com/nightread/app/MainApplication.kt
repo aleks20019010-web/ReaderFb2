@@ -83,7 +83,8 @@ class MainApplication : Application(), ImageLoaderFactory, androidx.work.Configu
         try {
             // Cancel any pending sync work
             androidx.work.WorkManager.getInstance(this).cancelAllWorkByTag("YandexSyncWork")
-            
+            (getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager)?.cancel(2002)
+
             if (com.nightread.app.data.SyncSettingsManager.isSyncing(this)) {
                 Log.w("SYNC_ERROR", "Detected interrupted sync during application startup. Resetting flag and cleaning cache.")
                 com.nightread.app.data.SyncSettingsManager.setSyncing(this, false)

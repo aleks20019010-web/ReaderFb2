@@ -25,7 +25,8 @@ data class SyncState(
 
 class SyncProgressTracker(
     private val context: Context,
-    private val providerLabel: String = "Яндекс Диск"
+    private val providerLabel: String = "Яндекс Диск",
+    val silent: Boolean = false
 ) {
     private val _state = MutableStateFlow(SyncState())
     val state: StateFlow<SyncState> = _state.asStateFlow()
@@ -34,12 +35,19 @@ class SyncProgressTracker(
     private val channelId = "yandex_sync_channel"
     private val notificationId = 2002
 
+    @Volatile
     private var stageStartTime: Long = 0L
+
+    @Volatile
+    private var stopped: Boolean = false
+
     private var timer: java.util.Timer? = null
 
     init {
-        createNotificationChannel()
-        startTimer()
+        if (!silent) {
+            createNotificationChannel()
+            startTimer()
+        }
     }
 
     private fun startTimer() {
@@ -47,13 +55,14 @@ class SyncProgressTracker(
         timer = java.util.Timer().apply {
             scheduleAtFixedRate(object : java.util.TimerTask() {
                 override fun run() {
+                    if (silent || stopped) return
                     val currentState = YandexSyncState.state.value
                     if (currentState.isRunning && !currentState.finished && !currentState.success) {
                         val elapsedMs = System.currentTimeMillis() - stageStartTime
                         val total = currentState.total
                         val completed = currentState.completed
                         val remaining = total - completed
-                        
+
                         var remainingTime = -1L
                         if (completed > 0 && elapsedMs > 1000L && remaining >= 0 && total > 0) {
                             val speed = completed.toDouble() / elapsedMs // files per ms
@@ -61,9 +70,13 @@ class SyncProgressTracker(
                                 remainingTime = (remaining / speed / 1000.0).toLong()
                             }
                         }
-                        
+
                         YandexSyncState.update {
-                            it.copy(remainingTimeSeconds = remainingTime)
+                            if (it.isRunning && !it.finished) {
+                                it.copy(remainingTimeSeconds = remainingTime)
+                            } else {
+                                it
+                            }
                         }
                     }
                 }
@@ -77,6 +90,7 @@ class SyncProgressTracker(
     }
 
     fun stop() {
+        stopped = true
         cancelTimer()
     }
 
@@ -88,6 +102,7 @@ class SyncProgressTracker(
             processedFiles = 0,
             message = if (msg.isNotEmpty()) msg else stageName
         )
+        if (silent || stopped) return
         updateYandexSyncState(stageName, total, 0, if (msg.isNotEmpty()) msg else stageName)
         updateNotification(if (msg.isNotEmpty()) msg else stageName, 0, total.coerceAtLeast(100), total == 0)
     }
@@ -98,6 +113,7 @@ class SyncProgressTracker(
             processedFiles = processed,
             message = msg
         )
+        if (silent || stopped) return
         updateYandexSyncState(_state.value.stage, total, processed, msg)
         updateNotification(msg, processed, total.coerceAtLeast(1), total == 0)
     }
@@ -109,10 +125,33 @@ class SyncProgressTracker(
             uploaded = uploaded,
             downloaded = downloaded
         )
+        if (silent || stopped) return
         YandexSyncState.update {
             it.copy(
                 uploadedCount = uploaded,
                 downloadedCount = downloaded
+            )
+        }
+    }
+
+    fun updateFileTransfer(fileName: String?, bytesTransferred: Long, totalBytes: Long) {
+        if (silent || stopped) return
+        YandexSyncState.update {
+            it.copy(
+                currentFileName = fileName,
+                currentFileBytesTransferred = bytesTransferred,
+                currentFileTotalBytes = totalBytes
+            )
+        }
+    }
+
+    fun clearFileTransfer() {
+        if (silent || stopped) return
+        YandexSyncState.update {
+            it.copy(
+                currentFileName = null,
+                currentFileBytesTransferred = 0L,
+                currentFileTotalBytes = 0L
             )
         }
     }
@@ -122,11 +161,13 @@ class SyncProgressTracker(
             stage = stageName,
             message = msg
         )
+        if (silent || stopped) return
         updateYandexSyncState(stageName, _state.value.totalFiles, _state.value.processedFiles, msg)
         updateNotification(msg, _state.value.processedFiles, _state.value.totalFiles.coerceAtLeast(1), false)
     }
 
     private fun updateYandexSyncState(stageName: String, total: Int, completed: Int, msg: String) {
+        if (silent || stopped) return
         val uiStage = when (stageName) {
             "Получение списка файлов", "Анализ файлов", "Вычисление SHA-1" -> YandexSyncState.Stage.SCANNING
             "Загрузка временных файлов" -> YandexSyncState.Stage.DOWNLOADING
@@ -149,7 +190,9 @@ class SyncProgressTracker(
     }
 
     fun showFinalNotification(title: String, text: String, success: Boolean) {
+        stopped = true
         cancelTimer()
+        if (silent) return
         val finalTitle = if (success) "Синхронизация завершена" else "Ошибка синхронизации"
         val finalIcon = if (success) android.R.drawable.stat_sys_download_done else android.R.drawable.ic_dialog_alert
         val notification = NotificationCompat.Builder(context, channelId)
@@ -165,6 +208,7 @@ class SyncProgressTracker(
     }
 
     private fun updateNotification(text: String, progress: Int, max: Int, indeterminate: Boolean) {
+        if (silent || stopped) return
         val notification = NotificationCompat.Builder(context, channelId)
             .setContentTitle("Синхронизация ($providerLabel)")
             .setContentText(text)

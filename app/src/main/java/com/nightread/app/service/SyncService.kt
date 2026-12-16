@@ -173,8 +173,32 @@ class SyncService : Service() {
                                     )
                                 }
                             }
-                            is IOException -> Log.e(TAG, "IO error during sync", error)
-                            else -> Log.e(TAG, "Sync failed with unexpected error", error)
+                            is IOException -> {
+                                Log.e(TAG, "IO error during sync", error)
+                                YandexSyncState.update {
+                                    it.copy(
+                                        isRunning = false,
+                                        stage = YandexSyncState.Stage.ERROR,
+                                        statusText = com.nightread.app.data.SyncErrorHandler.getUserFriendlyMessage(error),
+                                        finished = true,
+                                        success = false,
+                                        error = com.nightread.app.data.SyncErrorHandler.getUserFriendlyMessage(error)
+                                    )
+                                }
+                            }
+                            else -> {
+                                Log.e(TAG, "Sync failed with unexpected error", error)
+                                YandexSyncState.update {
+                                    it.copy(
+                                        isRunning = false,
+                                        stage = YandexSyncState.Stage.ERROR,
+                                        statusText = com.nightread.app.data.SyncErrorHandler.getUserFriendlyMessage(error),
+                                        finished = true,
+                                        success = false,
+                                        error = com.nightread.app.data.SyncErrorHandler.getUserFriendlyMessage(error)
+                                    )
+                                }
+                            }
                         }
                     }.getOrNull() ?: break
                     totalUploaded = stats.uploadedCount

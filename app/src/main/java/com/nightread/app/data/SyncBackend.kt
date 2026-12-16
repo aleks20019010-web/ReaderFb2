@@ -4,13 +4,19 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 
 enum class SyncProvider(val id: String) {
     YANDEX_DISK("yandex"),
@@ -38,7 +44,7 @@ interface SyncBackend {
 
     suspend fun ensureDirectory(context: Context, path: String): Boolean
     suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem>
-    suspend fun listFolders(context: Context, folderPath: String = "/"): List<ResourceItem>
+    suspend fun listFolders(context: Context, folderPath: String = "/", throwOnError: Boolean = false): List<ResourceItem>
 
     suspend fun downloadFile(context: Context, remotePath: String, destinationFile: File): Boolean
     suspend fun uploadFile(
@@ -83,6 +89,9 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
             YandexDiskManager.resolveCaseInsensitivePath(context, raw)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: retrofit2.HttpException) {
+            if (e.code() == 401) throw e
+            raw
         } catch (_: Exception) {
             raw
         }
@@ -93,16 +102,43 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
     }
 
     override suspend fun ensureDirectory(context: Context, path: String): Boolean {
-        val token = YandexDiskManager.getToken(context) ?: return false
-        return try {
-            val resp = YandexDiskManager.api.createDirectory("OAuth $token", normalizePath(path))
-            if (resp.code() == 401) YandexDiskManager.clearToken(context)
-            resp.isSuccessful || resp.code() == 409
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
+        val token = YandexDiskManager.getToken(context)
+            ?: throw java.io.IOException("Ошибка авторизации Яндекс Диска: отсутствует токен")
+        val authHeader = "OAuth $token"
+        val cleanPath = normalizePath(path)
+        if (cleanPath == "/") return true
+
+        val segments = cleanPath.split('/').filter { it.isNotEmpty() }
+        var current = ""
+        for (segment in segments) {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) {
+                throw CancellationException("Синхронизация отменена")
+            }
+            current += "/$segment"
+            try {
+                val resp = YandexDiskManager.api.createDirectory(authHeader, current)
+                if (resp.code() == 401) {
+                    YandexDiskManager.clearToken(context)
+                    throw retrofit2.HttpException(resp)
+                }
+                if (resp.code() == 409) {
+                    // 409 Conflict can mean either "already exists" or "parent/conflict issue"
+                    val meta = YandexDiskManager.api.getResource(authHeader, current, limit = 1, fields = "type")
+                    if (meta.type != "dir") {
+                        throw java.io.IOException("Путь $current на Яндекс Диске не является папкой")
+                    }
+                } else if (!resp.isSuccessful) {
+                    throw retrofit2.HttpException(resp)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: retrofit2.HttpException) {
+                if (e.code() == 401) YandexDiskManager.clearToken(context)
+                throw e
+            }
         }
+        return true
     }
 
     override suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem> {
@@ -116,8 +152,8 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
         )
     }
 
-    override suspend fun listFolders(context: Context, folderPath: String): List<ResourceItem> {
-        return YandexDiskManager.getFolders(context, normalizePath(folderPath))
+    override suspend fun listFolders(context: Context, folderPath: String, throwOnError: Boolean): List<ResourceItem> {
+        return YandexDiskManager.getFolders(context, normalizePath(folderPath), throwOnError = throwOnError)
     }
 
     override suspend fun downloadFile(context: Context, remotePath: String, destinationFile: File): Boolean {
@@ -252,8 +288,8 @@ class KaraDavSyncBackend(private val context: Context) : SyncBackend {
         return KaraDavManager.listFiles(context, normalizePath(folderPath))
     }
 
-    override suspend fun listFolders(context: Context, folderPath: String): List<ResourceItem> {
-        return KaraDavManager.listFolders(context, normalizePath(folderPath))
+    override suspend fun listFolders(context: Context, folderPath: String, throwOnError: Boolean): List<ResourceItem> {
+        return KaraDavManager.listFolders(context, normalizePath(folderPath), throwOnError = throwOnError)
     }
 
     override suspend fun downloadFile(context: Context, remotePath: String, destinationFile: File): Boolean {
@@ -400,11 +436,87 @@ object CloudProgressSyncHelper {
             val database = AppDatabase.getDatabase(context)
             val syncFolder = backend.resolveSyncFolder(context)
             val progressFolder = "$syncFolder/Progress"
-            val progressItems = backend.listFiles(context, progressFolder)
-            if (progressItems.isEmpty()) return@withContext
 
             val progressAdapter = YandexDiskManager.moshi.adapter(BookProgressPayload::class.java)
+            val manifestAdapter = YandexDiskManager.moshi.adapter(SyncManifestPayload::class.java)
+            val cloudProgressMap = ConcurrentHashMap<String, BookProgressPayload>()
+
+            val cloudManifest = try {
+                val manifestStr = backend.downloadText(context, backend.normalizePath("$syncFolder/sync_index.json"))
+                if (!manifestStr.isNullOrBlank()) manifestAdapter.fromJson(manifestStr) else null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+
+            val hasManifest = cloudManifest != null && cloudManifest.items.isNotEmpty()
+            if (hasManifest && cloudManifest != null) {
+                for (entry in cloudManifest.items) {
+                    val existing = cloudProgressMap[entry.sha1]
+                    if (existing == null || entry.lastReadTime >= existing.lastReadTime) {
+                        cloudProgressMap[entry.sha1] = entry
+                    }
+                }
+            }
+
+            val progressItems = try {
+                backend.listFiles(context, progressFolder)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+
+            val manifestCutoff = if (hasManifest && cloudManifest != null) cloudManifest.lastUpdated - 60_000L else 0L
+            val itemsToFetch = progressItems.filter { item ->
+                if (!item.name.endsWith(".json", ignoreCase = true)) return@filter false
+                if (!hasManifest) return@filter true
+                val keyFromName = item.name.removeSuffix(".json")
+                val modifiedMs = parseRemoteTimestamp(item.modified)
+                !cloudProgressMap.containsKey(keyFromName) || modifiedMs == 0L || modifiedMs > manifestCutoff
+            }
+
+            if (itemsToFetch.isNotEmpty()) {
+                val semaphore = Semaphore(6)
+                coroutineScope {
+                    itemsToFetch.map { item ->
+                        async {
+                            semaphore.withPermit {
+                                currentCoroutineContext().ensureActive()
+                                if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+                                try {
+                                    val cleanPath = backend.normalizePath(item.path.ifBlank { "$progressFolder/${item.name}" })
+                                    val jsonStr = backend.downloadText(context, cleanPath)
+                                    if (!jsonStr.isNullOrBlank()) {
+                                        val cloudProgress = progressAdapter.fromJson(jsonStr)
+                                        if (cloudProgress != null) {
+                                            cloudProgressMap.merge(cloudProgress.sha1, cloudProgress) { old, incoming ->
+                                                if (incoming.lastReadTime >= old.lastReadTime) incoming else old
+                                            }
+                                        }
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "Error downloading progress file ${item.name} from ${backend.displayName}: ${e.message}")
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+
+            if (cloudProgressMap.isEmpty()) return@withContext
+
             val allBooks = database.bookDao().getAllBooksSync()
+            if (allBooks.isEmpty()) return@withContext
+
+            val deletedSha1s = try {
+                database.deletedBookDao().getAllDeletedSha1s().toHashSet()
+            } catch (_: Exception) {
+                emptySet()
+            }
             val localBooksByKey = HashMap<String, BookEntity>(allBooks.size)
             val localBooksBySha1 = HashMap<String, BookEntity>(allBooks.size)
             for (b in allBooks) {
@@ -418,52 +530,40 @@ object CloudProgressSyncHelper {
             val readerPrefs = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
             val safeProgressManager = SafeProgressManager.getInstance(context)
 
-            for (item in progressItems) {
+            for (cloudProgress in cloudProgressMap.values) {
                 currentCoroutineContext().ensureActive()
                 if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
-                val itemName = item.name
-                if (!itemName.endsWith(".json", ignoreCase = true)) continue
-                try {
-                    val cleanPath = backend.normalizePath(item.path.ifBlank { "$progressFolder/$itemName" })
-                    val jsonStr = backend.downloadText(context, cleanPath)
-                    if (!jsonStr.isNullOrBlank()) {
-                        val cloudProgress = progressAdapter.fromJson(jsonStr) ?: continue
-                        val localBook = BookReadingStatus.findMatchingLocalBook(
-                            cloud = cloudProgress,
-                            localBooks = allBooks,
-                            bySyncKey = localBooksByKey,
-                            bySha1 = localBooksBySha1,
-                            dedupIndex = dedupIndex
+                if (cloudProgress.sha1 in deletedSha1s) continue
+                val localBook = BookReadingStatus.findMatchingLocalBook(
+                    cloud = cloudProgress,
+                    localBooks = allBooks,
+                    bySyncKey = localBooksByKey,
+                    bySha1 = localBooksBySha1,
+                    dedupIndex = dedupIndex
+                )
+                if (localBook != null) {
+                    val resolved = BookReadingStatus.resolveIncomingCloudProgress(localBook, cloudProgress)
+                    if (resolved != null) {
+                        database.bookDao().updateProgressAndPage(
+                            sha1 = localBook.sha1,
+                            charOffset = resolved.charOffset,
+                            pageIndex = resolved.pageIndex,
+                            totalChars = resolved.totalChars,
+                            timestamp = resolved.lastReadTime
                         )
-                        if (localBook != null) {
-                            val resolved = BookReadingStatus.resolveIncomingCloudProgress(localBook, cloudProgress)
-                            if (resolved != null) {
-                                database.bookDao().updateProgressAndPage(
-                                    sha1 = localBook.sha1,
-                                    charOffset = resolved.charOffset,
-                                    pageIndex = resolved.pageIndex,
-                                    totalChars = resolved.totalChars,
-                                    timestamp = resolved.lastReadTime
-                                )
-                                readerPrefs.edit()
-                                    .putInt("book_page_${localBook.sha1}", resolved.pageIndex)
-                                    .putInt("book_char_offset_${localBook.sha1}", resolved.charOffset)
-                                    .putLong("book_last_timestamp_${localBook.sha1}", resolved.lastReadTime)
-                                    .apply()
-                                safeProgressManager.saveProgressWithTimestamp(
-                                    bookId = localBook.sha1,
-                                    pageIndex = resolved.pageIndex,
-                                    totalPages = 0,
-                                    textOffset = resolved.charOffset,
-                                    timestamp = resolved.lastReadTime
-                                )
-                            }
-                        }
+                        readerPrefs.edit()
+                            .putInt("book_page_${localBook.sha1}", resolved.pageIndex)
+                            .putInt("book_char_offset_${localBook.sha1}", resolved.charOffset)
+                            .putLong("book_last_timestamp_${localBook.sha1}", resolved.lastReadTime)
+                            .apply()
+                        safeProgressManager.saveProgressWithTimestamp(
+                            bookId = localBook.sha1,
+                            pageIndex = resolved.pageIndex,
+                            totalPages = 0,
+                            textOffset = resolved.charOffset,
+                            timestamp = resolved.lastReadTime
+                        )
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Error downloading progress file $itemName from ${backend.displayName}: ${e.message}")
                 }
             }
         } catch (e: CancellationException) {
@@ -471,5 +571,29 @@ object CloudProgressSyncHelper {
         } catch (e: Exception) {
             Log.w(TAG, "Failed downloading progress from ${backend.displayName}: ${e.message}")
         }
+    }
+
+    private fun parseRemoteTimestamp(dateStr: String?): Long {
+        if (dateStr.isNullOrBlank()) return 0L
+        dateStr.toLongOrNull()?.let { return it }
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ssZ",
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd HH:mm:ss",
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "EEE, dd MMM yyyy HH:mm:ss Z"
+        )
+        for (pattern in patterns) {
+            try {
+                val sdf = java.text.SimpleDateFormat(pattern, java.util.Locale.US)
+                sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
+                val parsed = sdf.parse(dateStr)
+                if (parsed != null) return parsed.time
+            } catch (_: Exception) {
+            }
+        }
+        return 0L
     }
 }

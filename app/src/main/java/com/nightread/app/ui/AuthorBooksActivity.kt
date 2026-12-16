@@ -21,6 +21,7 @@ class AuthorBooksActivity : BaseActivity() {
 
     private lateinit var rvBooks: RecyclerView
     private lateinit var adapter: BookAdapter
+    private lateinit var selectionHelper: BookSelectionHelper
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -45,13 +46,6 @@ class AuthorBooksActivity : BaseActivity() {
         val authorName = intent.getStringExtra("AUTHOR_NAME") ?: "Неизвестен"
 
         val glassHeader = findViewById<android.view.View>(R.id.glassHeader)
-        glassHeader.findViewById<android.widget.TextView>(R.id.header_title).text = authorName
-        val btnLeft = glassHeader.findViewById<android.widget.ImageButton>(R.id.header_btn_left)
-        btnLeft.setImageResource(R.drawable.ic_arrow_back)
-        btnLeft.setOnClickListener {
-            onBackPressedDispatcher.onBackPressed()
-        }
-
         rvBooks = findViewById(R.id.rvBooks)
         rvBooks.layoutManager = androidx.recyclerview.widget.GridLayoutManager(this, 3)
 
@@ -68,6 +62,18 @@ class AuthorBooksActivity : BaseActivity() {
         })
         rvBooks.adapter = adapter
 
+        selectionHelper = BookSelectionHelper(
+            context = this,
+            activity = this,
+            glassHeader = glassHeader,
+            adapter = adapter,
+            lifecycleOwner = this,
+            backPressedDispatcher = onBackPressedDispatcher,
+            normalTitle = authorName,
+            normalLeftIconRes = R.drawable.ic_arrow_back,
+            onNormalLeftClick = { onBackPressedDispatcher.onBackPressed() }
+        )
+
         loadBooks(authorName)
     }
 
@@ -76,6 +82,7 @@ class AuthorBooksActivity : BaseActivity() {
             val db = AppDatabase.getDatabase(this@AuthorBooksActivity)
             db.bookDao().getBooksByAuthor(author).collect { books ->
                 adapter.updateData(books)
+                selectionHelper.refreshHeaderUi()
             }
         }
     }

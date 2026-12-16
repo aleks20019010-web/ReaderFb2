@@ -30,6 +30,14 @@ class BookAdapter(
     var onSelectionModeChanged: ((Boolean) -> Unit)? = null
     var onSelectionCountChanged: ((Int) -> Unit)? = null
 
+    fun startEmptySelectionMode() {
+        isSelectionMode = true
+        selectedSha1s.clear()
+        notifyDataSetChanged()
+        onSelectionModeChanged?.invoke(true)
+        onSelectionCountChanged?.invoke(0)
+    }
+
     fun enterSelectionMode(initialBook: BookEntity) {
         isSelectionMode = true
         selectedSha1s.clear()
@@ -40,11 +48,33 @@ class BookAdapter(
     }
 
     fun exitSelectionMode() {
+        if (!isSelectionMode && selectedSha1s.isEmpty()) return
         isSelectionMode = false
         selectedSha1s.clear()
         notifyDataSetChanged()
         onSelectionModeChanged?.invoke(false)
         onSelectionCountChanged?.invoke(0)
+    }
+
+    fun toggleSelectAll() {
+        if (books.isEmpty()) return
+        if (!isSelectionMode) {
+            isSelectionMode = true
+            onSelectionModeChanged?.invoke(true)
+        }
+        val allVisibleSelected = books.all { selectedSha1s.contains(it.sha1) }
+        if (allVisibleSelected) {
+            selectedSha1s.clear()
+        } else {
+            books.forEach { selectedSha1s.add(it.sha1) }
+        }
+        notifyDataSetChanged()
+        onSelectionCountChanged?.invoke(selectedSha1s.size)
+    }
+
+    fun getSelectedBooks(): List<BookEntity> {
+        if (selectedSha1s.isEmpty()) return emptyList()
+        return books.filter { selectedSha1s.contains(it.sha1) }
     }
 
     fun toggleSelection(book: BookEntity) {
@@ -207,6 +237,16 @@ class BookAdapter(
         } catch (e: Exception) {
             this.books = newBooksList
             notifyDataSetChanged()
+        }
+
+        if (isSelectionMode) {
+            val validSha1s = newBooksList.mapTo(HashSet(newBooksList.size)) { it.sha1 }
+            val removed = selectedSha1s.retainAll(validSha1s)
+            if (newBooksList.isEmpty()) {
+                exitSelectionMode()
+            } else if (removed) {
+                onSelectionCountChanged?.invoke(selectedSha1s.size)
+            }
         }
     }
 
@@ -385,6 +425,10 @@ class BookAdapter(
             }
             tvBookAuthor.text = book.author ?: "Неизвестен"
             tvBookAuthor.setOnClickListener {
+                if (isSelectionMode) {
+                    onToggleSelection(book)
+                    return@setOnClickListener
+                }
                 val intent = Intent(itemView.context, AuthorBooksActivity::class.java).apply {
                     putExtra("AUTHOR_NAME", book.author)
                 }
@@ -398,13 +442,17 @@ class BookAdapter(
                 tvBookSeries.visibility = View.VISIBLE
                 tvBookSeries.text = book.series
                 tvBookSeries.setOnClickListener {
+                    if (isSelectionMode) {
+                        onToggleSelection(book)
+                        return@setOnClickListener
+                    }
                     val intent = Intent(itemView.context, SeriesBooksActivity::class.java).apply {
                         putExtra("SERIES_NAME", book.series)
                     }
                     itemView.context.startActivity(intent)
-                if (itemView.context is Activity) {
-                    (itemView.context as Activity).overridePendingTransition(R.anim.fade_in_custom, R.anim.fade_out_custom)
-                }
+                    if (itemView.context is Activity) {
+                        (itemView.context as Activity).overridePendingTransition(R.anim.fade_in_custom, R.anim.fade_out_custom)
+                    }
                 }
             } else {
                 tvBookSeries.visibility = View.GONE

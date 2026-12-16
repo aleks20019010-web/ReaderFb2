@@ -320,35 +320,67 @@ class BookDetailActivity : BaseActivity() {
     }
 
     private fun showDeleteConfirmation() {
-        AlertDialog.Builder(this)
+        val padding = dpToPx(16)
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, dpToPx(8), padding, 0)
+        }
+        val messageView = TextView(this).apply {
+            text = "Удалить книгу «${currentBook?.title ?: "Без названия"}» из библиотеки?"
+            textSize = 14f
+            setTextColor(androidx.core.content.ContextCompat.getColor(this@BookDetailActivity, R.color.text_primary))
+        }
+        container.addView(messageView)
+
+        val hasPerm = com.nightread.app.util.StoragePermissionHelper.hasStoragePermission(this)
+        val cbDeleteFile = android.widget.CheckBox(this).apply {
+            text = "Также удалить файл с устройства"
+            isChecked = false
+            setTextColor(androidx.core.content.ContextCompat.getColor(this@BookDetailActivity, R.color.text_primary))
+            buttonTintList = ColorStateList.valueOf(Color.parseColor("#E5C07B"))
+            setPadding(0, dpToPx(10), 0, 0)
+        }
+        container.addView(cbDeleteFile)
+
+        if (!hasPerm) {
+            val hintView = TextView(this).apply {
+                text = "Примечание: без разрешения на доступ к файлам на внешнем хранилище файл с устройства может не удалиться."
+                textSize = 12f
+                setTextColor(Color.parseColor("#FFB74D"))
+                setPadding(0, dpToPx(4), 0, 0)
+            }
+            container.addView(hintView)
+        }
+
+        val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
             .setTitle("Удалить книгу?")
-            .setMessage("Вы уверены, что хотите удалить эту книгу из библиотеки?")
+            .setView(container)
             .setPositiveButton("Удалить") { _, _ ->
-                deleteBook()
+                deleteBook(deleteFromDevice = cbDeleteFile.isChecked)
             }
             .setNegativeButton("Отмена", null)
-            .show()
+            .create()
+        dialog.applyStarryBackground()
+        dialog.show()
     }
 
-    private fun deleteBook() {
+    private fun deleteBook(deleteFromDevice: Boolean) {
         val sha1 = bookSha1 ?: return
-        val book = currentBook
+        val book = currentBook ?: return
         lifecycleScope.launch {
-            val db = AppDatabase.getDatabase(this@BookDetailActivity)
-            withContext(Dispatchers.IO) {
-                db.bookDao().deleteBookBySha1(sha1)
-
-                if (book?.filePath != null) {
-                    val f = File(book.filePath)
-                    if (f.exists() && f.absolutePath.startsWith(filesDir.absolutePath)) {
-                        f.delete()
-                    }
-                }
-                val coverFile1 = File(filesDir, "covers/cover_$sha1.jpg")
-                if (coverFile1.exists()) coverFile1.delete()
-                val coverFile2 = File(filesDir, "covers/$sha1.jpg")
-                if (coverFile2.exists()) coverFile2.delete()
+            val result = com.nightread.app.data.BookDeletionManager.deleteBooks(
+                context = this@BookDetailActivity,
+                books = listOf(book),
+                deleteFromDevice = deleteFromDevice,
+                recordAsDeleted = true
+            )
+            val msg = when {
+                !deleteFromDevice -> "Книга удалена из библиотеки"
+                result.failedFiles > 0 -> "Удалено из библиотеки, но файл с устройства удалить не удалось"
+                result.deletedFiles > 0 -> "Книга удалена из библиотеки и с устройства"
+                else -> "Книга удалена из библиотеки (файл на устройстве не найден)"
             }
+            CustomToast.show(this@BookDetailActivity, msg)
             finish()
         }
     }
