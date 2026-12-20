@@ -50,11 +50,18 @@ class AutoSyncWorker(
             SyncWorker.PROVIDER_KARADAV -> listOf(KaraDavSyncBackend(context)).filter {
                 it.isConfigured(context) && SettingsManager.isKaraDavAutoSyncEnabled(context)
             }
+            SyncWorker.PROVIDER_GDRIVE -> listOf(GoogleDriveSyncBackend(context)).filter {
+                it.isConfigured(context) && SettingsManager.isGoogleDriveAutoSyncEnabled(context)
+            }
+            SyncWorker.PROVIDER_ONEDRIVE -> listOf(OneDriveSyncBackend(context)).filter {
+                it.isConfigured(context) && SettingsManager.isOneDriveAutoSyncEnabled(context)
+            }
             else -> SyncBackendFactory.getConfiguredBackends(context).filter { backend ->
                 when (backend.provider) {
                     SyncProvider.YANDEX_DISK -> SettingsManager.isAutoSyncEnabled(context)
                     SyncProvider.KARADAV -> SettingsManager.isKaraDavAutoSyncEnabled(context)
-                    SyncProvider.GOOGLE_DRIVE, SyncProvider.ONEDRIVE -> false
+                    SyncProvider.GOOGLE_DRIVE -> SettingsManager.isGoogleDriveAutoSyncEnabled(context)
+                    SyncProvider.ONEDRIVE -> SettingsManager.isOneDriveAutoSyncEnabled(context)
                 }
             }
         }
@@ -173,14 +180,17 @@ class AutoSyncWorker(
                     workerSucceeded = true
                     stateRepo.updateState(false, "COMPLETED", 100)
 
-                    if (totalUploaded > 0 || totalDownloaded > 0) {
+                    val progressAndNotesOnly = SyncSettingsManager.isSyncProgressAndNotesOnly(context)
+                    val toastMsg = when {
+                        totalUploaded > 0 || totalDownloaded > 0 ->
+                            "Автосинхронизация: скачано $totalDownloaded, загружено $totalUploaded"
+                        progressAndNotesOnly ->
+                            "Автосинхронизация: прогресс и заметки обновлены"
+                        else -> null
+                    }
+                    if (toastMsg != null) {
                         Handler(Looper.getMainLooper()).post {
-                            runCatching {
-                                CustomToast.show(
-                                    context,
-                                    "Автосинхронизация: скачано $totalDownloaded, загружено $totalUploaded"
-                                )
-                            }
+                            runCatching { CustomToast.show(context, toastMsg) }
                         }
                     }
 

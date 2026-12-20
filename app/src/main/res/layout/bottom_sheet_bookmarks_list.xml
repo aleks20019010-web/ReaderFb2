@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <androidx.cardview.widget.CardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/bookmarksCardRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -38,7 +37,7 @@
                 android:layout_height="wrap_content"
                 android:layout_alignParentStart="true"
                 android:layout_centerVertical="true"
-                android:text="Закладки книги"
+                android:text="Закладки и заметки"
                 android:textColor="@color/text_primary"
                 android:textSize="18sp"
                 android:textStyle="bold" />
@@ -54,6 +53,40 @@
                 android:src="@android:drawable/ic_menu_close_clear_cancel"
                 app:tint="@color/icon_tint" />
         </RelativeLayout>
+
+        <!-- Segmented Tabs: Bookmarks vs Notes -->
+        <LinearLayout
+            android:id="@+id/llTabSwitcher"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:layout_marginBottom="12dp"
+            android:orientation="horizontal"
+            android:padding="4dp">
+
+            <TextView
+                android:id="@+id/tabBookmarks"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="Закладки"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:clickable="true"
+                android:focusable="true" />
+
+            <TextView
+                android:id="@+id/tabNotes"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="Заметки"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:clickable="true"
+                android:focusable="true" />
+        </LinearLayout>
 
         <!-- Divider -->
         <View
@@ -83,7 +116,7 @@
             android:layout_width="match_parent"
             android:layout_height="320dp">
 
-            <!-- RecyclerView -->
+            <!-- Bookmarks RecyclerView -->
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvBookmarks"
                 android:layout_width="match_parent"
@@ -91,6 +124,16 @@
                 android:scrollbars="vertical"
                 android:clipToPadding="false"
                 android:paddingBottom="16dp" />
+
+            <!-- Notes RecyclerView -->
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvNotesSheet"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scrollbars="vertical"
+                android:clipToPadding="false"
+                android:paddingBottom="16dp"
+                android:visibility="gone" />
 
             <!-- Empty State -->
             <LinearLayout
@@ -107,7 +150,7 @@
                     android:layout_width="64dp"
                     android:layout_height="64dp"
                     android:src="@drawable/ic_reader_bookmark"
-                    android:contentDescription="Нет закладок"
+                    android:contentDescription="Пусто"
                     android:layout_marginBottom="12dp"
                     app:tint="@color/accent" />
 

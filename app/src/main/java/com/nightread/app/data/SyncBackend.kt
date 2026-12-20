@@ -336,74 +336,60 @@ class GoogleDriveSyncBackend(private val context: Context) : SyncBackend {
     override val provider: SyncProvider = SyncProvider.GOOGLE_DRIVE
     override val displayName: String = "Google Drive"
 
-    override fun isConfigured(context: Context): Boolean {
-        val prefs = context.getSharedPreferences("gdrive_prefs", Context.MODE_PRIVATE)
-        return prefs.getBoolean("configured", false) || !prefs.getString("token", null).isNullOrBlank()
-    }
-
+    override fun isConfigured(context: Context): Boolean = GoogleDriveManager.isAuthorized(context)
     override fun hasNetworkConnection(context: Context): Boolean = SyncNetworkChecker(context).isConnected()
-    override fun normalizePath(path: String): String = YandexDiskManager.normalizePath(path)
+    override fun normalizePath(path: String): String = GoogleDriveManager.normalizePath(path)
     override fun cachePathKey(remotePath: String): String = "gdrive:${normalizePath(remotePath)}"
-    override fun getSyncFolder(context: Context): String {
-        val prefs = context.getSharedPreferences("gdrive_prefs", Context.MODE_PRIVATE)
-        return prefs.getString("sync_folder", "/Books") ?: "/Books"
-    }
-    override fun setSyncFolder(context: Context, folder: String) {
-        context.getSharedPreferences("gdrive_prefs", Context.MODE_PRIVATE).edit().putString("sync_folder", normalizePath(folder)).apply()
-    }
+    override fun getSyncFolder(context: Context): String = GoogleDriveManager.getSyncFolder(context)
+    override fun setSyncFolder(context: Context, folder: String) = GoogleDriveManager.setSyncFolder(context, folder)
     override suspend fun resolveSyncFolder(context: Context): String = getSyncFolder(context)
-    override suspend fun ensureDirectory(context: Context, path: String): Boolean = true
-    override suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem> = emptyList()
-    override suspend fun listFolders(context: Context, folderPath: String, throwOnError: Boolean): List<ResourceItem> = listOf(ResourceItem(name = "Books", type = "dir", path = "/Books", size = 0L, modified = ""))
-    override suspend fun downloadFile(context: Context, remotePath: String, destinationFile: File): Boolean = false
-    override suspend fun uploadFile(context: Context, localFile: File, remotePath: String, onProgress: ((Long, Long) -> Unit)?): Boolean = true
-    override suspend fun deleteFile(context: Context, remotePath: String): Boolean = true
-    override suspend fun getFileMetadata(context: Context, remotePath: String): ResourceItem? = null
-    override suspend fun downloadText(context: Context, remotePath: String): String? = null
-    override suspend fun uploadJson(context: Context, remotePath: String, json: String): Boolean = true
-    override fun saveSyncTimestamp(context: Context) {
-        context.getSharedPreferences("gdrive_prefs", Context.MODE_PRIVATE).edit().putLong("last_sync_time", System.currentTimeMillis()).apply()
-    }
-    override fun getLastSyncTimestamp(context: Context): Long {
-        return context.getSharedPreferences("gdrive_prefs", Context.MODE_PRIVATE).getLong("last_sync_time", 0L)
-    }
+    override suspend fun ensureDirectory(context: Context, path: String): Boolean = GoogleDriveManager.ensureDirectory(context, path)
+    override suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem> = GoogleDriveManager.listFiles(context, folderPath)
+    override suspend fun listFolders(context: Context, folderPath: String, throwOnError: Boolean): List<ResourceItem> =
+        GoogleDriveManager.listFolders(context, folderPath, throwOnError)
+    override suspend fun downloadFile(context: Context, remotePath: String, destinationFile: File): Boolean =
+        GoogleDriveManager.downloadFile(context, remotePath, destinationFile)
+    override suspend fun uploadFile(context: Context, localFile: File, remotePath: String, onProgress: ((Long, Long) -> Unit)?): Boolean =
+        GoogleDriveManager.uploadFile(context, localFile, remotePath, onProgress)
+    override suspend fun deleteFile(context: Context, remotePath: String): Boolean = GoogleDriveManager.deleteFile(context, remotePath)
+    override suspend fun getFileMetadata(context: Context, remotePath: String): ResourceItem? =
+        GoogleDriveManager.getFileMetadata(context, remotePath)
+    override suspend fun downloadText(context: Context, remotePath: String): String? =
+        GoogleDriveManager.downloadText(context, remotePath)
+    override suspend fun uploadJson(context: Context, remotePath: String, json: String): Boolean =
+        GoogleDriveManager.uploadJson(context, remotePath, json)
+    override fun saveSyncTimestamp(context: Context) = GoogleDriveManager.saveSyncTimestamp(context)
+    override fun getLastSyncTimestamp(context: Context): Long = GoogleDriveManager.getLastSyncTimestamp(context)
 }
 
 class OneDriveSyncBackend(private val context: Context) : SyncBackend {
     override val provider: SyncProvider = SyncProvider.ONEDRIVE
     override val displayName: String = "OneDrive"
 
-    override fun isConfigured(context: Context): Boolean {
-        val prefs = context.getSharedPreferences("onedrive_prefs", Context.MODE_PRIVATE)
-        return prefs.getBoolean("configured", false) || !prefs.getString("token", null).isNullOrBlank()
-    }
-
+    override fun isConfigured(context: Context): Boolean = OneDriveManager.isAuthorized(context)
     override fun hasNetworkConnection(context: Context): Boolean = SyncNetworkChecker(context).isConnected()
-    override fun normalizePath(path: String): String = YandexDiskManager.normalizePath(path)
+    override fun normalizePath(path: String): String = OneDriveManager.normalizePath(path)
     override fun cachePathKey(remotePath: String): String = "onedrive:${normalizePath(remotePath)}"
-    override fun getSyncFolder(context: Context): String {
-        val prefs = context.getSharedPreferences("onedrive_prefs", Context.MODE_PRIVATE)
-        return prefs.getString("sync_folder", "/Books") ?: "/Books"
-    }
-    override fun setSyncFolder(context: Context, folder: String) {
-        context.getSharedPreferences("onedrive_prefs", Context.MODE_PRIVATE).edit().putString("sync_folder", normalizePath(folder)).apply()
-    }
+    override fun getSyncFolder(context: Context): String = OneDriveManager.getSyncFolder(context)
+    override fun setSyncFolder(context: Context, folder: String) = OneDriveManager.setSyncFolder(context, folder)
     override suspend fun resolveSyncFolder(context: Context): String = getSyncFolder(context)
-    override suspend fun ensureDirectory(context: Context, path: String): Boolean = true
-    override suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem> = emptyList()
-    override suspend fun listFolders(context: Context, folderPath: String, throwOnError: Boolean): List<ResourceItem> = listOf(ResourceItem(name = "Books", type = "dir", path = "/Books", size = 0L, modified = ""))
-    override suspend fun downloadFile(context: Context, remotePath: String, destinationFile: File): Boolean = false
-    override suspend fun uploadFile(context: Context, localFile: File, remotePath: String, onProgress: ((Long, Long) -> Unit)?): Boolean = true
-    override suspend fun deleteFile(context: Context, remotePath: String): Boolean = true
-    override suspend fun getFileMetadata(context: Context, remotePath: String): ResourceItem? = null
-    override suspend fun downloadText(context: Context, remotePath: String): String? = null
-    override suspend fun uploadJson(context: Context, remotePath: String, json: String): Boolean = true
-    override fun saveSyncTimestamp(context: Context) {
-        context.getSharedPreferences("onedrive_prefs", Context.MODE_PRIVATE).edit().putLong("last_sync_time", System.currentTimeMillis()).apply()
-    }
-    override fun getLastSyncTimestamp(context: Context): Long {
-        return context.getSharedPreferences("onedrive_prefs", Context.MODE_PRIVATE).getLong("last_sync_time", 0L)
-    }
+    override suspend fun ensureDirectory(context: Context, path: String): Boolean = OneDriveManager.ensureDirectory(context, path)
+    override suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem> = OneDriveManager.listFiles(context, folderPath)
+    override suspend fun listFolders(context: Context, folderPath: String, throwOnError: Boolean): List<ResourceItem> =
+        OneDriveManager.listFolders(context, folderPath, throwOnError)
+    override suspend fun downloadFile(context: Context, remotePath: String, destinationFile: File): Boolean =
+        OneDriveManager.downloadFile(context, remotePath, destinationFile)
+    override suspend fun uploadFile(context: Context, localFile: File, remotePath: String, onProgress: ((Long, Long) -> Unit)?): Boolean =
+        OneDriveManager.uploadFile(context, localFile, remotePath, onProgress)
+    override suspend fun deleteFile(context: Context, remotePath: String): Boolean = OneDriveManager.deleteFile(context, remotePath)
+    override suspend fun getFileMetadata(context: Context, remotePath: String): ResourceItem? =
+        OneDriveManager.getFileMetadata(context, remotePath)
+    override suspend fun downloadText(context: Context, remotePath: String): String? =
+        OneDriveManager.downloadText(context, remotePath)
+    override suspend fun uploadJson(context: Context, remotePath: String, json: String): Boolean =
+        OneDriveManager.uploadJson(context, remotePath, json)
+    override fun saveSyncTimestamp(context: Context) = OneDriveManager.saveSyncTimestamp(context)
+    override fun getLastSyncTimestamp(context: Context): Long = OneDriveManager.getLastSyncTimestamp(context)
 }
 
 object SyncBackendFactory {
@@ -654,11 +640,127 @@ object CloudProgressSyncHelper {
                     }
                 }
             }
+            syncNotesWithBackend(context, backend, syncFolder)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Failed downloading progress from ${backend.displayName}: ${e.message}")
         }
+    }
+
+    suspend fun syncNotesWithBackend(
+        context: Context,
+        backend: SyncBackend,
+        resolvedFolder: String? = null
+    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        if (!backend.isConfigured(context) || !backend.hasNetworkConnection(context)) return@withContext (0 to 0)
+        currentCoroutineContext().ensureActive()
+        if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+
+        val database = AppDatabase.getDatabase(context)
+        val noteDao = database.noteDao()
+        val allBooks = runCatching { database.bookDao().getAllBooksSync() }.getOrDefault(emptyList())
+        val localBooksBySha1 = allBooks.associateBy { it.sha1 }
+        val localBooksByTitle = allBooks
+            .filter { it.title.isNotBlank() }
+            .associateBy { it.title.trim().lowercase(java.util.Locale.ROOT) }
+
+        val folder = resolvedFolder ?: backend.resolveSyncFolder(context)
+        val notesPath = backend.normalizePath("$folder/sync_notes.json")
+        val bundleAdapter = YandexDiskManager.moshi.adapter(SyncNotesBundlePayload::class.java)
+
+        val remoteNotes = try {
+            val raw = backend.downloadText(context, notesPath)
+            if (!raw.isNullOrBlank()) bundleAdapter.fromJson(raw)?.notes.orEmpty() else emptyList()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed downloading notes from ${backend.displayName}: ${e.message}")
+            emptyList()
+        }
+
+        val localNotes = runCatching { noteDao.getAllNotesSync() }.getOrDefault(emptyList())
+        val deletedKeys = NoteManager.getDeletedKeys(context)
+
+        val localKeys = localNotes.mapTo(HashSet()) {
+            NoteManager.buildSyncKey(it.bookTitle, it.charOffset, it.selectedText, it.noteText)
+        }
+
+        val toInsert = mutableListOf<NoteEntity>()
+        val survivingRemoteNotes = mutableListOf<NoteSyncPayload>()
+        var prunedRemoteCount = 0
+
+        for (remote in remoteNotes) {
+            val k = NoteManager.buildSyncKey(remote.bookTitle, remote.charOffset, remote.selectedText, remote.noteText)
+            if (k in deletedKeys && k !in localKeys) {
+                prunedRemoteCount++
+                continue
+            }
+            survivingRemoteNotes.add(remote)
+            if (k !in localKeys) {
+                val resolvedBookId = localBooksBySha1[remote.bookId]?.sha1
+                    ?: localBooksByTitle[remote.bookTitle.trim().lowercase(java.util.Locale.ROOT)]?.sha1
+                    ?: remote.bookId
+                toInsert.add(
+                    NoteEntity(
+                        bookId = resolvedBookId,
+                        bookTitle = remote.bookTitle,
+                        selectedText = remote.selectedText,
+                        noteText = remote.noteText,
+                        charOffset = remote.charOffset,
+                        timestamp = remote.timestamp,
+                        locatorJson = remote.locatorJson,
+                        color = remote.color
+                    )
+                )
+                localKeys.add(k)
+            }
+        }
+        if (toInsert.isNotEmpty()) {
+            noteDao.insertNotes(toInsert)
+        }
+
+        val remoteKeys = survivingRemoteNotes.mapTo(HashSet()) {
+            NoteManager.buildSyncKey(it.bookTitle, it.charOffset, it.selectedText, it.noteText)
+        }
+        val mergedPayloads = survivingRemoteNotes.toMutableList()
+        var uploadedNewNotes = 0
+        for (local in localNotes) {
+            val k = NoteManager.buildSyncKey(local.bookTitle, local.charOffset, local.selectedText, local.noteText)
+            if (k !in remoteKeys) {
+                val matchedBook = localBooksBySha1[local.bookId]
+                val fileName = matchedBook?.filePath?.let { File(it).name } ?: "${local.bookTitle}.fb2"
+                val syncKey = SyncKeyHelper.getSyncKey(fileName, local.bookId)
+                mergedPayloads.add(
+                    NoteSyncPayload(
+                        syncKey = syncKey,
+                        bookId = local.bookId,
+                        bookTitle = local.bookTitle,
+                        selectedText = local.selectedText,
+                        noteText = local.noteText,
+                        charOffset = local.charOffset,
+                        timestamp = local.timestamp,
+                        locatorJson = local.locatorJson,
+                        color = local.color
+                    )
+                )
+                remoteKeys.add(k)
+                uploadedNewNotes++
+            }
+        }
+
+        if (uploadedNewNotes > 0 || prunedRemoteCount > 0) {
+            backend.ensureDirectory(context, folder)
+            val bundle = SyncNotesBundlePayload(
+                version = 1,
+                lastUpdated = System.currentTimeMillis(),
+                notes = mergedPayloads
+            )
+            backend.uploadJson(context, notesPath, bundleAdapter.toJson(bundle))
+        }
+
+        Log.d(TAG, "[${backend.displayName}] Notes synced: downloaded=${toInsert.size}, uploaded=$uploadedNewNotes, pruned=$prunedRemoteCount")
+        toInsert.size to uploadedNewNotes
     }
 
     private fun parseRemoteTimestamp(dateStr: String?): Long {

@@ -78,6 +78,9 @@ object ReaderWebViewPaginator {
                         color: $textColorHex;
                         -webkit-locale: "ru";
                         -webkit-font-smoothing: antialiased;
+                        -webkit-user-select: text !important;
+                        user-select: text !important;
+                        -webkit-touch-callout: default !important;
                     }
                     #page-viewport {
                         position: fixed;
@@ -900,6 +903,24 @@ object ReaderWebViewPaginator {
                         syncViewportMetrics();
                         applyPageScroll(currentLogicalPage, true);
                         reportCurrentPosition(currentLogicalPage);
+                    });
+
+                    document.addEventListener('dblclick', function(e) {
+                        if (window.ReaderBridge && window.ReaderBridge.onWordClick) {
+                            var range = document.caretRangeFromPoint(e.clientX, e.clientY);
+                            if (range) {
+                                range.expand('word');
+                                var word = range.toString().trim();
+                                if (word.length > 0) {
+                                    window.ReaderBridge.onWordClick(word);
+                                }
+                            } else {
+                                var sel = window.getSelection();
+                                if (sel && sel.toString().trim().length > 0) {
+                                    window.ReaderBridge.onWordClick(sel.toString().trim());
+                                }
+                            }
+                        }
                     });
 
                     window.addEventListener('load', function() {

@@ -23,6 +23,7 @@ class BookReaderActivity : FragmentActivity() {
     private var openedBookTitle: String = ""
     private var openedBookSha1: String = ""
     private var openedBookText: String = ""
+    var currentCharOffset: Int = 0
     var onNextPage: (() -> Unit)? = null
     var onPrevPage: (() -> Unit)? = null
 
@@ -51,6 +52,7 @@ class BookReaderActivity : FragmentActivity() {
         insetsController.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars())
         insetsController.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         val sha1 = intent.getStringExtra("BOOK_SHA1") ?: ""
+        val initialNavigateOffset = intent.getIntExtra("NAVIGATE_TO_OFFSET", -1)
         openedBookSha1 = sha1
 
         setContent {
@@ -138,6 +140,7 @@ class BookReaderActivity : FragmentActivity() {
                 authorAndChapter = if (authorName.isNotEmpty()) authorName else "Чтение",
                 mainText = bookText,
                 isLoading = isLoading,
+                initialOffsetExtra = initialNavigateOffset,
                 onBackClick = { finish() }
             )
         }
@@ -159,38 +162,19 @@ class BookReaderActivity : FragmentActivity() {
 
     fun fetchAndShowFreeDictionary(word: String) {
         if (word.isBlank()) return
-        lifecycleScope.launch(Dispatchers.IO) {
-            val dictFile = DictionaryDownloader.getDictionaryFile(this@BookReaderActivity)
-            var translation: String? = null
-            if (dictFile.exists()) {
-                try {
-                    val db = android.database.sqlite.SQLiteDatabase.openDatabase(
-                        dictFile.path,
-                        null,
-                        android.database.sqlite.SQLiteDatabase.OPEN_READONLY
-                    )
-                    val cursor = db.rawQuery("SELECT translation FROM dict WHERE LOWER(word) = ? LIMIT 1", arrayOf(word.lowercase().trim()))
-                    if (cursor.moveToFirst()) {
-                        translation = cursor.getString(0)
-                    }
-                    cursor.close()
-                    db.close()
-                } catch (e: Exception) {
-                    // ignore
+        lifecycleScope.launch {
+            val result = DictionaryDownloader.lookupOffline(this@BookReaderActivity, word)
+            val message = DictionaryDownloader.formatLookupSummary(result)
+            val dialogBuilder = com.google.android.material.dialog.MaterialAlertDialogBuilder(this@BookReaderActivity)
+                .setTitle("Словарь: ${word.trim()}")
+                .setMessage(message)
+                .setPositiveButton("ОК", null)
+            if (!result.translation.isNullOrBlank()) {
+                dialogBuilder.setNeutralButton("В заметки") { _, _ ->
+                    saveNoteForBook(word.trim(), result.translation)
                 }
             }
-            withContext(Dispatchers.Main) {
-                val message = if (!translation.isNullOrBlank()) {
-                    "$word: $translation"
-                } else {
-                    "Слово '$word' не найдено в локальном словаре."
-                }
-                com.google.android.material.dialog.MaterialAlertDialogBuilder(this@BookReaderActivity)
-                    .setTitle("Словарь: $word")
-                    .setMessage(message)
-                    .setPositiveButton("ОК", null)
-                    .show()
-            }
+            dialogBuilder.show()
         }
     }
 
@@ -228,10 +212,18 @@ class BookReaderActivity : FragmentActivity() {
                     bookTitle = openedBookTitle.ifEmpty { "Книга" },
                     selectedText = word,
                     noteText = note,
-                    charOffset = 0
+                    charOffset = currentCharOffset.coerceAtLeast(0)
                 )
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@BookReaderActivity, "Заметка сохранена", Toast.LENGTH_SHORT).show()
+                }
+                val backends = com.nightread.app.data.SyncBackendFactory.getConfiguredBackends(applicationContext)
+                for (backend in backends) {
+                    if (backend.hasNetworkConnection(applicationContext)) {
+                        runCatching {
+                            com.nightread.app.data.CloudProgressSyncHelper.syncNotesWithBackend(applicationContext, backend)
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {

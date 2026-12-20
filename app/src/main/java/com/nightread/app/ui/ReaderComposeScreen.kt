@@ -52,11 +52,17 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -126,6 +132,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.nightread.app.data.BookmarkDatabase
 import com.nightread.app.data.BookmarkEntity
 import com.nightread.app.data.BookmarkRepository
+import com.nightread.app.data.ReaderTtsManager
 import com.nightread.app.data.SettingsManager
 import com.nightread.app.ui.customlayout.ReaderChapter
 import com.nightread.app.ui.customlayout.ReaderChapterExtractor
@@ -219,6 +226,7 @@ fun ReaderComposeScreen(
     authorAndChapter: String = "",
     mainText: String = "",
     isLoading: Boolean = false,
+    initialOffsetExtra: Int = -1,
     onBackClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -248,6 +256,7 @@ fun ReaderComposeScreen(
     val isHyphenationEnabled = remember(settingsVersion, context) { SettingsManager.isHyphenationEnabled(context) }
     val isSleepTimerEnabled = remember(settingsVersion, context) { SettingsManager.isSleepTimerEnabled(context) }
     val sleepTimerDuration = remember(settingsVersion, context) { SettingsManager.getSleepTimerDuration(context) }
+    val isShakeToExtendEnabled = remember(settingsVersion, context) { SettingsManager.isShakeToExtendEnabled(context) }
     val pageAnimation = remember(settingsVersion, context) { SettingsManager.getPageAnimation(context) }
     val isDistractionFreeSaved = remember(settingsVersion, context) { SettingsManager.isDistractionFreeEnabled(context) }
     var sleepTimerRemaining by remember { mutableLongStateOf(0L) }
@@ -277,6 +286,23 @@ fun ReaderComposeScreen(
 
     var pendingTargetOffset by remember { mutableStateOf<Int?>(null) }
     var showTocSheet by remember { mutableStateOf(false) }
+
+    val ttsManager = remember(context) {
+        ReaderTtsManager(context) { newOffset ->
+            pendingTargetOffset = newOffset
+        }
+    }
+    val ttsState by ttsManager.state.collectAsState()
+
+    LaunchedEffect(mainText) {
+        ttsManager.prepareBook(mainText)
+    }
+
+    DisposableEffect(ttsManager) {
+        onDispose {
+            ttsManager.release()
+        }
+    }
 
     val fragmentActivity = context as? androidx.fragment.app.FragmentActivity
     LaunchedEffect(fragmentActivity) {
@@ -497,7 +523,7 @@ fun ReaderComposeScreen(
         }
     }
 
-    LaunchedEffect(isSilentModeEnabled, currentWebViewPage) {
+    LaunchedEffect(isSilentModeEnabled, currentWebViewPage, ttsState.isPlaying) {
         val act = context as? Activity
         if (!isSilentModeEnabled) {
             try {
@@ -508,6 +534,9 @@ fun ReaderComposeScreen(
         try {
             act?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } catch (_: Exception) {}
+        if (ttsState.isPlaying) {
+            return@LaunchedEffect
+        }
         delay(2 * 60 * 1000L)
         triggerReaderVibration(true)
         while (true) {
@@ -524,7 +553,46 @@ fun ReaderComposeScreen(
                 sleepTimerRemaining -= 1000L
             }
             if (isSleepTimerEnabled && sleepTimerRemaining <= 0) {
+                ttsManager.stopAndClose()
                 onBackClick()
+            }
+        } else {
+            sleepTimerRemaining = 0L
+        }
+    }
+
+    DisposableEffect(isSleepTimerEnabled, isShakeToExtendEnabled) {
+        if (!isSleepTimerEnabled || !isShakeToExtendEnabled) {
+            onDispose { }
+        } else {
+            val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager
+            val accelerometer = sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
+            var lastShakeAt = 0L
+            val shakeListener = object : android.hardware.SensorEventListener {
+                override fun onSensorChanged(event: android.hardware.SensorEvent?) {
+                    if (event == null || sleepTimerRemaining <= 0L) return
+                    val gx = event.values[0] / android.hardware.SensorManager.GRAVITY_EARTH
+                    val gy = event.values[1] / android.hardware.SensorManager.GRAVITY_EARTH
+                    val gz = event.values[2] / android.hardware.SensorManager.GRAVITY_EARTH
+                    val gForce = kotlin.math.sqrt(gx * gx + gy * gy + gz * gz)
+                    val now = System.currentTimeMillis()
+                    if (gForce > 2.35f && now - lastShakeAt > 3000L) {
+                        lastShakeAt = now
+                        sleepTimerRemaining += 10 * 60 * 1000L
+                        triggerReaderVibration(false)
+                        gestureIndicatorText = "Таймер продлён: +10 мин"
+                        gestureIndicatorIcon = Icons.Filled.Timer
+                        showGestureIndicatorTime = now
+                    }
+                }
+
+                override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+            }
+            if (accelerometer != null) {
+                sensorManager.registerListener(shakeListener, accelerometer, android.hardware.SensorManager.SENSOR_DELAY_UI)
+            }
+            onDispose {
+                sensorManager?.unregisterListener(shakeListener)
             }
         }
     }
@@ -536,8 +604,13 @@ fun ReaderComposeScreen(
     val database = remember { com.nightread.app.data.DatabaseProvider.getInstance(context) }
     val progressRepository = remember { com.nightread.app.data.RoomReadingProgressRepository(database.bookDao()) }
 
-    LaunchedEffect(sha1) {
-        if (sha1.isNotEmpty()) {
+    LaunchedEffect(sha1, initialOffsetExtra) {
+        if (initialOffsetExtra >= 0) {
+            savedTextOffset = initialOffsetExtra
+            pendingTargetOffset = initialOffsetExtra
+            isRestoringProgress = initialOffsetExtra > 0
+            isProgressLoaded = true
+        } else if (sha1.isNotEmpty()) {
             val bookEntity = database.bookDao().getBookBySha1(sha1)
             val progress = progressRepository.getProgress(sha1)
             val readerPrefs = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
@@ -941,6 +1014,7 @@ fun ReaderComposeScreen(
                                         if (total > 0) totalWebViewPages = total
                                         if (offset >= 0) {
                                             savedTextOffset = offset
+                                            (context as? BookReaderActivity)?.currentCharOffset = offset
                                             isRestoringProgress = false
                                         }
                                     },
@@ -1132,7 +1206,15 @@ fun ReaderComposeScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = if (!isHideBars) 128.dp else 20.dp)
+                    .padding(
+                        horizontal = 16.dp,
+                        vertical = when {
+                            !isHideBars && ttsState.isActive -> 228.dp
+                            !isHideBars -> 128.dp
+                            ttsState.isActive -> 132.dp
+                            else -> 20.dp
+                        }
+                    )
             ) {
                 nextBook?.let { nb ->
                     Surface(
@@ -1375,7 +1457,7 @@ fun ReaderComposeScreen(
                             }
 
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(1.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 IconButton(
@@ -1398,25 +1480,25 @@ fun ReaderComposeScreen(
                                             }
                                         }
                                     },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(
                                         imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                                         contentDescription = "Закладка",
                                         tint = if (isBookmarked) accentGold else panelTextColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
 
                                 IconButton(
                                     onClick = { showTocSheet = true },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.List,
                                         contentDescription = "Оглавление",
                                         tint = panelTextColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
 
@@ -1426,12 +1508,30 @@ fun ReaderComposeScreen(
                                             BookmarksListBottomSheet.newInstance(sha1).show(fm, "BookmarksList")
                                         }
                                     },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Bookmarks,
-                                        contentDescription = "Список закладок",
+                                        contentDescription = "Закладки и заметки",
                                         tint = panelTextColor.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        if (ttsState.isActive) {
+                                            ttsManager.stopAndClose()
+                                        } else {
+                                            ttsManager.startOrResumeFromOffset(savedTextOffset)
+                                        }
+                                    },
+                                    modifier = Modifier.size(34.dp).testTag("btn_tts_read_aloud")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Headphones,
+                                        contentDescription = "Озвучить книгу",
+                                        tint = if (ttsState.isActive) accentGold else panelTextColor.copy(alpha = 0.85f),
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
@@ -1443,13 +1543,13 @@ fun ReaderComposeScreen(
                                         isHideBars = newMode
                                         SettingsManager.setDistractionFreeEnabled(context, newMode)
                                     },
-                                    modifier = Modifier.size(36.dp).testTag("btn_distraction_free")
+                                    modifier = Modifier.size(34.dp).testTag("btn_distraction_free")
                                 ) {
                                     Icon(
                                         imageVector = if (isDistractionFreeMode) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                                         contentDescription = "Полноэкранный режим",
                                         tint = if (isDistractionFreeMode) accentGold else panelTextColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
 
@@ -1459,13 +1559,13 @@ fun ReaderComposeScreen(
                                             SettingsBottomSheet().show(fm, "SettingsBottomSheet")
                                         }
                                     },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(34.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Settings,
                                         contentDescription = "Настройки",
                                         tint = panelTextColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
@@ -1648,6 +1748,224 @@ fun ReaderComposeScreen(
                                         .fillMaxWidth()
                                         .height(24.dp)
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // TTS Mini Player Bar
+            AnimatedVisibility(
+                visible = ttsState.isActive && !isSearchMode,
+                enter = fadeIn(tween(180)) + slideInVertically(initialOffsetY = { it / 2 }),
+                exit = fadeOut(tween(150)) + slideOutVertically(targetOffsetY = { it / 2 }),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = when {
+                            !isHideBars -> 114.dp
+                            isStatusBarEnabled -> 26.dp
+                            else -> 14.dp
+                        }
+                    )
+            ) {
+                val totalSegs = ttsState.totalSegments.coerceAtLeast(1)
+                val segProgress = ((ttsState.currentSegmentIndex + 1).toFloat() / totalSegs.toFloat()).coerceIn(0f, 1f)
+                val speedLabel = ReaderTtsManager.formatSpeedLabel(ttsState.speechRate)
+                val timerSeconds = (sleepTimerRemaining / 1000L).coerceAtLeast(0L)
+                val timerLabel = String.format(java.util.Locale.US, "%02d:%02d", timerSeconds / 60L, timerSeconds % 60L)
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth().testTag("tts_mini_player"),
+                    shape = RoundedCornerShape(22.dp),
+                    color = glassBgColor,
+                    border = BorderStroke(0.8.dp, accentGold.copy(alpha = 0.35f)),
+                    shadowElevation = 12.dp
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        AndroidView(
+                            factory = { ctx -> LiquidWaveBackgroundView(ctx).apply { setAlpha(0.20f) } },
+                            modifier = Modifier.matchParentSize()
+                        )
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.5.dp)
+                            ) {
+                                drawLine(
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    start = Offset(0f, size.height / 2f),
+                                    end = Offset(size.width, size.height / 2f),
+                                    strokeWidth = size.height
+                                )
+                                drawLine(
+                                    color = accentGold,
+                                    start = Offset(0f, size.height / 2f),
+                                    end = Offset(size.width * segProgress, size.height / 2f),
+                                    strokeWidth = size.height
+                                )
+                            }
+
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Headphones,
+                                        contentDescription = null,
+                                        tint = accentGold,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = when {
+                                            ttsState.errorMessage != null -> ttsState.errorMessage ?: ""
+                                            ttsState.isInitializing -> "Подготовка озвучки..."
+                                            ttsState.currentSnippet.isNotBlank() -> ttsState.currentSnippet
+                                            else -> "Готово к чтению вслух"
+                                        },
+                                        color = if (ttsState.errorMessage != null) Color(0xFFFF8A80) else panelTextColor.copy(alpha = 0.92f),
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+
+                                    if (isSleepTimerEnabled && sleepTimerRemaining > 0L) {
+                                        Surface(
+                                            onClick = {
+                                                fragmentActivity?.supportFragmentManager?.let { fm ->
+                                                    SettingsBottomSheet().show(fm, "SettingsBottomSheet")
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = accentGold.copy(alpha = 0.16f),
+                                            border = BorderStroke(0.6.dp, accentGold.copy(alpha = 0.45f))
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Timer,
+                                                    contentDescription = "Таймер сна",
+                                                    tint = accentGold,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = timerLabel,
+                                                    color = accentGold,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    IconButton(
+                                        onClick = { ttsManager.stopAndClose() },
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Закрыть плеер",
+                                            tint = panelTextColor.copy(alpha = 0.65f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        onClick = { ttsManager.cycleSpeed() },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color.White.copy(alpha = 0.10f),
+                                        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.16f))
+                                    ) {
+                                        Text(
+                                            text = speedLabel,
+                                            color = panelTextColor,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.weight(1f))
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = { ttsManager.previousSentence() },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.SkipPrevious,
+                                                contentDescription = "Предыдущая фраза",
+                                                tint = panelTextColor,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+
+                                        Surface(
+                                            onClick = { ttsManager.togglePlayPause(savedTextOffset) },
+                                            shape = CircleShape,
+                                            color = accentGold,
+                                            modifier = Modifier.size(38.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                                if (ttsState.isInitializing) {
+                                                    CircularProgressIndicator(
+                                                        color = Color(0xFF12141A),
+                                                        strokeWidth = 2.dp,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = if (ttsState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                                        contentDescription = if (ttsState.isPlaying) "Пауза" else "Воспроизвести",
+                                                        tint = Color(0xFF12141A),
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        IconButton(
+                                            onClick = { ttsManager.nextSentence() },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.SkipNext,
+                                                contentDescription = "Следующая фраза",
+                                                tint = panelTextColor,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.weight(1f))
+
+                                    Text(
+                                        text = "${ttsState.currentSegmentIndex + 1}/$totalSegs",
+                                        color = panelTextColor.copy(alpha = 0.6f),
+                                        fontSize = 11.sp
+                                    )
+                                }
                             }
                         }
                     }

@@ -144,9 +144,7 @@ class MainActivity : BaseActivity() {
                             bookViewModel.startIncrementalBookScan(silent = true)
                         }
                     }
-                    if (com.nightread.app.data.SettingsManager.isAutoSyncEnabled(this@MainActivity) ||
-                        com.nightread.app.data.SettingsManager.isKaraDavAutoSyncEnabled(this@MainActivity)
-                    ) {
+                    if (com.nightread.app.data.SettingsManager.isAnyAutoSyncEnabled(this@MainActivity)) {
                         com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(this@MainActivity, forceReplace = false)
                     }
                 } catch (e: Exception) {

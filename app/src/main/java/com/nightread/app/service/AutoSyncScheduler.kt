@@ -14,7 +14,9 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.nightread.app.data.GoogleDriveManager
 import com.nightread.app.data.KaraDavManager
+import com.nightread.app.data.OneDriveManager
 import com.nightread.app.data.SettingsManager
 import com.nightread.app.data.SyncProvider
 import com.nightread.app.data.YandexDiskManager
@@ -74,6 +76,34 @@ object AutoSyncScheduler {
                     afterRun = false
                 )
             }
+
+            if (targetProvider == null || targetProvider == SyncProvider.GOOGLE_DRIVE) {
+                scheduleProvider(
+                    context = appCtx,
+                    provider = SyncProvider.GOOGLE_DRIVE,
+                    enabled = SettingsManager.isGoogleDriveAutoSyncEnabled(appCtx) && GoogleDriveManager.isAuthorized(appCtx),
+                    timeStr = SettingsManager.getGoogleDriveAutoSyncStartTime(appCtx),
+                    intervalDays = SettingsManager.getGoogleDriveAutoSyncIntervalDays(appCtx),
+                    lastSyncTimestamp = GoogleDriveManager.getLastSyncTimestamp(appCtx),
+                    forceReplace = forceReplace,
+                    resetFromUserChange = resetFromUserChange,
+                    afterRun = false
+                )
+            }
+
+            if (targetProvider == null || targetProvider == SyncProvider.ONEDRIVE) {
+                scheduleProvider(
+                    context = appCtx,
+                    provider = SyncProvider.ONEDRIVE,
+                    enabled = SettingsManager.isOneDriveAutoSyncEnabled(appCtx) && OneDriveManager.isAuthorized(appCtx),
+                    timeStr = SettingsManager.getOneDriveAutoSyncStartTime(appCtx),
+                    intervalDays = SettingsManager.getOneDriveAutoSyncIntervalDays(appCtx),
+                    lastSyncTimestamp = OneDriveManager.getLastSyncTimestamp(appCtx),
+                    forceReplace = forceReplace,
+                    resetFromUserChange = resetFromUserChange,
+                    afterRun = false
+                )
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error scheduling auto sync", e)
         }
@@ -90,7 +120,10 @@ object AutoSyncScheduler {
                     SettingsManager.isAutoSyncEnabled(appCtx) && YandexDiskManager.isAuthorized(appCtx)
                 SyncProvider.KARADAV ->
                     SettingsManager.isKaraDavAutoSyncEnabled(appCtx) && KaraDavManager.isConfigured(appCtx)
-                SyncProvider.GOOGLE_DRIVE, SyncProvider.ONEDRIVE -> false
+                SyncProvider.GOOGLE_DRIVE ->
+                    SettingsManager.isGoogleDriveAutoSyncEnabled(appCtx) && GoogleDriveManager.isAuthorized(appCtx)
+                SyncProvider.ONEDRIVE ->
+                    SettingsManager.isOneDriveAutoSyncEnabled(appCtx) && OneDriveManager.isAuthorized(appCtx)
             }
             if (!isEnabledAndConfigured) {
                 cancelProviderAlarmAndWork(appCtx, provider)
@@ -118,7 +151,10 @@ object AutoSyncScheduler {
                     SettingsManager.getAutoSyncStartTime(appCtx) to SettingsManager.getAutoSyncIntervalDays(appCtx)
                 SyncProvider.KARADAV ->
                     SettingsManager.getKaraDavAutoSyncStartTime(appCtx) to SettingsManager.getKaraDavAutoSyncIntervalDays(appCtx)
-                SyncProvider.GOOGLE_DRIVE, SyncProvider.ONEDRIVE -> return
+                SyncProvider.GOOGLE_DRIVE ->
+                    SettingsManager.getGoogleDriveAutoSyncStartTime(appCtx) to SettingsManager.getGoogleDriveAutoSyncIntervalDays(appCtx)
+                SyncProvider.ONEDRIVE ->
+                    SettingsManager.getOneDriveAutoSyncStartTime(appCtx) to SettingsManager.getOneDriveAutoSyncIntervalDays(appCtx)
             }
             val nextScheduledAt = calculateNextScheduledOccurrence(
                 timeStr = timeStr,
@@ -160,7 +196,9 @@ object AutoSyncScheduler {
         val providers = when (providerMode) {
             SyncWorker.PROVIDER_YANDEX -> listOf(SyncProvider.YANDEX_DISK)
             SyncWorker.PROVIDER_KARADAV -> listOf(SyncProvider.KARADAV)
-            else -> listOf(SyncProvider.YANDEX_DISK, SyncProvider.KARADAV)
+            SyncWorker.PROVIDER_GDRIVE -> listOf(SyncProvider.GOOGLE_DRIVE)
+            SyncWorker.PROVIDER_ONEDRIVE -> listOf(SyncProvider.ONEDRIVE)
+            else -> listOf(SyncProvider.YANDEX_DISK, SyncProvider.KARADAV, SyncProvider.GOOGLE_DRIVE, SyncProvider.ONEDRIVE)
         }
 
         val nowMs = System.currentTimeMillis()
@@ -170,7 +208,10 @@ object AutoSyncScheduler {
                     SettingsManager.isAutoSyncEnabled(appCtx) && YandexDiskManager.isAuthorized(appCtx)
                 SyncProvider.KARADAV ->
                     SettingsManager.isKaraDavAutoSyncEnabled(appCtx) && KaraDavManager.isConfigured(appCtx)
-                SyncProvider.GOOGLE_DRIVE, SyncProvider.ONEDRIVE -> false
+                SyncProvider.GOOGLE_DRIVE ->
+                    SettingsManager.isGoogleDriveAutoSyncEnabled(appCtx) && GoogleDriveManager.isAuthorized(appCtx)
+                SyncProvider.ONEDRIVE ->
+                    SettingsManager.isOneDriveAutoSyncEnabled(appCtx) && OneDriveManager.isAuthorized(appCtx)
             }
             if (!enabled) {
                 cancelProviderAlarmAndWork(appCtx, provider)
@@ -180,12 +221,14 @@ object AutoSyncScheduler {
             val timeStr = when (provider) {
                 SyncProvider.YANDEX_DISK -> SettingsManager.getAutoSyncStartTime(appCtx)
                 SyncProvider.KARADAV -> SettingsManager.getKaraDavAutoSyncStartTime(appCtx)
-                SyncProvider.GOOGLE_DRIVE, SyncProvider.ONEDRIVE -> "03:00"
+                SyncProvider.GOOGLE_DRIVE -> SettingsManager.getGoogleDriveAutoSyncStartTime(appCtx)
+                SyncProvider.ONEDRIVE -> SettingsManager.getOneDriveAutoSyncStartTime(appCtx)
             }
             val intervalDays = when (provider) {
                 SyncProvider.YANDEX_DISK -> SettingsManager.getAutoSyncIntervalDays(appCtx)
                 SyncProvider.KARADAV -> SettingsManager.getKaraDavAutoSyncIntervalDays(appCtx)
-                SyncProvider.GOOGLE_DRIVE, SyncProvider.ONEDRIVE -> 1
+                SyncProvider.GOOGLE_DRIVE -> SettingsManager.getGoogleDriveAutoSyncIntervalDays(appCtx)
+                SyncProvider.ONEDRIVE -> SettingsManager.getOneDriveAutoSyncIntervalDays(appCtx)
             }
 
             val nextScheduledAt = calculateNextScheduledOccurrence(
@@ -223,7 +266,9 @@ object AutoSyncScheduler {
         val providers = when (providerMode) {
             SyncWorker.PROVIDER_YANDEX -> listOf(SyncProvider.YANDEX_DISK)
             SyncWorker.PROVIDER_KARADAV -> listOf(SyncProvider.KARADAV)
-            else -> listOf(SyncProvider.YANDEX_DISK, SyncProvider.KARADAV)
+            SyncWorker.PROVIDER_GDRIVE -> listOf(SyncProvider.GOOGLE_DRIVE)
+            SyncWorker.PROVIDER_ONEDRIVE -> listOf(SyncProvider.ONEDRIVE)
+            else -> listOf(SyncProvider.YANDEX_DISK, SyncProvider.KARADAV, SyncProvider.GOOGLE_DRIVE, SyncProvider.ONEDRIVE)
         }
         val retryAt = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(15)
         for (provider in providers) {
@@ -232,7 +277,10 @@ object AutoSyncScheduler {
                     SettingsManager.isAutoSyncEnabled(appCtx) && YandexDiskManager.isAuthorized(appCtx)
                 SyncProvider.KARADAV ->
                     SettingsManager.isKaraDavAutoSyncEnabled(appCtx) && KaraDavManager.isConfigured(appCtx)
-                SyncProvider.GOOGLE_DRIVE, SyncProvider.ONEDRIVE -> false
+                SyncProvider.GOOGLE_DRIVE ->
+                    SettingsManager.isGoogleDriveAutoSyncEnabled(appCtx) && GoogleDriveManager.isAuthorized(appCtx)
+                SyncProvider.ONEDRIVE ->
+                    SettingsManager.isOneDriveAutoSyncEnabled(appCtx) && OneDriveManager.isAuthorized(appCtx)
             }
             if (enabled) {
                 armAlarm(appCtx, provider, retryAt)
@@ -248,6 +296,8 @@ object AutoSyncScheduler {
         val mode = when (targetProvider) {
             SyncProvider.YANDEX_DISK -> SyncWorker.PROVIDER_YANDEX
             SyncProvider.KARADAV -> SyncWorker.PROVIDER_KARADAV
+            SyncProvider.GOOGLE_DRIVE -> SyncWorker.PROVIDER_GDRIVE
+            SyncProvider.ONEDRIVE -> SyncWorker.PROVIDER_ONEDRIVE
             else -> SyncWorker.PROVIDER_ALL
         }
         onAutoSyncFinished(context, mode, succeeded = false)
@@ -260,7 +310,10 @@ object AutoSyncScheduler {
                 SettingsManager.isAutoSyncEnabled(appCtx) && YandexDiskManager.isAuthorized(appCtx)
             SyncProvider.KARADAV ->
                 SettingsManager.isKaraDavAutoSyncEnabled(appCtx) && KaraDavManager.isConfigured(appCtx)
-            SyncProvider.GOOGLE_DRIVE, SyncProvider.ONEDRIVE -> false
+            SyncProvider.GOOGLE_DRIVE ->
+                SettingsManager.isGoogleDriveAutoSyncEnabled(appCtx) && GoogleDriveManager.isAuthorized(appCtx)
+            SyncProvider.ONEDRIVE ->
+                SettingsManager.isOneDriveAutoSyncEnabled(appCtx) && OneDriveManager.isAuthorized(appCtx)
         }
         if (!enabled) return null
 
@@ -534,8 +587,8 @@ object AutoSyncScheduler {
     private fun providerModeFor(provider: SyncProvider): String = when (provider) {
         SyncProvider.YANDEX_DISK -> SyncWorker.PROVIDER_YANDEX
         SyncProvider.KARADAV -> SyncWorker.PROVIDER_KARADAV
-        SyncProvider.GOOGLE_DRIVE -> SyncWorker.PROVIDER_ALL
-        SyncProvider.ONEDRIVE -> SyncWorker.PROVIDER_ALL
+        SyncProvider.GOOGLE_DRIVE -> SyncWorker.PROVIDER_GDRIVE
+        SyncProvider.ONEDRIVE -> SyncWorker.PROVIDER_ONEDRIVE
     }
 
     private fun getNextScheduledAt(context: Context, provider: SyncProvider): Long {

@@ -15,7 +15,7 @@ class BootReceiver : BroadcastReceiver() {
             action == Intent.ACTION_TIME_CHANGED ||
             action == Intent.ACTION_TIMEZONE_CHANGED
         ) {
-            if (SettingsManager.isAutoSyncEnabled(context) || SettingsManager.isKaraDavAutoSyncEnabled(context)) {
+            if (SettingsManager.isAnyAutoSyncEnabled(context)) {
                 AutoSyncScheduler.scheduleAutoSync(context, forceReplace = false)
             }
             if (action == Intent.ACTION_BOOT_COMPLETED ||

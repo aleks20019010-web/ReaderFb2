@@ -80,6 +80,26 @@ data class SyncManifestPayload(
     @Json(name = "items") val items: List<BookProgressPayload> = emptyList()
 )
 
+@JsonClass(generateAdapter = true)
+data class NoteSyncPayload(
+    @Json(name = "syncKey") val syncKey: String,
+    @Json(name = "bookId") val bookId: String,
+    @Json(name = "bookTitle") val bookTitle: String,
+    @Json(name = "selectedText") val selectedText: String,
+    @Json(name = "noteText") val noteText: String,
+    @Json(name = "charOffset") val charOffset: Int,
+    @Json(name = "timestamp") val timestamp: Long,
+    @Json(name = "locatorJson") val locatorJson: String? = null,
+    @Json(name = "color") val color: Int = 0xFFFFEE58.toInt()
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncNotesBundlePayload(
+    @Json(name = "version") val version: Int = 1,
+    @Json(name = "lastUpdated") val lastUpdated: Long = System.currentTimeMillis(),
+    @Json(name = "notes") val notes: List<NoteSyncPayload> = emptyList()
+)
+
 interface YandexDiskApi {
 
     @GET("v1/disk")

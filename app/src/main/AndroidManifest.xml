@@ -34,6 +34,13 @@
     <!-- Для Android 13+ (доступ к обложкам и аудиокнигам) -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
 
+    <!-- Android 11+ package visibility for Text-to-Speech engines -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <application
         android:name=".MainApplication"
         android:allowBackup="true"
@@ -127,6 +134,19 @@
             android:name=".ui.YandexAuthActivity"
             android:exported="false"
             android:theme="@style/Theme.MyApplication" />
+
+        <activity
+            android:name=".ui.CloudAuthActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.MyApplication">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.nightread.app" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name=".ui.SeriesBooksActivity"

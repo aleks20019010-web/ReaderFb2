@@ -48,6 +48,12 @@ object SettingsManager {
     const val KEY_KARADAV_AUTO_SYNC = "karadav_auto_sync"
     const val KEY_KARADAV_AUTO_SYNC_INTERVAL_DAYS = "karadav_auto_sync_interval_days"
     const val KEY_KARADAV_AUTO_SYNC_START_TIME = "karadav_auto_sync_start_time"
+    const val KEY_GDRIVE_AUTO_SYNC = "gdrive_auto_sync"
+    const val KEY_GDRIVE_AUTO_SYNC_INTERVAL_DAYS = "gdrive_auto_sync_interval_days"
+    const val KEY_GDRIVE_AUTO_SYNC_START_TIME = "gdrive_auto_sync_start_time"
+    const val KEY_ONEDRIVE_AUTO_SYNC = "onedrive_auto_sync"
+    const val KEY_ONEDRIVE_AUTO_SYNC_INTERVAL_DAYS = "onedrive_auto_sync_interval_days"
+    const val KEY_ONEDRIVE_AUTO_SYNC_START_TIME = "onedrive_auto_sync_start_time"
 
     const val SORT_TITLE_ASC = "TITLE_ASC"
     const val SORT_TITLE_DESC = "TITLE_DESC"
@@ -536,6 +542,67 @@ object SettingsManager {
     fun setKaraDavAutoSyncStartTime(context: Context, time: String) {
         getPrefs(context).edit().putString(KEY_KARADAV_AUTO_SYNC_START_TIME, time).apply()
         notifyChanged()
+    }
+
+    fun isGoogleDriveAutoSyncEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_GDRIVE_AUTO_SYNC, false)
+    }
+
+    fun setGoogleDriveAutoSyncEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_GDRIVE_AUTO_SYNC, enabled).apply()
+        notifyChanged()
+    }
+
+    fun getGoogleDriveAutoSyncIntervalDays(context: Context): Int {
+        return getPrefs(context).getInt(KEY_GDRIVE_AUTO_SYNC_INTERVAL_DAYS, 1)
+    }
+
+    fun setGoogleDriveAutoSyncIntervalDays(context: Context, days: Int) {
+        getPrefs(context).edit().putInt(KEY_GDRIVE_AUTO_SYNC_INTERVAL_DAYS, days).apply()
+        notifyChanged()
+    }
+
+    fun getGoogleDriveAutoSyncStartTime(context: Context): String {
+        return getPrefs(context).getString(KEY_GDRIVE_AUTO_SYNC_START_TIME, "03:00") ?: "03:00"
+    }
+
+    fun setGoogleDriveAutoSyncStartTime(context: Context, time: String) {
+        getPrefs(context).edit().putString(KEY_GDRIVE_AUTO_SYNC_START_TIME, time).apply()
+        notifyChanged()
+    }
+
+    fun isOneDriveAutoSyncEnabled(context: Context): Boolean {
+        return getPrefs(context).getBoolean(KEY_ONEDRIVE_AUTO_SYNC, false)
+    }
+
+    fun setOneDriveAutoSyncEnabled(context: Context, enabled: Boolean) {
+        getPrefs(context).edit().putBoolean(KEY_ONEDRIVE_AUTO_SYNC, enabled).apply()
+        notifyChanged()
+    }
+
+    fun getOneDriveAutoSyncIntervalDays(context: Context): Int {
+        return getPrefs(context).getInt(KEY_ONEDRIVE_AUTO_SYNC_INTERVAL_DAYS, 1)
+    }
+
+    fun setOneDriveAutoSyncIntervalDays(context: Context, days: Int) {
+        getPrefs(context).edit().putInt(KEY_ONEDRIVE_AUTO_SYNC_INTERVAL_DAYS, days).apply()
+        notifyChanged()
+    }
+
+    fun getOneDriveAutoSyncStartTime(context: Context): String {
+        return getPrefs(context).getString(KEY_ONEDRIVE_AUTO_SYNC_START_TIME, "03:00") ?: "03:00"
+    }
+
+    fun setOneDriveAutoSyncStartTime(context: Context, time: String) {
+        getPrefs(context).edit().putString(KEY_ONEDRIVE_AUTO_SYNC_START_TIME, time).apply()
+        notifyChanged()
+    }
+
+    fun isAnyAutoSyncEnabled(context: Context): Boolean {
+        return isAutoSyncEnabled(context) ||
+            isKaraDavAutoSyncEnabled(context) ||
+            isGoogleDriveAutoSyncEnabled(context) ||
+            isOneDriveAutoSyncEnabled(context)
     }
 
     private var ambientLux: Float = 100f

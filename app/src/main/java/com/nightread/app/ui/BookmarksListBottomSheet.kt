@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ImageButton
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
@@ -21,6 +22,8 @@ import com.nightread.app.MainActivity
 import com.nightread.app.R
 import com.nightread.app.data.BookmarkDatabase
 import com.nightread.app.data.BookmarkEntity
+import com.nightread.app.data.NoteEntity
+import com.nightread.app.data.NoteManager
 import com.nightread.app.data.SettingsManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
@@ -30,6 +33,7 @@ import kotlinx.coroutines.withContext
 class BookmarksListBottomSheet : DialogFragment() {
 
     private lateinit var rvBookmarks: RecyclerView
+    private lateinit var rvNotesSheet: RecyclerView
     private lateinit var layoutEmptyState: View
     private lateinit var tvEmptyTitle: TextView
     private lateinit var tvEmptyMessage: TextView
@@ -38,18 +42,29 @@ class BookmarksListBottomSheet : DialogFragment() {
     private lateinit var tvBookmarksTitle: TextView
     private lateinit var btnClose: ImageButton
     private lateinit var dividerTop: View
-    private lateinit var adapter: BookBookmarkAdapter
-
+    private lateinit var llTabSwitcher: LinearLayout
+    private lateinit var tabBookmarks: TextView
+    private lateinit var tabNotes: TextView
     private lateinit var etSearchBookmarks: android.widget.EditText
+
+    private lateinit var bookmarkAdapter: BookBookmarkAdapter
+    private lateinit var noteAdapter: BookNoteAdapter
+
     private var allBookmarks: List<BookmarkEntity> = emptyList()
+    private var allNotes: List<NoteEntity> = emptyList()
+    private var selectedTab: Int = TAB_BOOKMARKS
     private var bookSha1: String = ""
     private var activeTheme: String = "dark"
 
     companion object {
-        fun newInstance(bookSha1: String): BookmarksListBottomSheet {
+        private const val TAB_BOOKMARKS = 0
+        private const val TAB_NOTES = 1
+
+        fun newInstance(bookSha1: String, initialTab: Int = TAB_BOOKMARKS): BookmarksListBottomSheet {
             val fragment = BookmarksListBottomSheet()
             val args = Bundle()
             args.putString("BOOK_SHA1", bookSha1)
+            args.putInt("INITIAL_TAB", initialTab)
             fragment.arguments = args
             return fragment
         }
@@ -59,6 +74,7 @@ class BookmarksListBottomSheet : DialogFragment() {
         super.onCreate(savedInstanceState)
         setStyle(STYLE_NORMAL, R.style.SettingsDialogStyle)
         bookSha1 = arguments?.getString("BOOK_SHA1") ?: ""
+        selectedTab = arguments?.getInt("INITIAL_TAB", TAB_BOOKMARKS) ?: TAB_BOOKMARKS
     }
 
     override fun onCreateView(
@@ -76,8 +92,8 @@ class BookmarksListBottomSheet : DialogFragment() {
         val context = requireContext()
         activeTheme = SettingsManager.getReadingTheme(context)
 
-        // Find views
         rvBookmarks = view.findViewById(R.id.rvBookmarks)
+        rvNotesSheet = view.findViewById(R.id.rvNotesSheet)
         layoutEmptyState = view.findViewById(R.id.layoutEmptyState)
         tvEmptyTitle = view.findViewById(R.id.tvEmptyTitle)
         tvEmptyMessage = view.findViewById(R.id.tvEmptyMessage)
@@ -86,104 +102,202 @@ class BookmarksListBottomSheet : DialogFragment() {
         tvBookmarksTitle = view.findViewById(R.id.tvBookmarksTitle)
         btnClose = view.findViewById(R.id.btnClose)
         dividerTop = view.findViewById(R.id.dividerTop)
-
-        btnClose.setOnClickListener {
-            dismiss()
-        }
-
+        llTabSwitcher = view.findViewById(R.id.llTabSwitcher)
+        tabBookmarks = view.findViewById(R.id.tabBookmarks)
+        tabNotes = view.findViewById(R.id.tabNotes)
         etSearchBookmarks = view.findViewById(R.id.etSearchBookmarks)
+
+        btnClose.setOnClickListener { dismiss() }
+
         rvBookmarks.layoutManager = LinearLayoutManager(context)
-        adapter = BookBookmarkAdapter(
+        bookmarkAdapter = BookBookmarkAdapter(
             themeKey = activeTheme,
-            onBookmarkClicked = { bookmark ->
-                // Navigate to this bookmark in BookReaderActivity
-                dismiss()
-                val currentActivity = activity
-                if (currentActivity is BookReaderActivity) {
-                    currentActivity.navigateToOffset(bookmark.charOffset)
-                } else if (currentActivity is MainActivity) {
-                    val intent = android.content.Intent(currentActivity, BookReaderActivity::class.java).apply {
-                        putExtra("BOOK_SHA1", bookmark.bookSha1)
-                        putExtra("NAVIGATE_TO_OFFSET", bookmark.charOffset)
-                    }
-                    currentActivity.startActivity(intent)
-                }
+            onBookmarkClicked = { bookmark -> navigateInReader(bookmark.bookSha1, bookmark.charOffset) },
+            onBookmarkDeleteClicked = { bookmark -> confirmAndDeleteBookmark(bookmark) },
+            onBookmarkLongClicked = { bookmark -> confirmAndDeleteBookmark(bookmark) },
+            onBookmarkEditClicked = { bookmark -> showEditBookmarkDialog(bookmark) },
+            onBookmarkShareClicked = { bookmark -> shareBookmark(bookmark) }
+        )
+        rvBookmarks.adapter = bookmarkAdapter
+
+        rvNotesSheet.layoutManager = LinearLayoutManager(context)
+        noteAdapter = BookNoteAdapter(
+            themeKey = activeTheme,
+            onNoteClicked = { note -> navigateInReader(note.bookId, note.charOffset) },
+            onNoteEditClicked = { note ->
+                NoteActionDialogs.showEditNoteDialog(requireContext(), lifecycleScope, note)
             },
-            onBookmarkDeleteClicked = { bookmark ->
-                confirmAndDeleteBookmark(bookmark)
+            onNoteDeleteClicked = { note ->
+                NoteActionDialogs.confirmAndDeleteNote(requireContext(), lifecycleScope, note)
             },
-            onBookmarkLongClicked = { bookmark ->
-                confirmAndDeleteBookmark(bookmark)
-            },
-            onBookmarkEditClicked = { bookmark ->
-                showEditBookmarkDialog(bookmark)
-            },
-            onBookmarkShareClicked = { bookmark ->
-                shareBookmark(bookmark)
+            onNoteShareClicked = { note ->
+                NoteActionDialogs.shareNote(requireContext(), note)
             }
         )
-        rvBookmarks.adapter = adapter
+        rvNotesSheet.adapter = noteAdapter
+
+        tabBookmarks.setOnClickListener {
+            if (selectedTab != TAB_BOOKMARKS) {
+                selectedTab = TAB_BOOKMARKS
+                updateTabUi()
+                refreshVisibleList()
+            }
+        }
+        tabNotes.setOnClickListener {
+            if (selectedTab != TAB_NOTES) {
+                selectedTab = TAB_NOTES
+                updateTabUi()
+                refreshVisibleList()
+            }
+        }
 
         etSearchBookmarks.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) {
-                val query = s.toString().lowercase()
-                val filtered = allBookmarks.filter {
-                    it.snippet.lowercase().contains(query) || "страница ${it.pageIndex + 1}".contains(query)
-                }
-                adapter.submitList(filtered)
-                layoutEmptyState.visibility = if (filtered.isEmpty()) View.VISIBLE else View.GONE
+                refreshVisibleList()
             }
         })
 
-        // Setup swipe to delete gesture
-        val swipeCallback = object : ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT) {
-            override fun onMove(
-                recyclerView: RecyclerView,
-                viewHolder: RecyclerView.ViewHolder,
-                target: RecyclerView.ViewHolder
-            ): Boolean = false
-
-            override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {
-                val position = viewHolder.adapterPosition
-                val bookmark = adapter.getBookmarkAt(position)
+        // Swipe to delete bookmarks
+        ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT) {
+            override fun onMove(rv: RecyclerView, vh: RecyclerView.ViewHolder, t: RecyclerView.ViewHolder): Boolean = false
+            override fun onSwiped(vh: RecyclerView.ViewHolder, direction: Int) {
+                val position = vh.adapterPosition
+                val bookmark = bookmarkAdapter.getBookmarkAt(position)
                 if (bookmark != null) {
                     confirmAndDeleteBookmark(bookmark) {
-                        adapter.notifyItemChanged(position)
+                        bookmarkAdapter.notifyItemChanged(position)
                     }
                 }
             }
-        }
-        ItemTouchHelper(swipeCallback).attachToRecyclerView(rvBookmarks)
+        }).attachToRecyclerView(rvBookmarks)
 
-        // Stylize bottom sheet view elements dynamically
-        applyThemeColors(activeTheme, view)
+        // Swipe to delete notes
+        ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(0, ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT) {
+            override fun onMove(rv: RecyclerView, vh: RecyclerView.ViewHolder, t: RecyclerView.ViewHolder): Boolean = false
+            override fun onSwiped(vh: RecyclerView.ViewHolder, direction: Int) {
+                val position = vh.adapterPosition
+                val note = noteAdapter.getNoteAt(position)
+                if (note != null) {
+                    NoteActionDialogs.confirmAndDeleteNote(
+                        context = requireContext(),
+                        scope = lifecycleScope,
+                        note = note,
+                        onCancelled = { noteAdapter.notifyItemChanged(position) }
+                    )
+                }
+            }
+        }).attachToRecyclerView(rvNotesSheet)
 
-        // Observe bookmarks
+        applyThemeColors(view)
+        updateTabUi()
+
         lifecycleScope.launch {
             val db = BookmarkDatabase.getDatabase(context)
             db.bookmarkDao().getBookmarksForBook(bookSha1).collectLatest { bookmarks ->
                 allBookmarks = bookmarks
-                val query = etSearchBookmarks.text.toString().lowercase()
-                val filtered = bookmarks.filter {
-                    it.snippet.lowercase().contains(query) || "страница ${it.pageIndex + 1}".contains(query)
-                }
-                if (filtered.isEmpty()) {
-                    rvBookmarks.visibility = View.GONE
-                    layoutEmptyState.visibility = View.VISIBLE
-                } else {
-                    rvBookmarks.visibility = View.VISIBLE
-                    layoutEmptyState.visibility = View.GONE
-                    adapter.submitList(filtered)
-                }
+                updateTabCounts()
+                refreshVisibleList()
+            }
+        }
+
+        lifecycleScope.launch {
+            NoteManager(context).getNotesForBook(bookSha1).collectLatest { notes ->
+                allNotes = notes
+                updateTabCounts()
+                refreshVisibleList()
+            }
+        }
+    }
+
+    private fun navigateInReader(targetBookSha1: String, offset: Int) {
+        dismiss()
+        val currentActivity = activity
+        if (currentActivity is BookReaderActivity) {
+            currentActivity.navigateToOffset(offset)
+        } else if (currentActivity is MainActivity) {
+            val intent = android.content.Intent(currentActivity, BookReaderActivity::class.java).apply {
+                putExtra("BOOK_SHA1", targetBookSha1)
+                putExtra("NAVIGATE_TO_OFFSET", offset)
+            }
+            currentActivity.startActivity(intent)
+        }
+    }
+
+    private fun updateTabCounts() {
+        tabBookmarks.text = if (allBookmarks.isNotEmpty()) "Закладки (${allBookmarks.size})" else "Закладки"
+        tabNotes.text = if (allNotes.isNotEmpty()) "Заметки (${allNotes.size})" else "Заметки"
+    }
+
+    private fun updateTabUi() {
+        val accentColor = Color.parseColor("#E5C07B")
+        val selectedTextColor = Color.parseColor("#12141A")
+        val unselectedTextColor = Color.parseColor("#9BA1AE")
+
+        val selectedBg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 14f * resources.displayMetrics.density
+            setColor(accentColor)
+        }
+
+        if (selectedTab == TAB_BOOKMARKS) {
+            tabBookmarks.background = selectedBg
+            tabBookmarks.setTextColor(selectedTextColor)
+            tabNotes.background = null
+            tabNotes.setTextColor(unselectedTextColor)
+            etSearchBookmarks.hint = "Поиск по закладкам"
+        } else {
+            tabNotes.background = selectedBg
+            tabNotes.setTextColor(selectedTextColor)
+            tabBookmarks.background = null
+            tabBookmarks.setTextColor(unselectedTextColor)
+            etSearchBookmarks.hint = "Поиск по заметкам"
+        }
+    }
+
+    private fun refreshVisibleList() {
+        val query = etSearchBookmarks.text?.toString()?.trim()?.lowercase().orEmpty()
+        if (selectedTab == TAB_BOOKMARKS) {
+            rvNotesSheet.visibility = View.GONE
+            val filtered = allBookmarks.filter {
+                query.isEmpty() ||
+                    it.snippet.lowercase().contains(query) ||
+                    "страница ${it.pageIndex + 1}".contains(query)
+            }
+            bookmarkAdapter.submitList(filtered)
+            if (filtered.isEmpty()) {
+                rvBookmarks.visibility = View.GONE
+                layoutEmptyState.visibility = View.VISIBLE
+                tvEmptyTitle.text = "Закладок нет"
+                tvEmptyMessage.text = "Нажмите на иконку закладки во время чтения, чтобы сохранить текущую позицию."
+            } else {
+                rvBookmarks.visibility = View.VISIBLE
+                layoutEmptyState.visibility = View.GONE
+            }
+        } else {
+            rvBookmarks.visibility = View.GONE
+            val filtered = allNotes.filter {
+                query.isEmpty() ||
+                    it.selectedText.lowercase().contains(query) ||
+                    it.noteText.lowercase().contains(query)
+            }
+            noteAdapter.submitList(filtered)
+            if (filtered.isEmpty()) {
+                rvNotesSheet.visibility = View.GONE
+                layoutEmptyState.visibility = View.VISIBLE
+                tvEmptyTitle.text = "Заметок нет"
+                tvEmptyMessage.text = "Выделите слово или фразу во время чтения, чтобы сохранить перевод или заметку."
+            } else {
+                rvNotesSheet.visibility = View.VISIBLE
+                layoutEmptyState.visibility = View.GONE
             }
         }
     }
 
     private fun confirmAndDeleteBookmark(bookmark: BookmarkEntity, onCancelled: () -> Unit = {}) {
         val context = requireContext()
-        androidx.appcompat.app.AlertDialog.Builder(context)
+        androidx.appcompat.app.AlertDialog.Builder(context, R.style.SettingsDialogStyle)
             .setTitle("Удалить закладку?")
             .setMessage("Вы действительно хотите удалить эту закладку?")
             .setPositiveButton("Удалить") { _, _ ->
@@ -206,15 +320,10 @@ class BookmarksListBottomSheet : DialogFragment() {
     }
 
     private fun showEditBookmarkDialog(bookmark: BookmarkEntity) {
-        val cardBgHex = "#12141A"
-        val accentHex = "#E5C07B"
-        val textPrimaryHex = "#F4F5F7"
-        val textSecondaryHex = "#9BA1AE"
-
-        val cardBgColor = Color.parseColor(cardBgHex)
-        val accentColor = Color.parseColor(accentHex)
-        val textPrimaryColor = Color.parseColor(textPrimaryHex)
-        val textSecondaryColor = Color.parseColor(textSecondaryHex)
+        val cardBgColor = Color.parseColor("#12141A")
+        val accentColor = Color.parseColor("#E5C07B")
+        val textPrimaryColor = Color.parseColor("#F4F5F7")
+        val textSecondaryColor = Color.parseColor("#9BA1AE")
 
         val builder = androidx.appcompat.app.AlertDialog.Builder(requireContext(), R.style.SettingsDialogStyle)
         builder.setTitle("Редактировать закладку")
@@ -224,15 +333,19 @@ class BookmarksListBottomSheet : DialogFragment() {
             setSelection(bookmark.snippet.length)
             setTextColor(textPrimaryColor)
             setHintTextColor(textSecondaryColor)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
                 cornerRadius = 8f
-                setColor(Color.parseColor(when (activeTheme) {
-                    "light", "beige" -> "#10000000"
-                    "sepia", "sepia_contrast" -> "#0A000000"
-                    "contrast" -> "#22ffffff"
-                    else -> "#15ffffff"
-                }))
+                setColor(
+                    Color.parseColor(
+                        when (activeTheme) {
+                            "light", "beige" -> "#10000000"
+                            "sepia", "sepia_contrast" -> "#0A000000"
+                            "contrast" -> "#22ffffff"
+                            else -> "#15ffffff"
+                        }
+                    )
+                )
             }
             setPadding(32, 32, 32, 32)
         }
@@ -262,6 +375,7 @@ class BookmarksListBottomSheet : DialogFragment() {
         val dialog = builder.create()
         dialog.setOnShowListener {
             dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(cardBgColor))
+            dialog.applyStarryBackground()
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setTextColor(accentColor)
             dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.setTextColor(textSecondaryColor)
         }
@@ -278,20 +392,13 @@ class BookmarksListBottomSheet : DialogFragment() {
         startActivity(android.content.Intent.createChooser(shareIntent, "Поделиться закладкой"))
     }
 
-    private fun applyThemeColors(themeKey: String, rootView: View) {
-        val cardBgHex = "#12141A"
-        val accentHex = "#E5C07B"
-        val textPrimaryHex = "#F4F5F7"
-        val textSecondaryHex = "#9BA1AE"
-        val dividerHex = "#282D38"
+    private fun applyThemeColors(rootView: View) {
+        val cardBgColor = Color.parseColor("#12141A")
+        val accentColor = Color.parseColor("#E5C07B")
+        val textPrimaryColor = Color.parseColor("#F4F5F7")
+        val textSecondaryColor = Color.parseColor("#9BA1AE")
+        val dividerColor = Color.parseColor("#282D38")
 
-        val cardBgColor = Color.parseColor(cardBgHex)
-        val accentColor = Color.parseColor(accentHex)
-        val textPrimaryColor = Color.parseColor(textPrimaryHex)
-        val textSecondaryColor = Color.parseColor(textSecondaryHex)
-        val dividerColor = Color.parseColor(dividerHex)
-
-        // Apply background to Card Root + subtle LiquidWave shimmer
         val cardRoot = rootView.findViewById<androidx.cardview.widget.CardView>(R.id.bookmarksCardRoot)
         cardRoot?.setCardBackgroundColor(cardBgColor)
         if (cardRoot != null && cardRoot.findViewWithTag<View>("liquid_wave_bg") == null) {
@@ -306,24 +413,27 @@ class BookmarksListBottomSheet : DialogFragment() {
             cardRoot.addView(waveBg, 0)
         }
 
-        // Apply text colors
+        llTabSwitcher.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 16f * resources.displayMetrics.density
+            setColor(Color.parseColor("#1C2029"))
+            setStroke(1, dividerColor)
+        }
+
         tvBookmarksTitle.setTextColor(textPrimaryColor)
         tvEmptyTitle.setTextColor(textPrimaryColor)
         tvEmptyMessage.setTextColor(textSecondaryColor)
 
-        // Tint close button & empty state icon & drag handle
         btnClose.imageTintList = ColorStateList.valueOf(textPrimaryColor)
         ivEmptyIcon.imageTintList = ColorStateList.valueOf(accentColor)
-        
-        val dragBg = GradientDrawable().apply {
+
+        dragHandle.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 4f
             setColor(dividerColor)
         }
-        dragHandle.background = dragBg
         dividerTop.setBackgroundColor(dividerColor)
 
-        // Style Search Input dynamically
         etSearchBookmarks.setTextColor(textPrimaryColor)
         etSearchBookmarks.setHintTextColor(textSecondaryColor)
         etSearchBookmarks.backgroundTintList = null
@@ -340,8 +450,6 @@ class BookmarksListBottomSheet : DialogFragment() {
         dialog?.applyStarryBackground()
         dialog?.window?.let { window ->
             val metrics = resources.displayMetrics
-            
-            // Width: 95% of screen size on mobile/portrait, 50% on tablet/landscape
             val isTablet = metrics.widthPixels > metrics.heightPixels && metrics.widthPixels > 1200
             val width = if (isTablet) {
                 (metrics.widthPixels * 0.50).toInt()
@@ -353,10 +461,8 @@ class BookmarksListBottomSheet : DialogFragment() {
             window.setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
 
             val params = window.attributes
-            params.y = 24 // offset from bottom edge for beautiful floating card effect
+            params.y = 24
             window.attributes = params
-
-            // Beautiful slide up animation from bottom
             window.setWindowAnimations(android.R.style.Animation_InputMethod)
         }
     }

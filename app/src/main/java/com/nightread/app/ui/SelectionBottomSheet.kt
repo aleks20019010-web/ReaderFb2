@@ -3,27 +3,42 @@ package com.nightread.app.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.nightread.app.R
+import com.nightread.app.data.DictionaryDownloader
+import com.nightread.app.data.DictionaryLookupResult
 import com.nightread.app.data.SettingsManager
+import kotlinx.coroutines.launch
+import java.net.URLEncoder
 
 class SelectionBottomSheet : BottomSheetDialogFragment() {
 
-    private var selectedText: String = ""
+    private var selectedTextArg: String = ""
+    private var latestResult: DictionaryLookupResult? = null
 
     companion object {
+        private const val ARG_SELECTED_TEXT = "arg_selected_text"
+
         fun newInstance(text: String): SelectionBottomSheet {
-            val fragment = SelectionBottomSheet()
-            fragment.selectedText = text
-            return fragment
+            return SelectionBottomSheet().apply {
+                arguments = Bundle().apply {
+                    putString(ARG_SELECTED_TEXT, text)
+                }
+                selectedTextArg = text
+            }
         }
     }
 
@@ -33,56 +48,171 @@ class SelectionBottomSheet : BottomSheetDialogFragment() {
         savedInstanceState: Bundle?
     ): View? {
         val view = inflater.inflate(R.layout.bottom_sheet_selection_simple, container, false)
-        
-        val theme = SettingsManager.getReadingTheme(requireContext())
-        val (bgColor, textColor, btnColor) = when (theme) {
-            "light", "beige" -> Triple("#FFFBF0", "#1A1A1A", "#E53935")
-            "sepia", "sepia_contrast" -> Triple("#F4ECD8", "#5C4033", "#D32F2F")
-            "dark", "contrast" -> Triple("#121212", "#E0E0E0", "#FF8A80")
-            "amoled" -> Triple("#000000", "#FFFFFF", "#B388FF")
-            else -> Triple("#FFFBF0", "#1A1A1A", "#E53935")
-        }
-        
-        view.setBackgroundColor(Color.parseColor(bgColor))
-        
-        val tvSelected = view.findViewById<TextView>(R.id.tvSelectedText)
-        tvSelected.text = selectedText
-        tvSelected.setTextColor(Color.parseColor(textColor))
+        val selectedText = arguments?.getString(ARG_SELECTED_TEXT) ?: selectedTextArg
 
+        val theme = SettingsManager.getReadingTheme(requireContext())
+        val (bgHex, textHex, secondaryHex, cardHex, accentHex) = when (theme) {
+            "light", "beige" -> listOf("#FFFBF0", "#1A1A1A", "#5A5A5A", "#F2ECE0", "#C62828")
+            "sepia", "sepia_contrast" -> listOf("#F4ECD8", "#4E342E", "#795548", "#EAE0C8", "#B71C1C")
+            "dark", "contrast" -> listOf("#141720", "#EAECEF", "#9AA4B2", "#1E2433", "#E5C07B")
+            "amoled" -> listOf("#000000", "#FFFFFF", "#A0A8B8", "#12151C", "#B388FF")
+            else -> listOf("#141720", "#EAECEF", "#9AA4B2", "#1E2433", "#E5C07B")
+        }
+
+        val bgColor = Color.parseColor(bgHex)
+        val textColor = Color.parseColor(textHex)
+        val secondaryColor = Color.parseColor(secondaryHex)
+        val cardColor = Color.parseColor(cardHex)
+        val accentColor = Color.parseColor(accentHex)
+        val btnTextColor = if (theme == "dark" || theme == "contrast") Color.parseColor("#12141A") else Color.WHITE
+
+        view.setBackgroundColor(bgColor)
+
+        val cardTranslation = view.findViewById<LinearLayout>(R.id.cardInstantTranslation)
+        cardTranslation.background = GradientDrawable().apply {
+            setColor(cardColor)
+            cornerRadius = 14f * resources.displayMetrics.density
+            setStroke((1 * resources.displayMetrics.density).toInt(), Color.argb(40, Color.red(textColor), Color.green(textColor), Color.blue(textColor)))
+        }
+
+        val tvSelected = view.findViewById<TextView>(R.id.tvSelectedText)
+        val tvDictBadge = view.findViewById<TextView>(R.id.tvDictBadge)
+        val tvLemmaBadge = view.findViewById<TextView>(R.id.tvLemmaBadge)
+        val tvInstantTranslation = view.findViewById<TextView>(R.id.tvInstantTranslation)
+        val tvWordBreakdown = view.findViewById<TextView>(R.id.tvWordBreakdown)
+        val btnDownloadDict = view.findViewById<Button>(R.id.btnDownloadDict)
+
+        val btnSaveNote = view.findViewById<Button>(R.id.btnSaveNote)
         val btnCopy = view.findViewById<Button>(R.id.btnCopy)
         val btnDict = view.findViewById<Button>(R.id.btnDictionary)
         val btnTranslate = view.findViewById<Button>(R.id.btnTranslate)
 
-        val btnBg = ColorStateList.valueOf(Color.parseColor(btnColor))
-        btnCopy.backgroundTintList = btnBg
-        btnDict.backgroundTintList = btnBg
-        btnTranslate?.backgroundTintList = btnBg
+        tvSelected.text = selectedText
+        tvSelected.setTextColor(textColor)
+        tvDictBadge.setTextColor(accentColor)
+        tvLemmaBadge.setTextColor(secondaryColor)
+        tvInstantTranslation.setTextColor(textColor)
+        tvWordBreakdown.setTextColor(secondaryColor)
+        btnDownloadDict.setTextColor(accentColor)
 
-        btnCopy.setOnClickListener {
-            val clipboard = requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            val clip = ClipData.newPlainText("Copied Text", selectedText)
-            clipboard.setPrimaryClip(clip)
+        val accentTint = ColorStateList.valueOf(accentColor)
+        btnSaveNote.backgroundTintList = accentTint
+        btnSaveNote.setTextColor(btnTextColor)
+        btnCopy.backgroundTintList = ColorStateList.valueOf(cardColor)
+        btnCopy.setTextColor(textColor)
+        btnDict.backgroundTintList = ColorStateList.valueOf(cardColor)
+        btnDict.setTextColor(textColor)
+        btnTranslate.setTextColor(accentColor)
+
+        fun renderResult(result: DictionaryLookupResult) {
+            latestResult = result
+            if (!result.translation.isNullOrBlank()) {
+                tvInstantTranslation.text = result.translation
+                if (!result.matchedLemma.isNullOrBlank() &&
+                    !result.matchedLemma.equals(result.normalizedQuery, ignoreCase = true)
+                ) {
+                    tvLemmaBadge.text = "• форма: ${result.matchedLemma}"
+                    tvLemmaBadge.visibility = View.VISIBLE
+                } else {
+                    tvLemmaBadge.visibility = View.GONE
+                }
+
+                if (result.isPhrase && result.wordBreakdown.isNotEmpty()) {
+                    val lines = result.wordBreakdown
+                        .filter { !it.translation.isNullOrBlank() }
+                        .distinctBy { it.token }
+                        .take(8)
+                        .joinToString("\n") { entry ->
+                            val lemmaHint = if (!entry.lemma.isNullOrBlank() && entry.lemma != entry.token) {
+                                " (${entry.lemma})"
+                            } else {
+                                ""
+                            }
+                            "• ${entry.token}$lemmaHint — ${entry.translation}"
+                        }
+                    if (lines.isNotBlank()) {
+                        tvWordBreakdown.text = lines
+                        tvWordBreakdown.visibility = View.VISIBLE
+                    } else {
+                        tvWordBreakdown.visibility = View.GONE
+                    }
+                } else {
+                    tvWordBreakdown.visibility = View.GONE
+                }
+                btnDownloadDict.visibility = View.GONE
+            } else {
+                tvLemmaBadge.visibility = View.GONE
+                tvWordBreakdown.visibility = View.GONE
+                tvInstantTranslation.text = "Нет точного перевода в локальном словаре. Можно открыть онлайн-переводчик ниже или обновить базу словаря."
+                btnDownloadDict.visibility = View.VISIBLE
+            }
+        }
+
+        // Instant offline lookup as soon as popup opens
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ctx = context ?: return@launch
+            val result = DictionaryDownloader.lookupOffline(ctx, selectedText)
+            if (!isAdded) return@launch
+            renderResult(result)
+        }
+
+        btnDownloadDict.setOnClickListener {
+            val ctx = context ?: return@setOnClickListener
+            btnDownloadDict.isEnabled = false
+            btnDownloadDict.text = "Обновление словаря..."
+            viewLifecycleOwner.lifecycleScope.launch {
+                val ok = DictionaryDownloader.downloadDictionary(ctx) { _, status ->
+                    if (isAdded) {
+                        btnDownloadDict.text = status
+                    }
+                }
+                if (!isAdded) return@launch
+                btnDownloadDict.isEnabled = true
+                if (ok) {
+                    val refreshed = DictionaryDownloader.lookupOffline(ctx, selectedText)
+                    renderResult(refreshed)
+                    CustomToast.show(ctx, getString(R.string.settings_dict_success))
+                } else {
+                    btnDownloadDict.text = "Повторить загрузку словаря"
+                    CustomToast.show(ctx, getString(R.string.settings_dict_error))
+                }
+            }
+        }
+
+        btnSaveNote.setOnClickListener {
+            val noteText = latestResult?.translation?.takeIf { it.isNotBlank() }
+                ?: "Выделено при чтении"
+            val act = activity as? BookReaderActivity
+            act?.saveNoteForBook(selectedText, noteText)
             dismiss()
         }
 
-        btnTranslate?.setOnClickListener {
+        btnCopy.setOnClickListener {
+            val ctx = requireContext()
+            val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Copied Text", selectedText))
+            CustomToast.show(ctx, "Текст скопирован")
+            dismiss()
+        }
+
+        btnTranslate.setOnClickListener {
             val ctx = requireContext()
             try {
-                val intent = android.content.Intent(android.content.Intent.ACTION_PROCESS_TEXT).apply {
+                val intent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
                     type = "text/plain"
-                    putExtra(android.content.Intent.EXTRA_PROCESS_TEXT, selectedText)
-                    putExtra(android.content.Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+                    putExtra(Intent.EXTRA_PROCESS_TEXT, selectedText)
+                    putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
                 }
                 ctx.startActivity(intent)
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 try {
-                    val encoded = java.net.URLEncoder.encode(selectedText, "UTF-8")
-                    val browserIntent = android.content.Intent(
-                        android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse("https://translate.google.com/?sl=auto&tl=ru&text=$encoded")
+                    val encoded = URLEncoder.encode(selectedText, "UTF-8")
+                    val browserIntent = Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://translate.google.com/?sl=auto&tl=ru&text=$encoded")
                     )
                     ctx.startActivity(browserIntent)
-                } catch (ex: Exception) {
+                } catch (_: Exception) {
                     CustomToast.show(ctx, "Не удалось открыть переводчик")
                 }
             }

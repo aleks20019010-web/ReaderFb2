@@ -14,6 +14,17 @@ object SyncSettingsManager {
     private const val KEY_IS_SYNCING = "is_syncing"
     private const val KEY_WAS_INTERRUPTED = "was_interrupted"
     private const val KEY_SELECTED_PROVIDER = "selected_sync_provider"
+    private const val KEY_PROGRESS_AND_NOTES_ONLY = "sync_progress_and_notes_only"
+
+    fun isSyncProgressAndNotesOnly(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_PROGRESS_AND_NOTES_ONLY, true)
+    }
+
+    fun setSyncProgressAndNotesOnly(context: Context, progressAndNotesOnly: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_PROGRESS_AND_NOTES_ONLY, progressAndNotesOnly).apply()
+    }
 
     fun getSelectedProvider(context: Context): SyncProvider {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

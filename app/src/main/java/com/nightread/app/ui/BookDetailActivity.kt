@@ -19,11 +19,16 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import coil.load
+import com.google.android.material.tabs.TabLayout
 import com.nightread.app.R
 import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.BookEntity
+import com.nightread.app.data.NoteManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -56,6 +61,13 @@ class BookDetailActivity : BaseActivity() {
     private lateinit var llFilesContainer: LinearLayout
     private lateinit var llAuthorContainer: LinearLayout
     private lateinit var llSeriesContainer: LinearLayout
+
+    private lateinit var tabLayoutDetail: TabLayout
+    private lateinit var layoutInfoContainer: LinearLayout
+    private lateinit var layoutNotesContainer: LinearLayout
+    private lateinit var rvNotes: RecyclerView
+    private lateinit var tvNoNotes: TextView
+    private lateinit var noteAdapter: BookNoteAdapter
 
     private var bookSha1: String? = null
     private var currentBook: BookEntity? = null
@@ -132,6 +144,12 @@ class BookDetailActivity : BaseActivity() {
         llAuthorContainer = findViewById(R.id.llAuthorContainer)
         llSeriesContainer = findViewById(R.id.llSeriesContainer)
 
+        tabLayoutDetail = findViewById(R.id.tabLayoutDetail)
+        layoutInfoContainer = findViewById(R.id.layoutInfoContainer)
+        layoutNotesContainer = findViewById(R.id.layoutNotesContainer)
+        rvNotes = findViewById(R.id.rvNotes)
+        tvNoNotes = findViewById(R.id.tvNoNotes)
+
         btnReadToolbar.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#E5C07B"))
         btnReadToolbar.setTextColor(Color.parseColor("#12141A"))
 
@@ -151,7 +169,63 @@ class BookDetailActivity : BaseActivity() {
             toggleAnnotation()
         }
 
+        setupNotesTab(bookSha1!!)
         setupClickListeners()
+    }
+
+    private fun setupNotesTab(sha1: String) {
+        tabLayoutDetail.visibility = View.VISIBLE
+        rvNotes.layoutManager = LinearLayoutManager(this)
+        noteAdapter = BookNoteAdapter(
+            themeKey = "dark",
+            onNoteClicked = { note ->
+                val intent = Intent(this, BookReaderActivity::class.java).apply {
+                    putExtra("BOOK_SHA1", sha1)
+                    putExtra("NAVIGATE_TO_OFFSET", note.charOffset)
+                }
+                startActivity(intent)
+                overridePendingTransition(R.anim.fade_in_custom, R.anim.fade_out_custom)
+            },
+            onNoteEditClicked = { note ->
+                NoteActionDialogs.showEditNoteDialog(this, lifecycleScope, note)
+            },
+            onNoteDeleteClicked = { note ->
+                NoteActionDialogs.confirmAndDeleteNote(this, lifecycleScope, note)
+            },
+            onNoteShareClicked = { note ->
+                NoteActionDialogs.shareNote(this, note)
+            }
+        )
+        rvNotes.adapter = noteAdapter
+
+        tabLayoutDetail.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab?) {
+                val showNotes = tab?.position == 1
+                layoutInfoContainer.visibility = if (showNotes) View.GONE else View.VISIBLE
+                layoutNotesContainer.visibility = if (showNotes) View.VISIBLE else View.GONE
+            }
+            override fun onTabUnselected(tab: TabLayout.Tab?) {}
+            override fun onTabReselected(tab: TabLayout.Tab?) {}
+        })
+
+        lifecycleScope.launch {
+            NoteManager(this@BookDetailActivity).getNotesForBook(sha1).collectLatest { notes ->
+                noteAdapter.submitList(notes)
+                val notesTab = tabLayoutDetail.getTabAt(1)
+                notesTab?.text = if (notes.isNotEmpty()) {
+                    "${getString(R.string.tab_notes)} (${notes.size})"
+                } else {
+                    getString(R.string.tab_notes)
+                }
+                if (notes.isEmpty()) {
+                    rvNotes.visibility = View.GONE
+                    tvNoNotes.visibility = View.VISIBLE
+                } else {
+                    rvNotes.visibility = View.VISIBLE
+                    tvNoNotes.visibility = View.GONE
+                }
+            }
+        }
     }
 
     override fun onResume() {

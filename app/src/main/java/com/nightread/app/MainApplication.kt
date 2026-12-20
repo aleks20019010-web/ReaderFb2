@@ -113,7 +113,7 @@ class MainApplication : Application(), ImageLoaderFactory, androidx.work.Configu
 
         // Ensure scheduled auto-sync alarms/workers are active on app startup
         runCatching {
-            if (SettingsManager.isAutoSyncEnabled(this) || SettingsManager.isKaraDavAutoSyncEnabled(this)) {
+            if (SettingsManager.isAnyAutoSyncEnabled(this)) {
                 com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(this, forceReplace = false)
             }
         }

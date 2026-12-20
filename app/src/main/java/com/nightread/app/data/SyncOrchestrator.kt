@@ -53,7 +53,8 @@ class SyncOrchestrator(
     suspend fun syncInternal(
         finalizeUiState: Boolean = true,
         priorUploaded: Int = 0,
-        priorDownloaded: Int = 0
+        priorDownloaded: Int = 0,
+        progressAndNotesOnlyOverride: Boolean? = null
     ): SyncRunStats {
         val providerLabel = backend.displayName
         val progressAdapter = YandexDiskManager.moshi.adapter(BookProgressPayload::class.java)
@@ -75,10 +76,11 @@ class SyncOrchestrator(
 
             if (!backend.isConfigured(context)) {
                 SyncErrorHandler.logError("SyncOrchestrator Config", Exception("$providerLabel is not configured"), false)
-                val errMsg = if (backend.provider == SyncProvider.KARADAV) {
-                    "KaraDAV не настроен: укажите адрес сервера"
-                } else {
-                    "Ошибка авторизации Яндекс Диска: отсутствует токен"
+                val errMsg = when (backend.provider) {
+                    SyncProvider.KARADAV -> "KaraDAV не настроен: укажите адрес сервера"
+                    SyncProvider.GOOGLE_DRIVE -> "Google Drive не авторизован: выполните вход"
+                    SyncProvider.ONEDRIVE -> "OneDrive не авторизован: выполните вход"
+                    SyncProvider.YANDEX_DISK -> "Ошибка авторизации Яндекс Диска: отсутствует токен"
                 }
                 throw Exception(errMsg)
             }
@@ -289,6 +291,16 @@ class SyncOrchestrator(
                 }
             }
 
+            val progressAndNotesOnly = progressAndNotesOnlyOverride ?: SyncSettingsManager.isSyncProgressAndNotesOnly(context)
+
+            checkCancellation()
+            progressTracker.startStage("Синхронизация заметок", 0, "Синхронизация заметок ($providerLabel)...")
+            CloudProgressSyncHelper.syncNotesWithBackend(context, backend, syncFolder)
+
+            val uploadedCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val downloadedCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+            if (!progressAndNotesOnly) {
             // Stage 1: Получение списка файлов
             checkCancellation()
             progressTracker.startStage("Получение списка файлов", 0, "Получение списка файлов ($providerLabel)...")
@@ -563,7 +575,6 @@ class SyncOrchestrator(
             Log.d(TAG, "[$providerLabel] To upload: ${toUploadBooks.size}, To download: ${toDownloadPaths.size}")
 
             // Stage 4: Загрузка на сервер/диск (Upload)
-            val uploadedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val uploadProcessedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val uploadFailures = java.util.concurrent.atomic.AtomicInteger(0)
             val lastUploadError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
@@ -654,7 +665,6 @@ class SyncOrchestrator(
             progressTracker.clearFileTransfer()
 
             // Stage 5: Скачивание (Download)
-            val downloadedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val downloadProcessedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val downloadFailures = java.util.concurrent.atomic.AtomicInteger(0)
             val lastDownloadError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
@@ -867,6 +877,9 @@ class SyncOrchestrator(
                 val cause = lastDownloadError.get() ?: lastUploadError.get()
                 throw cause ?: java.io.IOException("Не удалось обменяться файлами с $providerLabel. Проверьте подключение и авторизацию.")
             }
+            } else {
+                Log.d(TAG, "[$providerLabel] Progress-and-notes-only mode active: skipping full book file transfers")
+            }
 
             // Upload local reading progress to remote
             val updatedLocalBooks = try {
@@ -966,7 +979,11 @@ class SyncOrchestrator(
             val totalDownloaded = priorDownloaded + downloadedCount.get()
 
             if (finalizeUiState) {
-                val finishMsg = "Синхронизация завершена! Загружено: $totalUploaded, скачано: $totalDownloaded"
+                val finishMsg = if (progressAndNotesOnly) {
+                    "Прогресс чтения и заметки ($providerLabel) синхронизированы!"
+                } else {
+                    "Синхронизация завершена! Загружено: $totalUploaded, скачано: $totalDownloaded"
+                }
                 progressTracker.finishStage("Завершено", finishMsg)
                 progressTracker.showFinalNotification("Синхронизация завершена", finishMsg, true)
 
