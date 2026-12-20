@@ -3,8 +3,10 @@ package com.nightread.app.ui.customlayout
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
 import android.util.Log
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -129,8 +131,12 @@ fun ReaderWebViewComponent(
                             currentOnTargetOffsetHandled()
                         }
                     },
-                    onWordSelected = { text -> latestOnWordSelected(text) },
-                    onNoteClicked = { noteId -> latestOnNoteClicked(noteId) }
+                    onWordSelected = { text ->
+                        post { latestOnWordSelected(text) }
+                    },
+                    onNoteClicked = { noteId ->
+                        post { latestOnNoteClicked(noteId) }
+                    }
                 )
                 addJavascriptInterface(bridge, "ReaderBridge")
 
@@ -164,6 +170,25 @@ fun ReaderWebViewComponent(
                 var downTime = 0L
                 var isVerticalDrag = false
                 var isHorizontalSwipe = false
+                var isLongPressTriggered = false
+                var lastExtendEvalTime = 0L
+                val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong().coerceIn(320L, 550L)
+
+                val longPressRunnable = Runnable {
+                    if (!isVerticalDrag && !isHorizontalSwipe && width > 0 && height > 0) {
+                        isLongPressTriggered = true
+                        val xNorm = (downX / width.toFloat()).coerceIn(0f, 1f)
+                        val yNorm = (downY / height.toFloat()).coerceIn(0f, 1f)
+                        evaluateJavascript(
+                            "window.selectWordAtPoint ? window.selectWordAtPoint($xNorm, $yNorm) : ''"
+                        ) { raw ->
+                            val selected = raw?.trim()?.removeSurrounding("\"") ?: ""
+                            if (selected.isNotEmpty() && selected != "null") {
+                                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            }
+                        }
+                    }
+                }
 
                 setOnTouchListener { _, event ->
                     val densityPx = resources.displayMetrics.density.coerceAtLeast(1f)
@@ -178,6 +203,10 @@ fun ReaderWebViewComponent(
                             downTime = System.currentTimeMillis()
                             isVerticalDrag = false
                             isHorizontalSwipe = false
+                            isLongPressTriggered = false
+                            lastExtendEvalTime = 0L
+                            removeCallbacks(longPressRunnable)
+                            postDelayed(longPressRunnable, longPressTimeoutMs)
                         }
                         MotionEvent.ACTION_MOVE -> {
                             val currentX = event.x
@@ -185,9 +214,25 @@ fun ReaderWebViewComponent(
                             val deltaX = currentX - downX
                             val deltaY = currentY - downY
 
+                            if (isLongPressTriggered) {
+                                val now = System.currentTimeMillis()
+                                if (now - lastExtendEvalTime >= 35L && width > 0 && height > 0) {
+                                    lastExtendEvalTime = now
+                                    val xNorm = (currentX / width.toFloat()).coerceIn(0f, 1f)
+                                    val yNorm = (currentY / height.toFloat()).coerceIn(0f, 1f)
+                                    evaluateJavascript("if(window.extendSelectionToPoint){window.extendSelectionToPoint($xNorm, $yNorm);}", null)
+                                }
+                                return@setOnTouchListener true
+                            }
+
+                            if (abs(deltaX) > tapSlop || abs(deltaY) > tapSlop) {
+                                removeCallbacks(longPressRunnable)
+                            }
+
                             if (!isVerticalDrag && !isHorizontalSwipe) {
                                 if (abs(deltaX) > dragThreshold && abs(deltaX) >= abs(deltaY)) {
                                     isHorizontalSwipe = true
+                                    evaluateJavascript("if(window.clearTextSelection){window.clearTextSelection();}", null)
                                 } else if (abs(deltaY) > dragThreshold * 1.4f && abs(deltaY) > abs(deltaX) * 1.3f) {
                                     isVerticalDrag = true
                                     lastY = currentY
@@ -204,6 +249,7 @@ fun ReaderWebViewComponent(
                             }
                         }
                         MotionEvent.ACTION_UP -> {
+                            removeCallbacks(longPressRunnable)
                             val upX = event.x
                             val upY = event.y
                             val deltaX = upX - downX
@@ -211,7 +257,9 @@ fun ReaderWebViewComponent(
                             val duration = System.currentTimeMillis() - downTime
                             val screenWidth = width.coerceAtLeast(1)
 
-                            if (isHorizontalSwipe) {
+                            if (isLongPressTriggered) {
+                                evaluateJavascript("if(window.commitTextSelection){window.commitTextSelection();}", null)
+                            } else if (isHorizontalSwipe) {
                                 val swipeCommitDistance = screenWidth * 0.12f
                                 val isQuickFlick = abs(deltaX) > 36f * densityPx && duration < 320L
                                 if (abs(deltaX) > swipeCommitDistance || isQuickFlick) {
@@ -227,6 +275,7 @@ fun ReaderWebViewComponent(
                                 }
                             } else if (!isVerticalDrag) {
                                 if (duration < 400L && abs(deltaX) < tapSlop && abs(deltaY) < tapSlop) {
+                                    evaluateJavascript("if(window.clearTextSelection){window.clearTextSelection();}", null)
                                     val screenHeight = height.coerceAtLeast(1)
                                     when {
                                         upX < screenWidth * 0.22f && upY < screenHeight * 0.14f -> {
@@ -251,13 +300,19 @@ fun ReaderWebViewComponent(
                             }
                             isVerticalDrag = false
                             isHorizontalSwipe = false
+                            isLongPressTriggered = false
                         }
                         MotionEvent.ACTION_CANCEL -> {
+                            removeCallbacks(longPressRunnable)
                             if (isHorizontalSwipe) {
                                 evaluateJavascript("if(window.snapCurrentPage){window.snapCurrentPage();}", null)
                             }
+                            if (isLongPressTriggered) {
+                                evaluateJavascript("if(window.clearTextSelection){window.clearTextSelection();}", null)
+                            }
                             isVerticalDrag = false
                             isHorizontalSwipe = false
+                            isLongPressTriggered = false
                         }
                     }
                     true

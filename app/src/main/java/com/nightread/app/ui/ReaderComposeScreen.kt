@@ -780,15 +780,13 @@ fun ReaderComposeScreen(
                             .putInt("book_char_offset_$sha1", effectiveOffset)
                             .putLong("book_last_timestamp_$sha1", now)
                             .apply()
-                        if (com.nightread.app.data.YandexDiskManager.isAuthorized(context) ||
-                            com.nightread.app.data.KaraDavManager.isConfigured(context)
-                        ) {
-                            com.nightread.app.service.ProgressSyncWorker.scheduleProgressSync(
-                                context.applicationContext,
-                                sha1,
-                                effectiveOffset
-                            )
-                        }
+                        com.nightread.app.data.SyncSettingsManager.recordLastReadBook(context, sha1)
+                        com.nightread.app.service.ProgressSyncWorker.scheduleProgressSync(
+                            context = context.applicationContext,
+                            sha1 = sha1,
+                            charOffset = effectiveOffset,
+                            timestamp = now
+                        )
                     }
                 }
             }
@@ -1021,8 +1019,12 @@ fun ReaderComposeScreen(
                                     onWordSelected = { selectedText ->
                                         if (selectedText.isNotBlank()) {
                                             fragmentActivity?.supportFragmentManager?.let { fm ->
-                                                val sheet = SelectionBottomSheet.newInstance(selectedText)
-                                                sheet.show(fm, "SelectionBottomSheet")
+                                                if (!fm.isStateSaved) {
+                                                    (fm.findFragmentByTag("SelectionBottomSheet") as? SelectionBottomSheet)
+                                                        ?.dismissAllowingStateLoss()
+                                                    val sheet = SelectionBottomSheet.newInstance(selectedText)
+                                                    sheet.show(fm, "SelectionBottomSheet")
+                                                }
                                             }
                                         }
                                     },

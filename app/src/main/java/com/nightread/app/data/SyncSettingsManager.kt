@@ -15,6 +15,10 @@ object SyncSettingsManager {
     private const val KEY_WAS_INTERRUPTED = "was_interrupted"
     private const val KEY_SELECTED_PROVIDER = "selected_sync_provider"
     private const val KEY_PROGRESS_AND_NOTES_ONLY = "sync_progress_and_notes_only"
+    private const val KEY_AUTO_PROGRESS_PUSH = "auto_progress_push_on_background"
+    private const val KEY_LAST_READ_BOOK_SHA1 = "last_read_book_sha1"
+    private const val KEY_LAST_PUSHED_OFFSET_PREFIX = "last_pushed_offset_"
+    private const val KEY_LAST_PUSHED_TS_PREFIX = "last_pushed_ts_"
 
     fun isSyncProgressAndNotesOnly(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -24,6 +28,59 @@ object SyncSettingsManager {
     fun setSyncProgressAndNotesOnly(context: Context, progressAndNotesOnly: Boolean) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_PROGRESS_AND_NOTES_ONLY, progressAndNotesOnly).apply()
+    }
+
+    fun isAutoProgressPushEnabled(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_AUTO_PROGRESS_PUSH, true)
+    }
+
+    fun setAutoProgressPushEnabled(context: Context, enabled: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_AUTO_PROGRESS_PUSH, enabled).apply()
+    }
+
+    fun recordLastReadBook(context: Context, sha1: String) {
+        if (sha1.isBlank()) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_LAST_READ_BOOK_SHA1, sha1).apply()
+    }
+
+    fun getLastReadBookSha1(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_LAST_READ_BOOK_SHA1, null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun getLastPushedOffset(context: Context, sha1: String): Int {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getInt(KEY_LAST_PUSHED_OFFSET_PREFIX + sha1, -1)
+    }
+
+    fun getLastPushedTimestamp(context: Context, sha1: String): Long {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getLong(KEY_LAST_PUSHED_TS_PREFIX + sha1, 0L)
+    }
+
+    fun markProgressPushed(context: Context, sha1: String, charOffset: Int, timestamp: Long) {
+        if (sha1.isBlank()) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val effectiveTs = if (timestamp > 0L) timestamp else System.currentTimeMillis()
+        prefs.edit()
+            .putInt(KEY_LAST_PUSHED_OFFSET_PREFIX + sha1, charOffset.coerceAtLeast(0))
+            .putLong(KEY_LAST_PUSHED_TS_PREFIX + sha1, effectiveTs)
+            .apply()
+    }
+
+    fun hasUnsyncedProgress(
+        context: Context,
+        sha1: String,
+        currentOffset: Int,
+        currentTimestamp: Long
+    ): Boolean {
+        if (sha1.isBlank() || currentOffset <= 0) return false
+        val lastOffset = getLastPushedOffset(context, sha1)
+        val lastTs = getLastPushedTimestamp(context, sha1)
+        return currentOffset != lastOffset || (currentTimestamp > 0L && currentTimestamp > lastTs)
     }
 
     fun getSelectedProvider(context: Context): SyncProvider {

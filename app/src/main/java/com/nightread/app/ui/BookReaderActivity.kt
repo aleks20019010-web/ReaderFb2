@@ -54,6 +54,9 @@ class BookReaderActivity : FragmentActivity() {
         val sha1 = intent.getStringExtra("BOOK_SHA1") ?: ""
         val initialNavigateOffset = intent.getIntExtra("NAVIGATE_TO_OFFSET", -1)
         openedBookSha1 = sha1
+        if (sha1.isNotEmpty()) {
+            com.nightread.app.data.SyncSettingsManager.recordLastReadBook(this, sha1)
+        }
 
         setContent {
             var bookTitle by remember { mutableStateOf("Загрузка книги...") }
@@ -366,7 +369,8 @@ class BookReaderActivity : FragmentActivity() {
         super.onPause()
         if (openedBookSha1.isNotEmpty()) {
             val sp = getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
-            val offset = sp.getInt("book_char_offset_$openedBookSha1", -1)
+            val savedOffset = sp.getInt("book_char_offset_$openedBookSha1", -1)
+            val offset = if (savedOffset > 0) savedOffset else currentCharOffset
             val page = sp.getInt("book_page_$openedBookSha1", 0)
             val totalPages = sp.getInt("book_total_pages_$openedBookSha1", 0)
             if (offset > 0 || page > 0) {
@@ -389,8 +393,25 @@ class BookReaderActivity : FragmentActivity() {
                 } catch (e: Exception) {
                     android.util.Log.e("BookReaderActivity", "Failed to flush progress onPause", e)
                 }
+
+                com.nightread.app.data.SyncSettingsManager.recordLastReadBook(this, openedBookSha1)
+                com.nightread.app.service.ProgressSyncWorker.scheduleProgressSync(
+                    context = applicationContext,
+                    sha1 = openedBookSha1,
+                    charOffset = safeOffset,
+                    timestamp = ts,
+                    delaySeconds = 2L
+                )
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        com.nightread.app.service.ProgressSyncWorker.schedulePendingSync(
+            context = applicationContext,
+            delaySeconds = 2L
+        )
     }
 
     private fun decodeBytesToString(bytes: ByteArray): String {

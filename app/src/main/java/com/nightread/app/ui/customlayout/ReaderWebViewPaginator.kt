@@ -82,6 +82,10 @@ object ReaderWebViewPaginator {
                         user-select: text !important;
                         -webkit-touch-callout: default !important;
                     }
+                    ::selection {
+                        background-color: rgba(229, 192, 123, 0.38);
+                        color: inherit;
+                    }
                     #page-viewport {
                         position: fixed;
                         top: ${safeTopPadding}px;
@@ -905,19 +909,186 @@ object ReaderWebViewPaginator {
                         reportCurrentPosition(currentLogicalPage);
                     });
 
+                    var WORD_CHAR_RE = /[A-Za-z0-9\u00C0-\u024F\u0400-\u04FF\u0500-\u052F]/;
+                    var selAnchorRange = null;
+
+                    function isWordChar(ch) {
+                        return !!ch && WORD_CHAR_RE.test(ch);
+                    }
+
+                    function isInternalJoinChar(text, idx) {
+                        var ch = text.charAt(idx);
+                        if (ch !== '-' && ch !== "'" && ch !== '\u2019' && ch !== '\u2010') return false;
+                        return idx > 0 && idx + 1 < text.length && isWordChar(text.charAt(idx - 1)) && isWordChar(text.charAt(idx + 1));
+                    }
+
+                    function getCaretAtPoint(cssX, cssY) {
+                        try {
+                            if (document.caretRangeFromPoint) {
+                                var r = document.caretRangeFromPoint(cssX, cssY);
+                                if (r && r.startContainer) {
+                                    return { node: r.startContainer, offset: r.startOffset };
+                                }
+                            } else if (document.caretPositionFromPoint) {
+                                var p = document.caretPositionFromPoint(cssX, cssY);
+                                if (p && p.offsetNode) {
+                                    return { node: p.offsetNode, offset: p.offset };
+                                }
+                            }
+                        } catch (e) {}
+                        return null;
+                    }
+
+                    function expandToWordRangeInTextNode(textNode, offset) {
+                        if (!textNode || textNode.nodeType !== 3) return null;
+                        var text = textNode.nodeValue || '';
+                        if (!text.length) return null;
+
+                        var idx = Math.max(0, Math.min(text.length - 1, offset));
+                        if (!isWordChar(text.charAt(idx))) {
+                            if (offset > 0 && isWordChar(text.charAt(offset - 1))) {
+                                idx = offset - 1;
+                            } else if (idx + 1 < text.length && isWordChar(text.charAt(idx + 1))) {
+                                idx = idx + 1;
+                            } else if (idx - 1 >= 0 && isWordChar(text.charAt(idx - 1))) {
+                                idx = idx - 1;
+                            } else {
+                                return null;
+                            }
+                        }
+
+                        var start = idx;
+                        while (start > 0 && (isWordChar(text.charAt(start - 1)) || isInternalJoinChar(text, start - 1))) {
+                            start--;
+                        }
+                        var end = idx + 1;
+                        while (end < text.length && (isWordChar(text.charAt(end)) || isInternalJoinChar(text, end))) {
+                            end++;
+                        }
+                        if (end <= start) return null;
+
+                        var range = document.createRange();
+                        range.setStart(textNode, start);
+                        range.setEnd(textNode, end);
+                        return range;
+                    }
+
+                    function getWordRangeAtCssPoint(cssX, cssY) {
+                        var probes = [
+                            [0, 0], [-6, 0], [6, 0], [0, -6], [0, 6],
+                            [-12, 0], [12, 0], [0, -10], [0, 10]
+                        ];
+                        for (var i = 0; i < probes.length; i++) {
+                            var caret = getCaretAtPoint(cssX + probes[i][0], cssY + probes[i][1]);
+                            if (!caret || !caret.node) continue;
+                            if (caret.node.nodeType === 3) {
+                                var r = expandToWordRangeInTextNode(caret.node, caret.offset);
+                                if (r) return r;
+                            }
+                        }
+                        return null;
+                    }
+
+                    function cleanSelectedText(raw) {
+                        if (!raw) return '';
+                        return String(raw)
+                            .replace(/[\r\n\t]+/g, ' ')
+                            .replace(/\s+/g, ' ')
+                            .trim();
+                    }
+
+                    window.clearTextSelection = function() {
+                        selAnchorRange = null;
+                        try {
+                            var sel = window.getSelection();
+                            if (sel) sel.removeAllRanges();
+                        } catch (e) {}
+                    };
+
+                    window.selectWordAtPoint = function(xNorm, yNorm) {
+                        try {
+                            var cssX = Math.max(0, Math.min(window.innerWidth, xNorm * window.innerWidth));
+                            var cssY = Math.max(0, Math.min(window.innerHeight, yNorm * window.innerHeight));
+                            var range = getWordRangeAtCssPoint(cssX, cssY);
+                            if (!range) {
+                                selAnchorRange = null;
+                                return '';
+                            }
+                            selAnchorRange = range.cloneRange();
+                            var sel = window.getSelection();
+                            if (sel) {
+                                sel.removeAllRanges();
+                                sel.addRange(range);
+                            }
+                            return cleanSelectedText(range.toString());
+                        } catch (e) {
+                            return '';
+                        }
+                    };
+
+                    window.extendSelectionToPoint = function(xNorm, yNorm) {
+                        try {
+                            if (!selAnchorRange) {
+                                return window.selectWordAtPoint(xNorm, yNorm);
+                            }
+                            var cssX = Math.max(0, Math.min(window.innerWidth, xNorm * window.innerWidth));
+                            var cssY = Math.max(0, Math.min(window.innerHeight, yNorm * window.innerHeight));
+                            var focusRange = getWordRangeAtCssPoint(cssX, cssY);
+                            if (!focusRange) return '';
+
+                            var combined = document.createRange();
+                            var startsBefore = selAnchorRange.compareBoundaryPoints(Range.START_TO_START, focusRange) <= 0;
+                            if (startsBefore) {
+                                combined.setStart(selAnchorRange.startContainer, selAnchorRange.startOffset);
+                                combined.setEnd(focusRange.endContainer, focusRange.endOffset);
+                            } else {
+                                combined.setStart(focusRange.startContainer, focusRange.startOffset);
+                                combined.setEnd(selAnchorRange.endContainer, selAnchorRange.endOffset);
+                            }
+
+                            var sel = window.getSelection();
+                            if (sel) {
+                                sel.removeAllRanges();
+                                sel.addRange(combined);
+                            }
+                            return cleanSelectedText(combined.toString());
+                        } catch (e) {
+                            return '';
+                        }
+                    };
+
+                    window.commitTextSelection = function() {
+                        try {
+                            var sel = window.getSelection();
+                            var text = sel ? cleanSelectedText(sel.toString()) : '';
+                            selAnchorRange = null;
+                            if (text.length > 0 && window.ReaderBridge && window.ReaderBridge.onWordClick) {
+                                window.ReaderBridge.onWordClick(text);
+                            }
+                            return text;
+                        } catch (e) {
+                            return '';
+                        }
+                    };
+
                     document.addEventListener('dblclick', function(e) {
                         if (window.ReaderBridge && window.ReaderBridge.onWordClick) {
-                            var range = document.caretRangeFromPoint(e.clientX, e.clientY);
+                            var range = getWordRangeAtCssPoint(e.clientX, e.clientY);
                             if (range) {
-                                range.expand('word');
-                                var word = range.toString().trim();
+                                var sel = window.getSelection();
+                                if (sel) {
+                                    sel.removeAllRanges();
+                                    sel.addRange(range);
+                                }
+                                var word = cleanSelectedText(range.toString());
                                 if (word.length > 0) {
                                     window.ReaderBridge.onWordClick(word);
                                 }
                             } else {
-                                var sel = window.getSelection();
-                                if (sel && sel.toString().trim().length > 0) {
-                                    window.ReaderBridge.onWordClick(sel.toString().trim());
+                                var sel2 = window.getSelection();
+                                var fallbackWord = sel2 ? cleanSelectedText(sel2.toString()) : '';
+                                if (fallbackWord.length > 0) {
+                                    window.ReaderBridge.onWordClick(fallbackWord);
                                 }
                             }
                         }

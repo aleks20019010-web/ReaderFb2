@@ -136,19 +136,6 @@
             android:theme="@style/Theme.MyApplication" />
 
         <activity
-            android:name=".ui.CloudAuthActivity"
-            android:exported="true"
-            android:launchMode="singleTop"
-            android:theme="@style/Theme.MyApplication">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="com.nightread.app" />
-            </intent-filter>
-        </activity>
-
-        <activity
             android:name=".ui.SeriesBooksActivity"
             android:exported="false"
             android:parentActivityName=".MainActivity" />

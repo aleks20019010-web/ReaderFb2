@@ -20,9 +20,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 enum class SyncProvider(val id: String) {
     YANDEX_DISK("yandex"),
-    KARADAV("karadav"),
-    GOOGLE_DRIVE("gdrive"),
-    ONEDRIVE("onedrive");
+    KARADAV("karadav");
 
     companion object {
         fun fromId(id: String?): SyncProvider {
@@ -332,74 +330,12 @@ class KaraDavSyncBackend(private val context: Context) : SyncBackend {
     }
 }
 
-class GoogleDriveSyncBackend(private val context: Context) : SyncBackend {
-    override val provider: SyncProvider = SyncProvider.GOOGLE_DRIVE
-    override val displayName: String = "Google Drive"
-
-    override fun isConfigured(context: Context): Boolean = GoogleDriveManager.isAuthorized(context)
-    override fun hasNetworkConnection(context: Context): Boolean = SyncNetworkChecker(context).isConnected()
-    override fun normalizePath(path: String): String = GoogleDriveManager.normalizePath(path)
-    override fun cachePathKey(remotePath: String): String = "gdrive:${normalizePath(remotePath)}"
-    override fun getSyncFolder(context: Context): String = GoogleDriveManager.getSyncFolder(context)
-    override fun setSyncFolder(context: Context, folder: String) = GoogleDriveManager.setSyncFolder(context, folder)
-    override suspend fun resolveSyncFolder(context: Context): String = getSyncFolder(context)
-    override suspend fun ensureDirectory(context: Context, path: String): Boolean = GoogleDriveManager.ensureDirectory(context, path)
-    override suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem> = GoogleDriveManager.listFiles(context, folderPath)
-    override suspend fun listFolders(context: Context, folderPath: String, throwOnError: Boolean): List<ResourceItem> =
-        GoogleDriveManager.listFolders(context, folderPath, throwOnError)
-    override suspend fun downloadFile(context: Context, remotePath: String, destinationFile: File): Boolean =
-        GoogleDriveManager.downloadFile(context, remotePath, destinationFile)
-    override suspend fun uploadFile(context: Context, localFile: File, remotePath: String, onProgress: ((Long, Long) -> Unit)?): Boolean =
-        GoogleDriveManager.uploadFile(context, localFile, remotePath, onProgress)
-    override suspend fun deleteFile(context: Context, remotePath: String): Boolean = GoogleDriveManager.deleteFile(context, remotePath)
-    override suspend fun getFileMetadata(context: Context, remotePath: String): ResourceItem? =
-        GoogleDriveManager.getFileMetadata(context, remotePath)
-    override suspend fun downloadText(context: Context, remotePath: String): String? =
-        GoogleDriveManager.downloadText(context, remotePath)
-    override suspend fun uploadJson(context: Context, remotePath: String, json: String): Boolean =
-        GoogleDriveManager.uploadJson(context, remotePath, json)
-    override fun saveSyncTimestamp(context: Context) = GoogleDriveManager.saveSyncTimestamp(context)
-    override fun getLastSyncTimestamp(context: Context): Long = GoogleDriveManager.getLastSyncTimestamp(context)
-}
-
-class OneDriveSyncBackend(private val context: Context) : SyncBackend {
-    override val provider: SyncProvider = SyncProvider.ONEDRIVE
-    override val displayName: String = "OneDrive"
-
-    override fun isConfigured(context: Context): Boolean = OneDriveManager.isAuthorized(context)
-    override fun hasNetworkConnection(context: Context): Boolean = SyncNetworkChecker(context).isConnected()
-    override fun normalizePath(path: String): String = OneDriveManager.normalizePath(path)
-    override fun cachePathKey(remotePath: String): String = "onedrive:${normalizePath(remotePath)}"
-    override fun getSyncFolder(context: Context): String = OneDriveManager.getSyncFolder(context)
-    override fun setSyncFolder(context: Context, folder: String) = OneDriveManager.setSyncFolder(context, folder)
-    override suspend fun resolveSyncFolder(context: Context): String = getSyncFolder(context)
-    override suspend fun ensureDirectory(context: Context, path: String): Boolean = OneDriveManager.ensureDirectory(context, path)
-    override suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem> = OneDriveManager.listFiles(context, folderPath)
-    override suspend fun listFolders(context: Context, folderPath: String, throwOnError: Boolean): List<ResourceItem> =
-        OneDriveManager.listFolders(context, folderPath, throwOnError)
-    override suspend fun downloadFile(context: Context, remotePath: String, destinationFile: File): Boolean =
-        OneDriveManager.downloadFile(context, remotePath, destinationFile)
-    override suspend fun uploadFile(context: Context, localFile: File, remotePath: String, onProgress: ((Long, Long) -> Unit)?): Boolean =
-        OneDriveManager.uploadFile(context, localFile, remotePath, onProgress)
-    override suspend fun deleteFile(context: Context, remotePath: String): Boolean = OneDriveManager.deleteFile(context, remotePath)
-    override suspend fun getFileMetadata(context: Context, remotePath: String): ResourceItem? =
-        OneDriveManager.getFileMetadata(context, remotePath)
-    override suspend fun downloadText(context: Context, remotePath: String): String? =
-        OneDriveManager.downloadText(context, remotePath)
-    override suspend fun uploadJson(context: Context, remotePath: String, json: String): Boolean =
-        OneDriveManager.uploadJson(context, remotePath, json)
-    override fun saveSyncTimestamp(context: Context) = OneDriveManager.saveSyncTimestamp(context)
-    override fun getLastSyncTimestamp(context: Context): Long = OneDriveManager.getLastSyncTimestamp(context)
-}
-
 object SyncBackendFactory {
     fun create(context: Context, provider: SyncProvider): SyncBackend {
         val appCtx = context.applicationContext
         return when (provider) {
             SyncProvider.YANDEX_DISK -> YandexSyncBackend(appCtx)
             SyncProvider.KARADAV -> KaraDavSyncBackend(appCtx)
-            SyncProvider.GOOGLE_DRIVE -> GoogleDriveSyncBackend(appCtx)
-            SyncProvider.ONEDRIVE -> OneDriveSyncBackend(appCtx)
         }
     }
 
@@ -412,23 +348,13 @@ object SyncBackendFactory {
         if (KaraDavManager.isConfigured(appCtx)) {
             list.add(KaraDavSyncBackend(appCtx))
         }
-        val gdrive = GoogleDriveSyncBackend(appCtx)
-        if (gdrive.isConfigured(appCtx)) {
-            list.add(gdrive)
-        }
-        val onedrive = OneDriveSyncBackend(appCtx)
-        if (onedrive.isConfigured(appCtx)) {
-            list.add(onedrive)
-        }
         return list
     }
 
     fun getLastSyncTimestampAcrossProviders(context: Context): Long {
         return maxOf(
             YandexDiskManager.getLastSyncTimestamp(context),
-            KaraDavManager.getLastSyncTimestamp(context),
-            GoogleDriveSyncBackend(context).getLastSyncTimestamp(context),
-            OneDriveSyncBackend(context).getLastSyncTimestamp(context)
+            KaraDavManager.getLastSyncTimestamp(context)
         )
     }
 }
@@ -443,17 +369,18 @@ object CloudProgressSyncHelper {
     suspend fun pushProgressToConfiguredBackends(
         context: Context,
         sha1: String,
-        progressChar: Int
-    ) = withContext(Dispatchers.IO) {
+        progressChar: Int,
+        respectGlobalCancel: Boolean = true
+    ): Boolean = withContext(Dispatchers.IO) {
         val backends = SyncBackendFactory.getConfiguredBackends(context)
-        if (backends.isEmpty()) return@withContext
+        if (backends.isEmpty()) return@withContext false
 
         val database = AppDatabase.getDatabase(context)
-        val book = database.bookDao().getBookBySha1(sha1) ?: return@withContext
+        val book = database.bookDao().getBookBySha1(sha1) ?: return@withContext false
         val effectiveChar = maxOf(progressChar, book.currentProgressChar)
         if (effectiveChar <= 0 && book.currentPageIndex <= 0) {
             Log.d(TAG, "Skipping progress push for unstarted book $sha1")
-            return@withContext
+            return@withContext false
         }
 
         val fileName = book.filePath?.let { File(it).name } ?: "${book.title}.fb2"
@@ -467,7 +394,9 @@ object CloudProgressSyncHelper {
 
         for (backend in backends) {
             currentCoroutineContext().ensureActive()
-            if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+            if (respectGlobalCancel && SyncCancellationManager.isCancelled()) {
+                throw CancellationException("Синхронизация отменена")
+            }
             if (!backend.hasNetworkConnection(context)) {
                 Log.d(TAG, "Skipping progress push to ${backend.displayName}: no network")
                 continue
@@ -497,6 +426,7 @@ object CloudProgressSyncHelper {
         if (!anySucceeded && lastError != null) {
             throw lastError
         }
+        anySucceeded
     }
 
     suspend fun downloadProgressFromBackend(

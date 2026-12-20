@@ -50,18 +50,10 @@ class AutoSyncWorker(
             SyncWorker.PROVIDER_KARADAV -> listOf(KaraDavSyncBackend(context)).filter {
                 it.isConfigured(context) && SettingsManager.isKaraDavAutoSyncEnabled(context)
             }
-            SyncWorker.PROVIDER_GDRIVE -> listOf(GoogleDriveSyncBackend(context)).filter {
-                it.isConfigured(context) && SettingsManager.isGoogleDriveAutoSyncEnabled(context)
-            }
-            SyncWorker.PROVIDER_ONEDRIVE -> listOf(OneDriveSyncBackend(context)).filter {
-                it.isConfigured(context) && SettingsManager.isOneDriveAutoSyncEnabled(context)
-            }
             else -> SyncBackendFactory.getConfiguredBackends(context).filter { backend ->
                 when (backend.provider) {
                     SyncProvider.YANDEX_DISK -> SettingsManager.isAutoSyncEnabled(context)
                     SyncProvider.KARADAV -> SettingsManager.isKaraDavAutoSyncEnabled(context)
-                    SyncProvider.GOOGLE_DRIVE -> SettingsManager.isGoogleDriveAutoSyncEnabled(context)
-                    SyncProvider.ONEDRIVE -> SettingsManager.isOneDriveAutoSyncEnabled(context)
                 }
             }
         }

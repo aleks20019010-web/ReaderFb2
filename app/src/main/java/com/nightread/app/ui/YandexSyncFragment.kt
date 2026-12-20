@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
@@ -35,11 +36,9 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.nightread.app.MainActivity
 import com.nightread.app.R
 import com.nightread.app.data.CloudProgressSyncHelper
-import com.nightread.app.data.GoogleDriveManager
 import com.nightread.app.data.KaraDavConfig
 import com.nightread.app.data.KaraDavManager
 import com.nightread.app.data.KaraDavSyncBackend
-import com.nightread.app.data.OneDriveManager
 import com.nightread.app.data.SyncBackendFactory
 import com.nightread.app.data.SyncCancellationManager
 import com.nightread.app.data.SyncErrorHandler
@@ -61,7 +60,7 @@ import java.util.Locale
 
 /**
  * Экран синхронизации книг, заметок и прогресса чтения.
- * Поддерживает Яндекс Диск, KaraDAV (WebDAV), Google Drive и Microsoft OneDrive.
+ * Поддерживает Яндекс Диск и KaraDAV (WebDAV).
  */
 class YandexSyncFragment : Fragment() {
 
@@ -74,8 +73,6 @@ class YandexSyncFragment : Fragment() {
     private lateinit var btnMenu: ImageButton
     private lateinit var btnProviderYandex: MaterialButton
     private lateinit var btnProviderKaraDav: MaterialButton
-    private lateinit var btnProviderGoogleDrive: MaterialButton
-    private lateinit var btnProviderOneDrive: MaterialButton
 
     // Yandex Disk views
     private lateinit var cardConnection: View
@@ -97,32 +94,13 @@ class YandexSyncFragment : Fragment() {
     private lateinit var btnKaraDavTest: Button
     private lateinit var btnKaraDavDisconnect: Button
 
-    // Google Drive views
-    private lateinit var cardGoogleDriveConnection: View
-    private lateinit var gDriveStatusValue: TextView
-    private lateinit var layoutGDriveStorage: LinearLayout
-    private lateinit var txtGDriveUsername: TextView
-    private lateinit var txtGDriveStorage: TextView
-    private lateinit var progressGDriveStorage: ProgressBar
-    private lateinit var btnGDriveConnect: Button
-    private lateinit var btnGDriveDisconnect: Button
-
-    // OneDrive views
-    private lateinit var cardOneDriveConnection: View
-    private lateinit var oneDriveStatusValue: TextView
-    private lateinit var layoutOneDriveStorage: LinearLayout
-    private lateinit var txtOneDriveUsername: TextView
-    private lateinit var txtOneDriveStorage: TextView
-    private lateinit var progressOneDriveStorage: ProgressBar
-    private lateinit var btnOneDriveConnect: Button
-    private lateinit var btnOneDriveDisconnect: Button
-
     // Sync controls views
     private lateinit var cardSync: View
     private lateinit var txtSyncParamsDesc: TextView
     private lateinit var txtSyncFolder: TextView
     private lateinit var btnSelectFolder: Button
     private lateinit var switchProgressAndNotesOnly: SwitchCompat
+    private lateinit var switchAutoProgressPush: SwitchCompat
     private lateinit var btnSyncNow: Button
     private lateinit var btnSyncBoth: Button
 
@@ -154,8 +132,6 @@ class YandexSyncFragment : Fragment() {
     private var activeDialog: AlertDialog? = null
     private var progressPullJob: kotlinx.coroutines.Job? = null
     private var yandexInfoJob: kotlinx.coroutines.Job? = null
-    private var gDriveInfoJob: kotlinx.coroutines.Job? = null
-    private var oneDriveInfoJob: kotlinx.coroutines.Job? = null
 
     private val authLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (!isAdded) return@registerForActivityResult
@@ -206,8 +182,6 @@ class YandexSyncFragment : Fragment() {
 
         btnProviderYandex = view.findViewById(R.id.btnProviderYandex)
         btnProviderKaraDav = view.findViewById(R.id.btnProviderKaraDav)
-        btnProviderGoogleDrive = view.findViewById(R.id.btnProviderGoogleDrive)
-        btnProviderOneDrive = view.findViewById(R.id.btnProviderOneDrive)
 
         cardConnection = view.findViewById(R.id.cardConnection)
         statusValue = view.findViewById(R.id.statusValue)
@@ -227,27 +201,10 @@ class YandexSyncFragment : Fragment() {
         btnKaraDavTest = view.findViewById(R.id.btnKaraDavTest)
         btnKaraDavDisconnect = view.findViewById(R.id.btnKaraDavDisconnect)
 
-        cardGoogleDriveConnection = view.findViewById(R.id.cardGoogleDriveConnection)
-        gDriveStatusValue = view.findViewById(R.id.gDriveStatusValue)
-        layoutGDriveStorage = view.findViewById(R.id.layoutGDriveStorage)
-        txtGDriveUsername = view.findViewById(R.id.txtGDriveUsername)
-        txtGDriveStorage = view.findViewById(R.id.txtGDriveStorage)
-        progressGDriveStorage = view.findViewById(R.id.progressGDriveStorage)
-        btnGDriveConnect = view.findViewById(R.id.btnGDriveConnect)
-        btnGDriveDisconnect = view.findViewById(R.id.btnGDriveDisconnect)
-
-        cardOneDriveConnection = view.findViewById(R.id.cardOneDriveConnection)
-        oneDriveStatusValue = view.findViewById(R.id.oneDriveStatusValue)
-        layoutOneDriveStorage = view.findViewById(R.id.layoutOneDriveStorage)
-        txtOneDriveUsername = view.findViewById(R.id.txtOneDriveUsername)
-        txtOneDriveStorage = view.findViewById(R.id.txtOneDriveStorage)
-        progressOneDriveStorage = view.findViewById(R.id.progressOneDriveStorage)
-        btnOneDriveConnect = view.findViewById(R.id.btnOneDriveConnect)
-        btnOneDriveDisconnect = view.findViewById(R.id.btnOneDriveDisconnect)
-
         cardSync = view.findViewById(R.id.cardSync)
         txtSyncParamsDesc = view.findViewById(R.id.txtSyncParamsDesc)
         switchProgressAndNotesOnly = view.findViewById(R.id.switchProgressAndNotesOnly)
+        switchAutoProgressPush = view.findViewById(R.id.switchAutoProgressPush)
         btnSyncNow = view.findViewById(R.id.btnSyncNow)
         btnSyncBoth = view.findViewById(R.id.btnSyncBoth)
         txtSyncFolder = view.findViewById(R.id.txtSyncFolder)
@@ -289,6 +246,11 @@ class YandexSyncFragment : Fragment() {
             SyncSettingsManager.setSyncProgressAndNotesOnly(requireContext(), isChecked)
         }
 
+        switchAutoProgressPush.isChecked = SyncSettingsManager.isAutoProgressPushEnabled(requireContext())
+        switchAutoProgressPush.setOnCheckedChangeListener { _, isChecked ->
+            SyncSettingsManager.setAutoProgressPushEnabled(requireContext(), isChecked)
+        }
+
         btnMenu.setOnClickListener {
             (activity as? MainActivity)?.openDrawer()
         }
@@ -301,18 +263,6 @@ class YandexSyncFragment : Fragment() {
 
         btnProviderKaraDav.setOnClickListener {
             selectedProvider = SyncProvider.KARADAV
-            SyncSettingsManager.setSelectedProvider(requireContext(), selectedProvider)
-            updateUi()
-        }
-
-        btnProviderGoogleDrive.setOnClickListener {
-            selectedProvider = SyncProvider.GOOGLE_DRIVE
-            SyncSettingsManager.setSelectedProvider(requireContext(), selectedProvider)
-            updateUi()
-        }
-
-        btnProviderOneDrive.setOnClickListener {
-            selectedProvider = SyncProvider.ONEDRIVE
             SyncSettingsManager.setSelectedProvider(requireContext(), selectedProvider)
             updateUi()
         }
@@ -342,38 +292,10 @@ class YandexSyncFragment : Fragment() {
             updateUi()
         }
 
-        btnGDriveConnect.setOnClickListener {
-            val intent = Intent(requireContext(), CloudAuthActivity::class.java).apply {
-                putExtra(CloudAuthActivity.EXTRA_PROVIDER_ID, SyncProvider.GOOGLE_DRIVE.id)
-            }
-            authLauncher.launch(intent)
-        }
-
-        btnGDriveDisconnect.setOnClickListener {
-            GoogleDriveManager.clearAuth(requireContext())
-            CustomToast.show(requireContext(), "Вы вышли из аккаунта Google Drive")
-            updateUi()
-        }
-
-        btnOneDriveConnect.setOnClickListener {
-            val intent = Intent(requireContext(), CloudAuthActivity::class.java).apply {
-                putExtra(CloudAuthActivity.EXTRA_PROVIDER_ID, SyncProvider.ONEDRIVE.id)
-            }
-            authLauncher.launch(intent)
-        }
-
-        btnOneDriveDisconnect.setOnClickListener {
-            OneDriveManager.clearAuth(requireContext())
-            CustomToast.show(requireContext(), "Вы вышли из аккаунта OneDrive")
-            updateUi()
-        }
-
         btnSelectFolder.setOnClickListener {
             when (selectedProvider) {
                 SyncProvider.KARADAV -> showKaraDavFolderDialog()
                 SyncProvider.YANDEX_DISK -> showYandexFolderSelectionDialog()
-                SyncProvider.GOOGLE_DRIVE -> showCloudFolderSelectionDialog(SyncProvider.GOOGLE_DRIVE)
-                SyncProvider.ONEDRIVE -> showCloudFolderSelectionDialog(SyncProvider.ONEDRIVE)
             }
         }
 
@@ -403,26 +325,18 @@ class YandexSyncFragment : Fragment() {
     private fun syncWorkerModeFor(provider: SyncProvider): String = when (provider) {
         SyncProvider.YANDEX_DISK -> SyncWorker.PROVIDER_YANDEX
         SyncProvider.KARADAV -> SyncWorker.PROVIDER_KARADAV
-        SyncProvider.GOOGLE_DRIVE -> SyncWorker.PROVIDER_GDRIVE
-        SyncProvider.ONEDRIVE -> SyncWorker.PROVIDER_ONEDRIVE
     }
 
     private fun isAnySyncWorkerActive(workManager: androidx.work.WorkManager): Boolean {
         val manualInfos = workManager.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
         val yandexAutoInfos = workManager.getWorkInfosForUniqueWork("YandexAutoSyncWork").get()
         val karaDavAutoInfos = workManager.getWorkInfosForUniqueWork("KaraDavAutoSyncWork").get()
-        val gDriveAutoInfos = workManager.getWorkInfosForUniqueWork("GoogleDriveAutoSyncWork").get()
-        val oneDriveAutoInfos = workManager.getWorkInfosForUniqueWork("OneDriveAutoSyncWork").get()
         return manualInfos.any {
             it.state == androidx.work.WorkInfo.State.RUNNING ||
                 it.state == androidx.work.WorkInfo.State.ENQUEUED
         } || yandexAutoInfos.any {
             it.state == androidx.work.WorkInfo.State.RUNNING
         } || karaDavAutoInfos.any {
-            it.state == androidx.work.WorkInfo.State.RUNNING
-        } || gDriveAutoInfos.any {
-            it.state == androidx.work.WorkInfo.State.RUNNING
-        } || oneDriveAutoInfos.any {
             it.state == androidx.work.WorkInfo.State.RUNNING
         }
     }
@@ -494,15 +408,11 @@ class YandexSyncFragment : Fragment() {
 
         val yandexAuthorized = YandexDiskManager.isAuthorized(ctx)
         val karaDavConfigured = KaraDavManager.isConfigured(ctx)
-        val gDriveAuthorized = GoogleDriveManager.isAuthorized(ctx)
-        val oneDriveAuthorized = OneDriveManager.isAuthorized(ctx)
 
-        updateProviderTabsUi(yandexAuthorized, karaDavConfigured, gDriveAuthorized, oneDriveAuthorized)
+        updateProviderTabsUi(yandexAuthorized, karaDavConfigured)
 
         cardConnection.visibility = View.GONE
         cardKaraDavConnection.visibility = View.GONE
-        cardGoogleDriveConnection.visibility = View.GONE
-        cardOneDriveConnection.visibility = View.GONE
 
         when (selectedProvider) {
             SyncProvider.YANDEX_DISK -> {
@@ -513,21 +423,11 @@ class YandexSyncFragment : Fragment() {
                 cardKaraDavConnection.visibility = View.VISIBLE
                 updateKaraDavCardUi(ctx, karaDavConfigured)
             }
-            SyncProvider.GOOGLE_DRIVE -> {
-                cardGoogleDriveConnection.visibility = View.VISIBLE
-                updateGoogleDriveCardUi(ctx, gDriveAuthorized)
-            }
-            SyncProvider.ONEDRIVE -> {
-                cardOneDriveConnection.visibility = View.VISIBLE
-                updateOneDriveCardUi(ctx, oneDriveAuthorized)
-            }
         }
 
         val activeConfigured = when (selectedProvider) {
             SyncProvider.YANDEX_DISK -> yandexAuthorized
             SyncProvider.KARADAV -> karaDavConfigured
-            SyncProvider.GOOGLE_DRIVE -> gDriveAuthorized
-            SyncProvider.ONEDRIVE -> oneDriveAuthorized
         }
         val isRunning = YandexSyncState.state.value.isRunning
 
@@ -541,20 +441,6 @@ class YandexSyncFragment : Fragment() {
                         btnSyncNow.text = getString(R.string.sync_btn_sync_karadav)
                     }
                 }
-                SyncProvider.GOOGLE_DRIVE -> {
-                    txtSyncParamsDesc.text = getString(R.string.sync_gdrive_params_desc)
-                    txtSyncFolder.text = getString(R.string.sync_folder_prefix, GoogleDriveManager.getSyncFolder(ctx))
-                    if (!isRunning) {
-                        btnSyncNow.text = getString(R.string.sync_btn_sync_gdrive)
-                    }
-                }
-                SyncProvider.ONEDRIVE -> {
-                    txtSyncParamsDesc.text = getString(R.string.sync_onedrive_params_desc)
-                    txtSyncFolder.text = getString(R.string.sync_folder_prefix, OneDriveManager.getSyncFolder(ctx))
-                    if (!isRunning) {
-                        btnSyncNow.text = getString(R.string.sync_btn_sync_onedrive)
-                    }
-                }
                 SyncProvider.YANDEX_DISK -> {
                     txtSyncParamsDesc.text = getString(R.string.sync_params_desc)
                     txtSyncFolder.text = getString(R.string.sync_folder_prefix, YandexDiskManager.getSyncFolder(ctx))
@@ -564,7 +450,7 @@ class YandexSyncFragment : Fragment() {
                 }
             }
 
-            val configuredCount = listOf(yandexAuthorized, karaDavConfigured, gDriveAuthorized, oneDriveAuthorized).count { it }
+            val configuredCount = listOf(yandexAuthorized, karaDavConfigured).count { it }
             btnSyncBoth.visibility = if (configuredCount >= 2 && !isRunning) {
                 View.VISIBLE
             } else {
@@ -582,9 +468,7 @@ class YandexSyncFragment : Fragment() {
 
     private fun updateProviderTabsUi(
         yandexAuthorized: Boolean,
-        karaDavConfigured: Boolean,
-        gDriveAuthorized: Boolean,
-        oneDriveAuthorized: Boolean
+        karaDavConfigured: Boolean
     ) {
         val goldColor = Color.parseColor("#E5C07B")
         val darkText = Color.parseColor("#12141A")
@@ -605,8 +489,6 @@ class YandexSyncFragment : Fragment() {
 
         styleTab(btnProviderYandex, R.string.sync_provider_yandex, yandexAuthorized, selectedProvider == SyncProvider.YANDEX_DISK)
         styleTab(btnProviderKaraDav, R.string.sync_provider_karadav, karaDavConfigured, selectedProvider == SyncProvider.KARADAV)
-        styleTab(btnProviderGoogleDrive, R.string.sync_provider_gdrive, gDriveAuthorized, selectedProvider == SyncProvider.GOOGLE_DRIVE)
-        styleTab(btnProviderOneDrive, R.string.sync_provider_onedrive, oneDriveAuthorized, selectedProvider == SyncProvider.ONEDRIVE)
     }
 
     private fun updateYandexCardUi(ctx: android.content.Context, authorized: Boolean) {
@@ -705,143 +587,11 @@ class YandexSyncFragment : Fragment() {
         }
     }
 
-    private fun updateGoogleDriveCardUi(ctx: android.content.Context, authorized: Boolean) {
-        if (authorized) {
-            gDriveStatusValue.text = getString(R.string.sync_status_connected)
-            gDriveStatusValue.setTextColor(Color.parseColor("#E5C07B"))
-            btnGDriveConnect.visibility = View.GONE
-            btnGDriveDisconnect.visibility = View.VISIBLE
-            layoutGDriveStorage.visibility = View.VISIBLE
-            txtGDriveUsername.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
-            txtGDriveStorage.visibility = View.VISIBLE
-            progressGDriveStorage.visibility = View.VISIBLE
-
-            gDriveInfoJob?.cancel()
-            gDriveInfoJob = viewLifecycleOwner.lifecycleScope.launch {
-                try {
-                    val info = GoogleDriveManager.getAccountInfo(ctx)
-                    if (!isAdded) return@launch
-                    gDriveStatusValue.text = getString(R.string.sync_status_connected)
-                    gDriveStatusValue.setTextColor(Color.parseColor("#E5C07B"))
-                    txtGDriveUsername.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
-                    val display = if (info.email.isNotBlank() && info.email != info.displayName) {
-                        "${info.displayName} (${info.email})"
-                    } else {
-                        info.displayName
-                    }
-                    txtGDriveUsername.text = getString(R.string.sync_user_prefix, display)
-                    if (info.totalBytes > 0L) {
-                        val usedStr = Formatter.formatFileSize(ctx, info.usedBytes)
-                        val totalStr = Formatter.formatFileSize(ctx, info.totalBytes)
-                        txtGDriveStorage.text = getString(R.string.sync_storage_format, usedStr, totalStr)
-                        progressGDriveStorage.progress = ((info.usedBytes.toDouble() / info.totalBytes) * 100).toInt().coerceIn(0, 100)
-                        txtGDriveStorage.visibility = View.VISIBLE
-                        progressGDriveStorage.visibility = View.VISIBLE
-                    } else {
-                        txtGDriveStorage.visibility = View.GONE
-                        progressGDriveStorage.visibility = View.GONE
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (!isAdded) return@launch
-                    if (e.message?.contains("401") == true) {
-                        GoogleDriveManager.clearAuth(ctx)
-                        CustomToast.show(ctx, "Сессия Google Drive истекла, войдите заново")
-                        updateUi()
-                        return@launch
-                    }
-                    gDriveStatusValue.text = "Нет связи"
-                    gDriveStatusValue.setTextColor(Color.parseColor("#EF5350"))
-                    txtGDriveUsername.text = "Ошибка: ${SyncErrorHandler.getUserFriendlyMessage(e)}"
-                    txtGDriveUsername.setTextColor(Color.parseColor("#EF5350"))
-                    txtGDriveStorage.visibility = View.GONE
-                    progressGDriveStorage.visibility = View.GONE
-                }
-            }
-        } else {
-            gDriveInfoJob?.cancel()
-            gDriveInfoJob = null
-            gDriveStatusValue.text = getString(R.string.sync_status_not_authorized)
-            gDriveStatusValue.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
-            btnGDriveConnect.visibility = View.VISIBLE
-            btnGDriveDisconnect.visibility = View.GONE
-            layoutGDriveStorage.visibility = View.GONE
-        }
-    }
-
-    private fun updateOneDriveCardUi(ctx: android.content.Context, authorized: Boolean) {
-        if (authorized) {
-            oneDriveStatusValue.text = getString(R.string.sync_status_connected)
-            oneDriveStatusValue.setTextColor(Color.parseColor("#E5C07B"))
-            btnOneDriveConnect.visibility = View.GONE
-            btnOneDriveDisconnect.visibility = View.VISIBLE
-            layoutOneDriveStorage.visibility = View.VISIBLE
-            txtOneDriveUsername.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
-            txtOneDriveStorage.visibility = View.VISIBLE
-            progressOneDriveStorage.visibility = View.VISIBLE
-
-            oneDriveInfoJob?.cancel()
-            oneDriveInfoJob = viewLifecycleOwner.lifecycleScope.launch {
-                try {
-                    val info = OneDriveManager.getAccountInfo(ctx)
-                    if (!isAdded) return@launch
-                    oneDriveStatusValue.text = getString(R.string.sync_status_connected)
-                    oneDriveStatusValue.setTextColor(Color.parseColor("#E5C07B"))
-                    txtOneDriveUsername.setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
-                    val display = if (info.email.isNotBlank() && info.email != info.displayName) {
-                        "${info.displayName} (${info.email})"
-                    } else {
-                        info.displayName
-                    }
-                    txtOneDriveUsername.text = getString(R.string.sync_user_prefix, display)
-                    if (info.totalBytes > 0L) {
-                        val usedStr = Formatter.formatFileSize(ctx, info.usedBytes)
-                        val totalStr = Formatter.formatFileSize(ctx, info.totalBytes)
-                        txtOneDriveStorage.text = getString(R.string.sync_storage_format, usedStr, totalStr)
-                        progressOneDriveStorage.progress = ((info.usedBytes.toDouble() / info.totalBytes) * 100).toInt().coerceIn(0, 100)
-                        txtOneDriveStorage.visibility = View.VISIBLE
-                        progressOneDriveStorage.visibility = View.VISIBLE
-                    } else {
-                        txtOneDriveStorage.visibility = View.GONE
-                        progressOneDriveStorage.visibility = View.GONE
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (!isAdded) return@launch
-                    if (e.message?.contains("401") == true) {
-                        OneDriveManager.clearAuth(ctx)
-                        CustomToast.show(ctx, "Сессия OneDrive истекла, войдите заново")
-                        updateUi()
-                        return@launch
-                    }
-                    oneDriveStatusValue.text = "Нет связи"
-                    oneDriveStatusValue.setTextColor(Color.parseColor("#EF5350"))
-                    txtOneDriveUsername.text = "Ошибка: ${SyncErrorHandler.getUserFriendlyMessage(e)}"
-                    txtOneDriveUsername.setTextColor(Color.parseColor("#EF5350"))
-                    txtOneDriveStorage.visibility = View.GONE
-                    progressOneDriveStorage.visibility = View.GONE
-                }
-            }
-        } else {
-            oneDriveInfoJob?.cancel()
-            oneDriveInfoJob = null
-            oneDriveStatusValue.text = getString(R.string.sync_status_not_authorized)
-            oneDriveStatusValue.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
-            btnOneDriveConnect.visibility = View.VISIBLE
-            btnOneDriveDisconnect.visibility = View.GONE
-            layoutOneDriveStorage.visibility = View.GONE
-        }
-    }
-
     private fun refreshLastSyncTime() {
         if (!isAdded) return
         val ctx = context ?: return
         val lastSync = when (selectedProvider) {
             SyncProvider.KARADAV -> KaraDavManager.getLastSyncTimestamp(ctx)
-            SyncProvider.GOOGLE_DRIVE -> GoogleDriveManager.getLastSyncTimestamp(ctx)
-            SyncProvider.ONEDRIVE -> OneDriveManager.getLastSyncTimestamp(ctx)
             SyncProvider.YANDEX_DISK -> YandexDiskManager.getLastSyncTimestamp(ctx)
         }
         if (lastSync > 0L) {
@@ -1108,26 +858,6 @@ class YandexSyncFragment : Fragment() {
                         return
                     }
                 }
-                SyncWorker.PROVIDER_GDRIVE -> {
-                    if (!GoogleDriveManager.isAuthorized(ctx)) {
-                        CustomToast.show(ctx, "Ошибка: Авторизуйтесь в Google Drive")
-                        return
-                    }
-                    if (!networkChecker.isConnected()) {
-                        CustomToast.show(ctx, "Отсутствует подключение к интернету")
-                        return
-                    }
-                }
-                SyncWorker.PROVIDER_ONEDRIVE -> {
-                    if (!OneDriveManager.isAuthorized(ctx)) {
-                        CustomToast.show(ctx, "Ошибка: Авторизуйтесь в OneDrive")
-                        return
-                    }
-                    if (!networkChecker.isConnected()) {
-                        CustomToast.show(ctx, "Отсутствует подключение к интернету")
-                        return
-                    }
-                }
                 SyncWorker.PROVIDER_ALL -> {
                     val configured = SyncBackendFactory.getConfiguredBackends(ctx)
                     if (configured.isEmpty()) {
@@ -1143,8 +873,6 @@ class YandexSyncFragment : Fragment() {
 
             val titleLabel = when (providerMode) {
                 SyncWorker.PROVIDER_KARADAV -> "KaraDAV"
-                SyncWorker.PROVIDER_GDRIVE -> "Google Drive"
-                SyncWorker.PROVIDER_ONEDRIVE -> "OneDrive"
                 SyncWorker.PROVIDER_ALL -> "Все облака"
                 else -> "Яндекс Диск"
             }
@@ -1206,8 +934,6 @@ class YandexSyncFragment : Fragment() {
         wm.cancelUniqueWork("YandexSyncUniqueWork")
         wm.cancelUniqueWork("YandexAutoSyncWork")
         wm.cancelUniqueWork("KaraDavAutoSyncWork")
-        wm.cancelUniqueWork("GoogleDriveAutoSyncWork")
-        wm.cancelUniqueWork("OneDriveAutoSyncWork")
         wm.cancelAllWorkByTag("YandexSyncWork")
         CustomToast.show(ctx, "Запрос на отмену отправлен")
 
@@ -1271,9 +997,8 @@ class YandexSyncFragment : Fragment() {
                     btnSelectLocalFolder.isEnabled = false
                     btnProviderYandex.isEnabled = false
                     btnProviderKaraDav.isEnabled = false
-                    btnProviderGoogleDrive.isEnabled = false
-                    btnProviderOneDrive.isEnabled = false
                     switchProgressAndNotesOnly.isEnabled = false
+                    switchAutoProgressPush.isEnabled = false
 
                     txtSyncStatus.text = state.statusText
 
@@ -1335,23 +1060,7 @@ class YandexSyncFragment : Fragment() {
                 } else {
                     if (state.finished) {
                         if (state.success) {
-                            val targetLabel = state.providerTitle.ifBlank { "облаком" }
-                            val summaryMessage = if (SyncSettingsManager.isSyncProgressAndNotesOnly(ctx) &&
-                                state.downloadedCount == 0 && state.uploadedCount == 0
-                            ) {
-                                "Синхронизация ($targetLabel) успешно выполнена!\n\nПрогресс чтения и заметки обновлены."
-                            } else {
-                                "Синхронизация ($targetLabel) успешно выполнена!\n\n" +
-                                    "Скачано новых книг: ${state.downloadedCount}\n" +
-                                    "Загружено книг: ${state.uploadedCount}"
-                            }
-                            val syncDialog = MaterialAlertDialogBuilder(ctx)
-                                .setTitle("Синхронизация завершена")
-                                .setMessage(summaryMessage)
-                                .setPositiveButton("Отлично", null)
-                                .create()
-                            syncDialog.applyStarryBackground()
-                            syncDialog.show()
+                            showSyncCompleteDialog(ctx, state)
                         } else {
                             val errorMsg = state.error ?: "Неизвестная ошибка во время синхронизации."
                             if (errorMsg != "Синхронизация отменена") {
@@ -1370,9 +1079,8 @@ class YandexSyncFragment : Fragment() {
                     btnSelectLocalFolder.isEnabled = true
                     btnProviderYandex.isEnabled = true
                     btnProviderKaraDav.isEnabled = true
-                    btnProviderGoogleDrive.isEnabled = true
-                    btnProviderOneDrive.isEnabled = true
                     switchProgressAndNotesOnly.isEnabled = true
+                    switchAutoProgressPush.isEnabled = true
                     layoutSyncProgress.visibility = View.GONE
                     updateUi()
                 }
@@ -1463,112 +1171,71 @@ class YandexSyncFragment : Fragment() {
         progressPullJob = null
         yandexInfoJob?.cancel()
         yandexInfoJob = null
-        gDriveInfoJob?.cancel()
-        gDriveInfoJob = null
-        oneDriveInfoJob?.cancel()
-        oneDriveInfoJob = null
         duplicatesDialog?.dismiss()
         duplicatesDialog = null
         activeDialog?.dismiss()
         activeDialog = null
     }
 
-    private fun showCloudFolderSelectionDialog(provider: SyncProvider) {
-        val ctx = requireContext()
-        if (!SyncNetworkChecker(ctx).isConnected()) {
-            CustomToast.show(ctx, "Отсутствует подключение к интернету")
-            return
-        }
-        val backend = SyncBackendFactory.create(ctx, provider)
-        viewLifecycleOwner.lifecycleScope.launch {
-            val pd = android.app.ProgressDialog(ctx).apply {
-                setMessage("Загрузка папок ${backend.displayName}...")
-                setCancelable(false)
-                show()
-                applyStarryBackground()
-            }
+    private fun showSyncCompleteDialog(
+        ctx: android.content.Context,
+        state: YandexSyncState
+    ) {
+        val dialogView = LayoutInflater.from(ctx).inflate(R.layout.dialog_sync_complete, null)
+        val tvProvider = dialogView.findViewById<TextView>(R.id.tvSyncCompleteProvider)
+        val tvNote = dialogView.findViewById<TextView>(R.id.tvSyncCompleteNote)
+        val layoutStats = dialogView.findViewById<View>(R.id.layoutSyncCompleteStats)
+        val tvDownloaded = dialogView.findViewById<TextView>(R.id.tvDownloadedCount)
+        val tvUploaded = dialogView.findViewById<TextView>(R.id.tvUploadedCount)
+        val btnOk = dialogView.findViewById<MaterialButton>(R.id.btnSyncCompleteOk)
 
-            var fetchError: Exception? = null
-            val folders = try {
-                withContext(Dispatchers.IO) {
-                    try {
-                        backend.listFolders(ctx, "/", throwOnError = true)
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        fetchError = e
-                        emptyList()
+        tvProvider.text = state.providerTitle.ifBlank { "Яндекс Диск" }
+
+        val progressOnlySummary = SyncSettingsManager.isSyncProgressAndNotesOnly(ctx) &&
+            state.downloadedCount == 0 && state.uploadedCount == 0
+        if (progressOnlySummary) {
+            tvNote.visibility = View.VISIBLE
+            layoutStats.visibility = View.GONE
+        } else {
+            tvNote.visibility = View.GONE
+            layoutStats.visibility = View.VISIBLE
+            tvDownloaded.text = state.downloadedCount.toString()
+            tvUploaded.text = state.uploadedCount.toString()
+        }
+
+        activeDialog?.dismiss()
+        val dialog = AlertDialog.Builder(ctx)
+            .setView(dialogView)
+            .setCancelable(true)
+            .create()
+
+        btnOk.setOnClickListener { dialog.dismiss() }
+
+        dialog.window?.let { window ->
+            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            window.setDimAmount(0.50f)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                    window.attributes = window.attributes.apply {
+                        blurBehindRadius = 24
                     }
                 }
-            } finally {
-                if (pd.isShowing) {
-                    runCatching { pd.dismiss() }
-                }
             }
-            if (!isAdded) return@launch
+        }
 
-            if (fetchError != null) {
-                CustomToast.show(ctx, SyncErrorHandler.getUserFriendlyMessage(fetchError!!))
-                if (fetchError?.message?.contains("401") == true) {
-                    if (provider == SyncProvider.GOOGLE_DRIVE) GoogleDriveManager.clearAuth(ctx)
-                    if (provider == SyncProvider.ONEDRIVE) OneDriveManager.clearAuth(ctx)
-                    updateUi()
-                }
-                return@launch
+        dialog.setOnDismissListener {
+            if (activeDialog === dialog) {
+                activeDialog = null
             }
-
-            val paths = folders.map { it.path }.toMutableList()
-            if (!paths.contains("/Books")) paths.add(0, "/Books")
-            if (!paths.contains("/")) paths.add(0, "/")
-
-            activeDialog?.dismiss()
-            val d = MaterialAlertDialogBuilder(ctx)
-                .setTitle("Папка в ${backend.displayName}")
-                .setItems(paths.toTypedArray()) { _, which ->
-                    backend.setSyncFolder(ctx, paths[which])
-                    updateUi()
-                }
-                .setNeutralButton("Указать путь вручную") { _, _ ->
-                    showManualCloudFolderInputDialog(provider)
-                }
-                .setNegativeButton("Отмена", null)
-                .create()
-            d.applyStarryBackground()
-            d.show()
-            activeDialog = d
         }
-    }
 
-    private fun showManualCloudFolderInputDialog(provider: SyncProvider) {
-        val ctx = requireContext()
-        val backend = SyncBackendFactory.create(ctx, provider)
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        val input = EditText(ctx).apply {
-            setText(backend.getSyncFolder(ctx))
-            hint = "/Books"
-            setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
-            setHintTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
-            setSingleLine(true)
-        }
-        val wrapper = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, pad / 2)
-            addView(input)
-        }
-        activeDialog?.dismiss()
-        val d = MaterialAlertDialogBuilder(ctx)
-            .setTitle("Путь к папке в ${backend.displayName}")
-            .setView(wrapper)
-            .setPositiveButton("Сохранить") { _, _ ->
-                val raw = input.text.toString().trim().ifEmpty { "/Books" }
-                backend.setSyncFolder(ctx, raw)
-                updateUi()
-            }
-            .setNegativeButton("Отмена", null)
-            .create()
-        d.applyStarryBackground()
-        d.show()
-        activeDialog = d
+        dialog.show()
+        dialog.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        activeDialog = dialog
     }
 
     private fun showYandexFolderSelectionDialog() {

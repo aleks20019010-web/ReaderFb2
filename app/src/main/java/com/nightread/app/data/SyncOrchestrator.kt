@@ -78,8 +78,6 @@ class SyncOrchestrator(
                 SyncErrorHandler.logError("SyncOrchestrator Config", Exception("$providerLabel is not configured"), false)
                 val errMsg = when (backend.provider) {
                     SyncProvider.KARADAV -> "KaraDAV не настроен: укажите адрес сервера"
-                    SyncProvider.GOOGLE_DRIVE -> "Google Drive не авторизован: выполните вход"
-                    SyncProvider.ONEDRIVE -> "OneDrive не авторизован: выполните вход"
                     SyncProvider.YANDEX_DISK -> "Ошибка авторизации Яндекс Диска: отсутствует токен"
                 }
                 throw Exception(errMsg)

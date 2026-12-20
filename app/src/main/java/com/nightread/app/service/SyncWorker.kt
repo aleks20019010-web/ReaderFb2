@@ -24,8 +24,6 @@ class SyncWorker(
         const val KEY_SYNC_PROVIDER = "SYNC_PROVIDER"
         const val PROVIDER_YANDEX = "YANDEX_DISK"
         const val PROVIDER_KARADAV = "KARADAV"
-        const val PROVIDER_GDRIVE = "GOOGLE_DRIVE"
-        const val PROVIDER_ONEDRIVE = "ONEDRIVE"
         const val PROVIDER_ALL = "ALL"
         private const val TAG = "SYNC_WORKER"
     }
@@ -51,8 +49,6 @@ class SyncWorker(
         return when (mode) {
             PROVIDER_YANDEX -> listOf(YandexSyncBackend(context)).filter { it.isConfigured(context) }
             PROVIDER_KARADAV -> listOf(KaraDavSyncBackend(context)).filter { it.isConfigured(context) }
-            PROVIDER_GDRIVE -> listOf(GoogleDriveSyncBackend(context)).filter { it.isConfigured(context) }
-            PROVIDER_ONEDRIVE -> listOf(OneDriveSyncBackend(context)).filter { it.isConfigured(context) }
             else -> SyncBackendFactory.getConfiguredBackends(context)
         }
     }
@@ -93,8 +89,6 @@ class SyncWorker(
             val err = when (providerMode) {
                 PROVIDER_KARADAV -> "Ошибка: Настройте подключение к KaraDAV"
                 PROVIDER_YANDEX -> "Ошибка: Авторизуйтесь на Яндекс Диске"
-                PROVIDER_GDRIVE -> "Ошибка: Авторизуйтесь в Google Drive"
-                PROVIDER_ONEDRIVE -> "Ошибка: Авторизуйтесь в OneDrive"
                 else -> "Нет настроенных источников синхронизации"
             }
             Log.e(TAG, "SyncWorker: $err")

@@ -383,6 +383,14 @@ class MainActivity : BaseActivity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        super.onStop()
+        com.nightread.app.service.ProgressSyncWorker.schedulePendingSync(
+            context = applicationContext,
+            delaySeconds = 3L
+        )
+    }
+
     fun openLibraryFragment(filterType: String = "all") {
         val fragment = com.nightread.app.ui.LibraryFragment().apply {
             arguments = android.os.Bundle().apply {
