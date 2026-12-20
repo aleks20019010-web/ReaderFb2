@@ -266,13 +266,19 @@ class SyncReportDialog(
         buttonsLayout.addView(btnStart)
         rootLayout.addView(buttonsLayout)
 
-        dialog = AlertDialog.Builder(context)
+        dialog = AlertDialog.Builder(context, R.style.SettingsDialogStyle)
             .setView(rootLayout)
             .setCancelable(true)
             .create()
 
+        dialog?.setOnShowListener {
+            dialog?.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.parseColor("#12141A")))
+            dialog?.applyStarryBackground()
+            dialog?.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setTextColor(android.graphics.Color.parseColor("#E5C07B"))
+            dialog?.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.setTextColor(android.graphics.Color.parseColor("#9BA1AE"))
+        }
+
         dialog?.show()
-        dialog?.applyStarryBackground()
         dialog?.window?.apply {
             setLayout(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,

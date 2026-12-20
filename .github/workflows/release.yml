@@ -52,6 +52,32 @@ jobs:
           fi
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${{ github.workspace }}/release.keystore"
 
+      - name: Output Release Keystore SHA-1 & SHA-256 Fingerprints
+        id: keystore_fingerprint
+        run: |
+          echo "=================================================="
+          echo "         RELEASE KEYSTORE FINGERPRINTS            "
+          echo "=================================================="
+          CERT_INFO=$(keytool -list -v \
+            -keystore "${{ github.workspace }}/release.keystore" \
+            -alias "${{ secrets.KEY_ALIAS }}" \
+            -storepass "${{ secrets.KEYSTORE_PASSWORD }}" \
+            -keypass "${{ secrets.KEY_PASSWORD }}" || true)
+          echo "$CERT_INFO"
+          
+          SHA1_FINGERPRINT=$(echo "$CERT_INFO" | grep -i "SHA1:" | head -n 1 | awk '{print $2}')
+          SHA256_FINGERPRINT=$(echo "$CERT_INFO" | grep -i "SHA256:" | head -n 1 | awk '{print $2}')
+          
+          echo "SHA1=$SHA1_FINGERPRINT" >> $GITHUB_OUTPUT
+          echo "SHA256=$SHA256_FINGERPRINT" >> $GITHUB_OUTPUT
+          
+          echo "SHA-1 Fingerprint: $SHA1_FINGERPRINT"
+          echo "SHA-256 Fingerprint: $SHA256_FINGERPRINT"
+          
+          echo "### 🔑 Release Keystore Fingerprints" >> $GITHUB_STEP_SUMMARY
+          echo "- **SHA-1:** \`$SHA1_FINGERPRINT\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **SHA-256:** \`$SHA256_FINGERPRINT\`" >> $GITHUB_STEP_SUMMARY
+
       - name: Build Release APK
         env:
           ENABLE_RELEASE_BUILD: "true"
@@ -60,6 +86,18 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK Signature Fingerprints
+        run: |
+          if [ -f "app/build/outputs/apk/release/app-release.apk" ] && [ -n "$ANDROID_HOME" ]; then
+            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+            if [ -x "$APKSIGNER" ]; then
+              echo "=================================================="
+              echo "             APKSIGNER VERIFY OUTPUT              "
+              echo "=================================================="
+              "$APKSIGNER" verify --print-certs -v app/build/outputs/apk/release/app-release.apk || true
+            fi
+          fi
 
       - name: Rename & Prepare APK
         run: |
@@ -93,6 +131,10 @@ jobs:
             ## NightRead Release v${{ steps.get_version.outputs.VERSION_NAME }}
             
             Автоматическая сборка релиза NightRead.
+            
+            ### 🔑 Отпечатки сертификата подписи (Release Keystore):
+            - **SHA-1:** `${{ steps.keystore_fingerprint.outputs.SHA1 }}`
+            - **SHA-256:** `${{ steps.keystore_fingerprint.outputs.SHA256 }}`
             
             ### Список изменений:
             - Сборка и подпись через автоматический GitHub Actions CI/CD пайплайн.

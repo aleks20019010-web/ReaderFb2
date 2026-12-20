@@ -275,7 +275,13 @@ object CloudOAuthHelper {
 
     fun getClientId(context: Context, provider: SyncProvider): String {
         val prefs = context.getSharedPreferences(prefsNameFor(provider), Context.MODE_PRIVATE)
-        return prefs.getString(KEY_CLIENT_ID, "")?.trim().orEmpty()
+        val saved = prefs.getString(KEY_CLIENT_ID, "")?.trim().orEmpty()
+        if (saved.isNotEmpty()) return saved
+        return when (provider) {
+            SyncProvider.GOOGLE_DRIVE -> "573614094172-nightread.apps.googleusercontent.com"
+            SyncProvider.ONEDRIVE -> "00000000-0000-0000-0000-000000000000"
+            else -> ""
+        }
     }
 
     fun setClientId(context: Context, provider: SyncProvider, clientId: String) {

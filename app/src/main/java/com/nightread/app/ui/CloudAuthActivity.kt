@@ -178,6 +178,14 @@ class CloudAuthActivity : BaseActivity() {
             setTextColor(goldColor)
         }.also { container.addView(it) }
 
+        val editTextBg = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = 10f * density
+            setColor(Color.parseColor("#1C2029"))
+            setStroke((1 * density).toInt(), Color.parseColor("#282D38"))
+        }
+        val innerPad = (12 * density).toInt()
+
         val etClientId = EditText(this).apply {
             setText(CloudOAuthHelper.getClientId(this@CloudAuthActivity, provider))
             hint = if (provider == SyncProvider.GOOGLE_DRIVE) {
@@ -189,6 +197,16 @@ class CloudAuthActivity : BaseActivity() {
             setHintTextColor(textSecondary)
             setSingleLine(true)
             textSize = 14f
+            background = editTextBg
+            setPadding(innerPad, innerPad, innerPad, innerPad)
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = smallGap
+                bottomMargin = smallGap
+            }
+            layoutParams = params
         }.also { container.addView(it) }
 
         TextView(this).apply {
@@ -205,9 +223,18 @@ class CloudAuthActivity : BaseActivity() {
             setTextColor(textPrimary)
             setHintTextColor(textSecondary)
             textSize = 13f
+            background = editTextBg
+            setPadding(innerPad, innerPad, innerPad, innerPad)
+            val params = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = smallGap
+            }
+            layoutParams = params
         }.also { container.addView(it) }
 
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = MaterialAlertDialogBuilder(this, R.style.SettingsDialogStyle)
             .setTitle("Вход в ${providerDisplayName(provider)}")
             .setView(container)
             .setPositiveButton("Войти через браузер", null)
@@ -223,6 +250,12 @@ class CloudAuthActivity : BaseActivity() {
             .create()
 
         dialog.setOnShowListener {
+            dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.parseColor("#12141A")))
+            dialog.applyStarryBackground()
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.setTextColor(goldColor)
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL)?.setTextColor(goldColor)
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setTextColor(textSecondary)
+
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val clientId = etClientId.text.toString().trim()
                 if (clientId.isBlank()) {
@@ -266,7 +299,6 @@ class CloudAuthActivity : BaseActivity() {
             }
         }
 
-        dialog.applyStarryBackground()
         dialog.show()
     }
 

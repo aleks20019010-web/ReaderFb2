@@ -22,9 +22,9 @@ data class DiskInfoResponse(
 
 @JsonClass(generateAdapter = true)
 data class ResourceResponse(
-    @Json(name = "type") val type: String,
-    @Json(name = "name") val name: String,
-    @Json(name = "path") val path: String,
+    @Json(name = "type") val type: String? = null,
+    @Json(name = "name") val name: String? = null,
+    @Json(name = "path") val path: String? = null,
     @Json(name = "size") val size: Long? = null,
     @Json(name = "modified") val modified: String? = null,
     @Json(name = "_embedded") val embedded: EmbeddedResources? = null,
@@ -33,7 +33,7 @@ data class ResourceResponse(
 
 @JsonClass(generateAdapter = true)
 data class EmbeddedResources(
-    @Json(name = "items") val items: List<ResourceItem>,
+    @Json(name = "items") val items: List<ResourceItem> = emptyList(),
     @Json(name = "limit") val limit: Int? = null,
     @Json(name = "offset") val offset: Int? = null,
     @Json(name = "total") val total: Int? = null,
@@ -42,9 +42,9 @@ data class EmbeddedResources(
 
 @JsonClass(generateAdapter = true)
 data class ResourceItem(
-    @Json(name = "name") val name: String,
-    @Json(name = "type") val type: String, // "dir" or "file"
-    @Json(name = "path") val path: String,
+    @Json(name = "name") val name: String = "",
+    @Json(name = "type") val type: String = "file", // "dir" or "file"
+    @Json(name = "path") val path: String = "",
     @Json(name = "size") val size: Long? = null,
     @Json(name = "md5") val md5: String? = null,
     @Json(name = "sha1") val sha1: String? = null,

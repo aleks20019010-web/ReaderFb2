@@ -47,11 +47,12 @@ jobs:
       run: |
         VERSION_NAME=$(grep "versionName =" app/build.gradle.kts | head -n 1 | sed 's/.*"\(.*\)".*/\1/')
         echo "VERSION_NAME=$VERSION_NAME" >> $GITHUB_OUTPUT
-    - name: Get SHA-256 from debug.keystore
+    - name: Get SHA-1 and SHA-256 from debug.keystore
       run: |
+        echo "=== Debug Keystore Fingerprints ==="
         keytool -list -v -keystore ~/.android/debug.keystore \
           -alias androiddebugkey -storepass android -keypass android \
-          | grep "SHA256"
+          | grep -E "SHA1:|SHA256:|Certificate fingerprints" || true
     - name: Rename Debug APK
       run: |
         VERSION_NAME="${{ steps.get_version.outputs.VERSION_NAME }}"

@@ -183,9 +183,9 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
             val clean = normalizePath(remotePath)
             val meta = YandexDiskManager.api.getResource("OAuth $token", clean, limit = 1)
             ResourceItem(
-                name = meta.name,
-                type = meta.type,
-                path = meta.path,
+                name = meta.name ?: java.io.File(clean).name,
+                type = meta.type ?: "file",
+                path = meta.path ?: clean,
                 size = meta.size,
                 modified = meta.modified
             )
