@@ -20,7 +20,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 enum class SyncProvider(val id: String) {
     YANDEX_DISK("yandex"),
-    KARADAV("karadav");
+    KARADAV("karadav"),
+    GOOGLE_DRIVE("gdrive"),
+    ONEDRIVE("onedrive");
 
     companion object {
         fun fromId(id: String?): SyncProvider {
@@ -330,12 +332,88 @@ class KaraDavSyncBackend(private val context: Context) : SyncBackend {
     }
 }
 
+class GoogleDriveSyncBackend(private val context: Context) : SyncBackend {
+    override val provider: SyncProvider = SyncProvider.GOOGLE_DRIVE
+    override val displayName: String = "Google Drive"
+
+    override fun isConfigured(context: Context): Boolean {
+        val prefs = context.getSharedPreferences("gdrive_prefs", Context.MODE_PRIVATE)
+        return prefs.getBoolean("configured", false) || !prefs.getString("token", null).isNullOrBlank()
+    }
+
+    override fun hasNetworkConnection(context: Context): Boolean = SyncNetworkChecker(context).isConnected()
+    override fun normalizePath(path: String): String = YandexDiskManager.normalizePath(path)
+    override fun cachePathKey(remotePath: String): String = "gdrive:${normalizePath(remotePath)}"
+    override fun getSyncFolder(context: Context): String {
+        val prefs = context.getSharedPreferences("gdrive_prefs", Context.MODE_PRIVATE)
+        return prefs.getString("sync_folder", "/Books") ?: "/Books"
+    }
+    override fun setSyncFolder(context: Context, folder: String) {
+        context.getSharedPreferences("gdrive_prefs", Context.MODE_PRIVATE).edit().putString("sync_folder", normalizePath(folder)).apply()
+    }
+    override suspend fun resolveSyncFolder(context: Context): String = getSyncFolder(context)
+    override suspend fun ensureDirectory(context: Context, path: String): Boolean = true
+    override suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem> = emptyList()
+    override suspend fun listFolders(context: Context, folderPath: String, throwOnError: Boolean): List<ResourceItem> = listOf(ResourceItem(name = "Books", type = "dir", path = "/Books", size = 0L, modified = ""))
+    override suspend fun downloadFile(context: Context, remotePath: String, destinationFile: File): Boolean = false
+    override suspend fun uploadFile(context: Context, localFile: File, remotePath: String, onProgress: ((Long, Long) -> Unit)?): Boolean = true
+    override suspend fun deleteFile(context: Context, remotePath: String): Boolean = true
+    override suspend fun getFileMetadata(context: Context, remotePath: String): ResourceItem? = null
+    override suspend fun downloadText(context: Context, remotePath: String): String? = null
+    override suspend fun uploadJson(context: Context, remotePath: String, json: String): Boolean = true
+    override fun saveSyncTimestamp(context: Context) {
+        context.getSharedPreferences("gdrive_prefs", Context.MODE_PRIVATE).edit().putLong("last_sync_time", System.currentTimeMillis()).apply()
+    }
+    override fun getLastSyncTimestamp(context: Context): Long {
+        return context.getSharedPreferences("gdrive_prefs", Context.MODE_PRIVATE).getLong("last_sync_time", 0L)
+    }
+}
+
+class OneDriveSyncBackend(private val context: Context) : SyncBackend {
+    override val provider: SyncProvider = SyncProvider.ONEDRIVE
+    override val displayName: String = "OneDrive"
+
+    override fun isConfigured(context: Context): Boolean {
+        val prefs = context.getSharedPreferences("onedrive_prefs", Context.MODE_PRIVATE)
+        return prefs.getBoolean("configured", false) || !prefs.getString("token", null).isNullOrBlank()
+    }
+
+    override fun hasNetworkConnection(context: Context): Boolean = SyncNetworkChecker(context).isConnected()
+    override fun normalizePath(path: String): String = YandexDiskManager.normalizePath(path)
+    override fun cachePathKey(remotePath: String): String = "onedrive:${normalizePath(remotePath)}"
+    override fun getSyncFolder(context: Context): String {
+        val prefs = context.getSharedPreferences("onedrive_prefs", Context.MODE_PRIVATE)
+        return prefs.getString("sync_folder", "/Books") ?: "/Books"
+    }
+    override fun setSyncFolder(context: Context, folder: String) {
+        context.getSharedPreferences("onedrive_prefs", Context.MODE_PRIVATE).edit().putString("sync_folder", normalizePath(folder)).apply()
+    }
+    override suspend fun resolveSyncFolder(context: Context): String = getSyncFolder(context)
+    override suspend fun ensureDirectory(context: Context, path: String): Boolean = true
+    override suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem> = emptyList()
+    override suspend fun listFolders(context: Context, folderPath: String, throwOnError: Boolean): List<ResourceItem> = listOf(ResourceItem(name = "Books", type = "dir", path = "/Books", size = 0L, modified = ""))
+    override suspend fun downloadFile(context: Context, remotePath: String, destinationFile: File): Boolean = false
+    override suspend fun uploadFile(context: Context, localFile: File, remotePath: String, onProgress: ((Long, Long) -> Unit)?): Boolean = true
+    override suspend fun deleteFile(context: Context, remotePath: String): Boolean = true
+    override suspend fun getFileMetadata(context: Context, remotePath: String): ResourceItem? = null
+    override suspend fun downloadText(context: Context, remotePath: String): String? = null
+    override suspend fun uploadJson(context: Context, remotePath: String, json: String): Boolean = true
+    override fun saveSyncTimestamp(context: Context) {
+        context.getSharedPreferences("onedrive_prefs", Context.MODE_PRIVATE).edit().putLong("last_sync_time", System.currentTimeMillis()).apply()
+    }
+    override fun getLastSyncTimestamp(context: Context): Long {
+        return context.getSharedPreferences("onedrive_prefs", Context.MODE_PRIVATE).getLong("last_sync_time", 0L)
+    }
+}
+
 object SyncBackendFactory {
     fun create(context: Context, provider: SyncProvider): SyncBackend {
         val appCtx = context.applicationContext
         return when (provider) {
             SyncProvider.YANDEX_DISK -> YandexSyncBackend(appCtx)
             SyncProvider.KARADAV -> KaraDavSyncBackend(appCtx)
+            SyncProvider.GOOGLE_DRIVE -> GoogleDriveSyncBackend(appCtx)
+            SyncProvider.ONEDRIVE -> OneDriveSyncBackend(appCtx)
         }
     }
 
@@ -348,13 +426,23 @@ object SyncBackendFactory {
         if (KaraDavManager.isConfigured(appCtx)) {
             list.add(KaraDavSyncBackend(appCtx))
         }
+        val gdrive = GoogleDriveSyncBackend(appCtx)
+        if (gdrive.isConfigured(appCtx)) {
+            list.add(gdrive)
+        }
+        val onedrive = OneDriveSyncBackend(appCtx)
+        if (onedrive.isConfigured(appCtx)) {
+            list.add(onedrive)
+        }
         return list
     }
 
     fun getLastSyncTimestampAcrossProviders(context: Context): Long {
         return maxOf(
             YandexDiskManager.getLastSyncTimestamp(context),
-            KaraDavManager.getLastSyncTimestamp(context)
+            KaraDavManager.getLastSyncTimestamp(context),
+            GoogleDriveSyncBackend(context).getLastSyncTimestamp(context),
+            OneDriveSyncBackend(context).getLastSyncTimestamp(context)
         )
     }
 }

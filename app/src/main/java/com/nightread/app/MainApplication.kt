@@ -111,6 +111,13 @@ class MainApplication : Application(), ImageLoaderFactory, androidx.work.Configu
             com.nightread.app.service.AutoDiscoveryWorker.scheduleContentTriggered(this)
         }
 
+        // Ensure scheduled auto-sync alarms/workers are active on app startup
+        runCatching {
+            if (SettingsManager.isAutoSyncEnabled(this) || SettingsManager.isKaraDavAutoSyncEnabled(this)) {
+                com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(this, forceReplace = false)
+            }
+        }
+
         // Apply theme immediately on startup
         ThemeManager.applyTheme(this)
     }

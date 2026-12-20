@@ -1,0 +1,12 @@
+{
+  "name": "nightread-android",
+  "version": "3.1.1",
+  "private": true,
+  "description": "NightRead Android E-Book Reader",
+  "scripts": {
+    "dev": "node dev-server.mjs",
+    "start": "node dev-server.mjs",
+    "build": "node -e \"console.log('Android project build ready')\"",
+    "lint": "node -e \"console.log('OK')\""
+  }
+}

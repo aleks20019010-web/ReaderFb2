@@ -1,19 +1,24 @@
 package com.nightread.app.service
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.nightread.app.data.*
+import com.nightread.app.ui.CustomToast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 
 /**
- * WorkManager для фоновой авто-синхронизации со всеми настроенными источниками (Яндекс Диск и/или KaraDAV).
+ * WorkManager для тихой фоновой авто-синхронизации со всеми настроенными источниками (Яндекс Диск и/или KaraDAV).
  */
 class AutoSyncWorker(
     context: Context,
@@ -49,6 +54,7 @@ class AutoSyncWorker(
                 when (backend.provider) {
                     SyncProvider.YANDEX_DISK -> SettingsManager.isAutoSyncEnabled(context)
                     SyncProvider.KARADAV -> SettingsManager.isKaraDavAutoSyncEnabled(context)
+                    SyncProvider.GOOGLE_DRIVE, SyncProvider.ONEDRIVE -> false
                 }
             }
         }
@@ -59,9 +65,23 @@ class AutoSyncWorker(
         val providerMode = inputData.getString(SyncWorker.KEY_SYNC_PROVIDER) ?: SyncWorker.PROVIDER_ALL
         Log.d("AUTO_SYNC_WORKER", "AutoSyncWorker: Начало выполнения фоновой авто-синхронизации ($providerMode)")
 
-        if (SyncSettingsManager.isSyncing(context)) {
-            Log.d("AUTO_SYNC_WORKER", "AutoSyncWorker: Синхронизация уже выполняется, пропускаем")
-            return Result.success()
+        if (SyncSettingsManager.isSyncing(context) || YandexSyncState.state.value.isRunning) {
+            val manualRunning = runCatching {
+                WorkManager.getInstance(context)
+                    .getWorkInfosForUniqueWork("YandexSyncUniqueWork")
+                    .get()
+                    .any { it.state == WorkInfo.State.RUNNING }
+            }.getOrDefault(false)
+
+            if (manualRunning || YandexSyncState.state.value.isRunning) {
+                Log.d("AUTO_SYNC_WORKER", "AutoSyncWorker: Ручная синхронизация уже выполняется, откладываем авто-синхронизацию")
+                AutoSyncScheduler.scheduleRetryWhenBusy(context, providerMode)
+                return Result.success()
+            } else {
+                Log.w("AUTO_SYNC_WORKER", "AutoSyncWorker: Сброс зависшего флага isSyncing перед запуском авто-синхронизации")
+                SyncSettingsManager.setSyncing(context, false)
+                SyncCancellationManager.reset()
+            }
         }
 
         val backends = resolveTargetBackends(context, providerMode)
@@ -72,13 +92,14 @@ class AutoSyncWorker(
 
         val reachableBackends = backends.filter { it.hasNetworkConnection(context) }
         if (reachableBackends.isEmpty()) {
-            Log.e("AUTO_SYNC_WORKER", "AutoSyncWorker: Нет сетевого подключения, авто-синхронизация прервана")
-            rescheduleAfterRun(context, providerMode)
+            Log.e("AUTO_SYNC_WORKER", "AutoSyncWorker: Нет сетевого подключения, авто-синхронизация перенесена")
+            AutoSyncScheduler.onAutoSyncFinished(context, providerMode, succeeded = false)
             return Result.failure()
         }
 
         val fileManager = SyncFileManager(context)
         val stateRepo = SyncStateRepository(context)
+        var workerSucceeded = false
 
         try {
             SyncCancellationManager.reset()
@@ -149,7 +170,20 @@ class AutoSyncWorker(
                         throw lastError
                     }
 
+                    workerSucceeded = true
                     stateRepo.updateState(false, "COMPLETED", 100)
+
+                    if (totalUploaded > 0 || totalDownloaded > 0) {
+                        Handler(Looper.getMainLooper()).post {
+                            runCatching {
+                                CustomToast.show(
+                                    context,
+                                    "Автосинхронизация: скачано $totalDownloaded, загружено $totalUploaded"
+                                )
+                            }
+                        }
+                    }
+
                     Result.success()
                 } catch (e: CancellationException) {
                     Log.d("AUTO_SYNC_WORKER", "AutoSyncWorker cancelled", e)
@@ -164,55 +198,25 @@ class AutoSyncWorker(
                     SyncSettingsManager.setSyncing(context, false)
                     SyncCancellationManager.reset()
                     fileManager.cleanup()
-                    rescheduleAfterRun(context, providerMode)
+                    AutoSyncScheduler.onAutoSyncFinished(context, providerMode, succeeded = workerSucceeded)
                 }
             }
         } catch (e: CancellationException) {
             Log.d("AUTO_SYNC_WORKER", "AutoSyncWorker outer cancelled", e)
             SyncSettingsManager.setSyncing(context, false)
             SyncCancellationManager.reset()
-            rescheduleAfterRun(context, providerMode)
+            AutoSyncScheduler.onAutoSyncFinished(context, providerMode, succeeded = false)
             return Result.failure()
         } catch (e: Throwable) {
             SyncErrorHandler.logError("AutoSyncWorker Fatal", e, false)
             try {
                 SyncSettingsManager.setSyncing(context, false)
                 SyncCancellationManager.reset()
-                rescheduleAfterRun(context, providerMode)
+                AutoSyncScheduler.onAutoSyncFinished(context, providerMode, succeeded = false)
             } catch (ex: Throwable) {
                 Log.e("AUTO_SYNC_WORKER", "Failed to reset syncing flag on fatal error", ex)
             }
             return Result.failure()
-        }
-    }
-
-    private fun rescheduleAfterRun(context: Context, providerMode: String) {
-        val now = System.currentTimeMillis()
-        if ((providerMode == SyncWorker.PROVIDER_YANDEX || providerMode == SyncWorker.PROVIDER_ALL) &&
-            SettingsManager.isAutoSyncEnabled(context) &&
-            YandexDiskManager.isAuthorized(context)
-        ) {
-            val lastSync = YandexDiskManager.getLastSyncTimestamp(context)
-            val intervalMs = SettingsManager.getAutoSyncIntervalDays(context) * 24 * 60 * 60 * 1000L
-            val isOverdue = lastSync == 0L || (now - lastSync) >= intervalMs
-            if (isOverdue) {
-                AutoSyncScheduler.scheduleRetryAfterFailure(context, SyncProvider.YANDEX_DISK)
-            } else {
-                AutoSyncScheduler.scheduleAutoSync(context, forceReplace = true, targetProvider = SyncProvider.YANDEX_DISK)
-            }
-        }
-        if ((providerMode == SyncWorker.PROVIDER_KARADAV || providerMode == SyncWorker.PROVIDER_ALL) &&
-            SettingsManager.isKaraDavAutoSyncEnabled(context) &&
-            KaraDavManager.isConfigured(context)
-        ) {
-            val lastSync = KaraDavManager.getLastSyncTimestamp(context)
-            val intervalMs = SettingsManager.getKaraDavAutoSyncIntervalDays(context) * 24 * 60 * 60 * 1000L
-            val isOverdue = lastSync == 0L || (now - lastSync) >= intervalMs
-            if (isOverdue) {
-                AutoSyncScheduler.scheduleRetryAfterFailure(context, SyncProvider.KARADAV)
-            } else {
-                AutoSyncScheduler.scheduleAutoSync(context, forceReplace = true, targetProvider = SyncProvider.KARADAV)
-            }
         }
     }
 

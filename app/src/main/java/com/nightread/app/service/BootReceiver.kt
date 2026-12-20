@@ -7,12 +7,25 @@ import com.nightread.app.data.SettingsManager
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+        val action = intent.action
+        if (action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == "android.intent.action.QUICKBOOT_POWERON" ||
+            action == "com.htc.intent.action.QUICKBOOT_POWERON" ||
+            action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED
+        ) {
             if (SettingsManager.isAutoSyncEnabled(context) || SettingsManager.isKaraDavAutoSyncEnabled(context)) {
                 AutoSyncScheduler.scheduleAutoSync(context, forceReplace = false)
             }
-            AutoDiscoveryWorker.schedule(context)
-            AutoDiscoveryWorker.scheduleContentTriggered(context)
+            if (action == Intent.ACTION_BOOT_COMPLETED ||
+                action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+                action == "android.intent.action.QUICKBOOT_POWERON" ||
+                action == "com.htc.intent.action.QUICKBOOT_POWERON"
+            ) {
+                AutoDiscoveryWorker.schedule(context)
+                AutoDiscoveryWorker.scheduleContentTriggered(context)
+            }
         }
     }
 }

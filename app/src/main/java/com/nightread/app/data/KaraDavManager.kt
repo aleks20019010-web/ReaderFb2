@@ -219,15 +219,6 @@ object KaraDavManager {
     fun saveSyncTimestamp(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putLong(KEY_LAST_SYNC_TIME, System.currentTimeMillis()).apply()
-        try {
-            com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
-                context = context,
-                forceReplace = true,
-                targetProvider = SyncProvider.KARADAV
-            )
-        } catch (e: Exception) {
-            Log.e(TAG, "Error rescheduling auto sync", e)
-        }
     }
 
     fun getLastSyncTimestamp(context: Context): Long {

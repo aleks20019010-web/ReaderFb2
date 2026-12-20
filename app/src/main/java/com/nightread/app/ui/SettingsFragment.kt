@@ -156,7 +156,25 @@ class SettingsFragment : Fragment() {
         switchAutoSync.isChecked = SettingsManager.isAutoSyncEnabled(ctx)
         switchAutoSync.setOnCheckedChangeListener { _, isChecked ->
             SettingsManager.setAutoSyncEnabled(ctx, isChecked)
-            com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(ctx)
+            com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
+                context = ctx,
+                forceReplace = true,
+                targetProvider = com.nightread.app.data.SyncProvider.YANDEX_DISK,
+                resetFromUserChange = true
+            )
+            if (isChecked) {
+                if (!com.nightread.app.data.YandexDiskManager.isAuthorized(ctx)) {
+                    CustomToast.show(ctx, "Автосинхронизация включена. Подключите Яндекс Диск в разделе Синхронизация")
+                } else {
+                    val summary = com.nightread.app.service.AutoSyncScheduler.formatNextSyncSummary(
+                        ctx,
+                        com.nightread.app.data.SyncProvider.YANDEX_DISK
+                    )
+                    if (summary != null) {
+                        CustomToast.show(ctx, "Яндекс Диск: следующая синхронизация $summary")
+                    }
+                }
+            }
         }
 
         val lang = SettingsManager.getLanguage(ctx)
@@ -173,7 +191,7 @@ class SettingsFragment : Fragment() {
 
         val currentPeriodDays = SettingsManager.getAutoSyncIntervalDays(ctx)
         val selectionIndex = periodValues.indexOf(currentPeriodDays).coerceAtLeast(0)
-        spinnerPeriod.setSelection(selectionIndex)
+        spinnerPeriod.setSelection(selectionIndex, false)
 
         spinnerPeriod.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
@@ -181,7 +199,12 @@ class SettingsFragment : Fragment() {
                 if (SettingsManager.getAutoSyncIntervalDays(ctx) != selectedDays) {
                     SettingsManager.setAutoSyncIntervalDays(ctx, selectedDays)
                     if (SettingsManager.isAutoSyncEnabled(ctx)) {
-                        com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(ctx)
+                        com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
+                            context = ctx,
+                            forceReplace = true,
+                            targetProvider = com.nightread.app.data.SyncProvider.YANDEX_DISK,
+                            resetFromUserChange = true
+                        )
                     }
                 }
             }
@@ -198,11 +221,23 @@ class SettingsFragment : Fragment() {
             val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
 
             TimePickerDialog(ctx, { _, selectedHour, selectedMinute ->
-                val formattedTime = String.format("%02d:%02d", selectedHour, selectedMinute)
+                val formattedTime = String.format(java.util.Locale.US, "%02d:%02d", selectedHour, selectedMinute)
                 tvSyncTimeValue.text = formattedTime
                 SettingsManager.setAutoSyncStartTime(ctx, formattedTime)
                 if (SettingsManager.isAutoSyncEnabled(ctx)) {
-                    com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(ctx)
+                    com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
+                        context = ctx,
+                        forceReplace = true,
+                        targetProvider = com.nightread.app.data.SyncProvider.YANDEX_DISK,
+                        resetFromUserChange = true
+                    )
+                    val summary = com.nightread.app.service.AutoSyncScheduler.formatNextSyncSummary(
+                        ctx,
+                        com.nightread.app.data.SyncProvider.YANDEX_DISK
+                    )
+                    if (summary != null) {
+                        CustomToast.show(ctx, "Яндекс Диск: следующая синхронизация $summary")
+                    }
                 }
             }, hour, minute, true).show()
         }
@@ -212,7 +247,25 @@ class SettingsFragment : Fragment() {
         switchKaraDavAutoSync.isChecked = SettingsManager.isKaraDavAutoSyncEnabled(ctx)
         switchKaraDavAutoSync.setOnCheckedChangeListener { _, isChecked ->
             SettingsManager.setKaraDavAutoSyncEnabled(ctx, isChecked)
-            com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(ctx)
+            com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
+                context = ctx,
+                forceReplace = true,
+                targetProvider = com.nightread.app.data.SyncProvider.KARADAV,
+                resetFromUserChange = true
+            )
+            if (isChecked) {
+                if (!com.nightread.app.data.KaraDavManager.isConfigured(ctx)) {
+                    CustomToast.show(ctx, "Автосинхронизация включена. Настройте KaraDAV в разделе Синхронизация")
+                } else {
+                    val summary = com.nightread.app.service.AutoSyncScheduler.formatNextSyncSummary(
+                        ctx,
+                        com.nightread.app.data.SyncProvider.KARADAV
+                    )
+                    if (summary != null) {
+                        CustomToast.show(ctx, "KaraDAV: следующая синхронизация $summary")
+                    }
+                }
+            }
         }
 
         val spinnerKaraDavPeriod = view.findViewById<Spinner>(R.id.spinnerKaraDavSyncPeriod)
@@ -222,7 +275,7 @@ class SettingsFragment : Fragment() {
 
         val currentKaraDavDays = SettingsManager.getKaraDavAutoSyncIntervalDays(ctx)
         val karaDavSelectionIndex = periodValues.indexOf(currentKaraDavDays).coerceAtLeast(0)
-        spinnerKaraDavPeriod.setSelection(karaDavSelectionIndex)
+        spinnerKaraDavPeriod.setSelection(karaDavSelectionIndex, false)
 
         spinnerKaraDavPeriod.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
@@ -230,7 +283,12 @@ class SettingsFragment : Fragment() {
                 if (SettingsManager.getKaraDavAutoSyncIntervalDays(ctx) != selectedDays) {
                     SettingsManager.setKaraDavAutoSyncIntervalDays(ctx, selectedDays)
                     if (SettingsManager.isKaraDavAutoSyncEnabled(ctx)) {
-                        com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(ctx)
+                        com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
+                            context = ctx,
+                            forceReplace = true,
+                            targetProvider = com.nightread.app.data.SyncProvider.KARADAV,
+                            resetFromUserChange = true
+                        )
                     }
                 }
             }
@@ -247,11 +305,23 @@ class SettingsFragment : Fragment() {
             val minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
 
             TimePickerDialog(ctx, { _, selectedHour, selectedMinute ->
-                val formattedTime = String.format("%02d:%02d", selectedHour, selectedMinute)
+                val formattedTime = String.format(java.util.Locale.US, "%02d:%02d", selectedHour, selectedMinute)
                 tvKaraDavSyncTimeValue.text = formattedTime
                 SettingsManager.setKaraDavAutoSyncStartTime(ctx, formattedTime)
                 if (SettingsManager.isKaraDavAutoSyncEnabled(ctx)) {
-                    com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(ctx)
+                    com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
+                        context = ctx,
+                        forceReplace = true,
+                        targetProvider = com.nightread.app.data.SyncProvider.KARADAV,
+                        resetFromUserChange = true
+                    )
+                    val summary = com.nightread.app.service.AutoSyncScheduler.formatNextSyncSummary(
+                        ctx,
+                        com.nightread.app.data.SyncProvider.KARADAV
+                    )
+                    if (summary != null) {
+                        CustomToast.show(ctx, "KaraDAV: следующая синхронизация $summary")
+                    }
                 }
             }, hour, minute, true).show()
         }
