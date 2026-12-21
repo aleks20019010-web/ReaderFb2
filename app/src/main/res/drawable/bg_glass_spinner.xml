@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Translucent frosted dark-glass body -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="#3D263654"
+                android:endColor="#29151E33" />
+            <corners android:radius="12dp" />
+            <stroke
+                android:width="1dp"
+                android:color="#66B8C7DB" />
+        </shape>
+    </item>
+    <!-- Subtle top glass sheen highlight -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="#24FFFFFF"
+                android:centerColor="#08FFFFFF"
+                android:endColor="#00FFFFFF" />
+            <corners android:radius="12dp" />
+        </shape>
+    </item>
+    <!-- Right-aligned dropdown chevron -->
+    <item
+        android:width="18dp"
+        android:height="18dp"
+        android:drawable="@drawable/ic_spinner_chevron"
+        android:end="12dp"
+        android:gravity="end|center_vertical" />
+</layer-list>

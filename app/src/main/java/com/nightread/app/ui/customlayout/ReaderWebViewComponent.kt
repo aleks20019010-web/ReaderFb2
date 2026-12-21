@@ -58,6 +58,11 @@ fun ReaderWebViewComponent(
     onPositionChanged: (Int, Int, Int) -> Unit,
     onWordSelected: (String) -> Unit,
     onNoteClicked: (String) -> Unit,
+    onFootnoteClicked: (String, String) -> Unit = { _, _ -> },
+    onImageClicked: (String, String) -> Unit = { _, _ -> },
+    isFootnotePopupEnabled: Boolean = true,
+    isImageZoomEnabled: Boolean = true,
+    tapZoneScheme: String = "classic",
     onHighlightNoteClicked: (Int) -> Unit = {},
     onNextPage: () -> Unit = {},
     onPreviousPage: () -> Unit = {},
@@ -75,6 +80,11 @@ fun ReaderWebViewComponent(
     val latestOnVerticalScroll by rememberUpdatedState(onVerticalScroll)
     val latestOnWordSelected by rememberUpdatedState(onWordSelected)
     val latestOnNoteClicked by rememberUpdatedState(onNoteClicked)
+    val latestOnFootnoteClicked by rememberUpdatedState(onFootnoteClicked)
+    val latestOnImageClicked by rememberUpdatedState(onImageClicked)
+    val latestIsFootnotePopupEnabled by rememberUpdatedState(isFootnotePopupEnabled)
+    val latestIsImageZoomEnabled by rememberUpdatedState(isImageZoomEnabled)
+    val latestTapZoneScheme by rememberUpdatedState(tapZoneScheme)
     val latestOnHighlightNoteClicked by rememberUpdatedState(onHighlightNoteClicked)
     val latestOnWebViewCreated by rememberUpdatedState(onWebViewCreated)
     val latestNoteHighlightsJson by rememberUpdatedState(noteHighlightsJson)
@@ -113,6 +123,11 @@ fun ReaderWebViewComponent(
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
+                    allowFileAccess = true
+                    @Suppress("DEPRECATION")
+                    allowFileAccessFromFileURLs = false
+                    @Suppress("DEPRECATION")
+                    allowUniversalAccessFromFileURLs = false
                     loadWithOverviewMode = true
                     useWideViewPort = true
                     setSupportZoom(false)
@@ -144,7 +159,12 @@ fun ReaderWebViewComponent(
                         post { latestOnWordSelected(text) }
                     },
                     onNoteClicked = { noteId ->
-                        post { latestOnNoteClicked(noteId) }
+                        post {
+                            latestOnNoteClicked(noteId)
+                            if (latestIsFootnotePopupEnabled) {
+                                latestOnFootnoteClicked(noteId, "")
+                            }
+                        }
                     },
                     onHighlightNoteClicked = { noteId ->
                         post { latestOnHighlightNoteClicked(noteId) }
@@ -301,36 +321,91 @@ fun ReaderWebViewComponent(
                                     val xNorm = (upX / screenWidth.toFloat()).coerceIn(0f, 1f)
                                     val yNorm = (upY / screenHeight.toFloat()).coerceIn(0f, 1f)
                                     val handleNormalTap = {
-                                        when {
-                                            upX < screenWidth * 0.22f && upY < screenHeight * 0.14f -> {
-                                                latestOnTopLeftTap()
+                                        val goPrev = {
+                                            evaluateJavascript("if(window.prevPage){window.prevPage();}", null)
+                                            latestOnPreviousPage()
+                                        }
+                                        val goNext = {
+                                            evaluateJavascript("if(window.nextPage){window.nextPage();}", null)
+                                            latestOnNextPage()
+                                        }
+                                        when (latestTapZoneScheme) {
+                                            "disabled" -> {
+                                                if (xNorm in 0.22f..0.78f && yNorm in 0.20f..0.80f) {
+                                                    latestOnToggleBars()
+                                                }
                                             }
-                                            upX > screenWidth * 0.78f && upY < screenHeight * 0.14f -> {
-                                                latestOnTopRightTap()
+                                            "one_hand" -> {
+                                                when {
+                                                    xNorm < 0.22f && yNorm < 0.14f -> latestOnTopLeftTap()
+                                                    xNorm > 0.78f && yNorm < 0.14f -> latestOnTopRightTap()
+                                                    xNorm in 0.28f..0.68f && yNorm in 0.26f..0.64f -> latestOnToggleBars()
+                                                    xNorm < 0.28f && yNorm < 0.68f -> goPrev()
+                                                    else -> goNext()
+                                                }
                                             }
-                                            upX < screenWidth * 0.25f -> {
-                                                evaluateJavascript("if(window.prevPage){window.prevPage();}", null)
-                                                latestOnPreviousPage()
+                                            "next_everywhere" -> {
+                                                when {
+                                                    xNorm < 0.22f && yNorm < 0.14f -> latestOnTopLeftTap()
+                                                    xNorm > 0.78f && yNorm < 0.14f -> latestOnTopRightTap()
+                                                    xNorm < 0.18f -> goPrev()
+                                                    xNorm in 0.30f..0.70f && yNorm in 0.28f..0.72f -> latestOnToggleBars()
+                                                    else -> goNext()
+                                                }
                                             }
-                                            upX > screenWidth * 0.75f -> {
-                                                evaluateJavascript("if(window.nextPage){window.nextPage();}", null)
-                                                latestOnNextPage()
-                                            }
-                                            else -> {
-                                                latestOnToggleBars()
+                                            else -> { // "classic"
+                                                when {
+                                                    xNorm < 0.22f && yNorm < 0.14f -> latestOnTopLeftTap()
+                                                    xNorm > 0.78f && yNorm < 0.14f -> latestOnTopRightTap()
+                                                    xNorm < 0.25f -> goPrev()
+                                                    xNorm > 0.75f -> goNext()
+                                                    else -> latestOnToggleBars()
+                                                }
                                             }
                                         }
                                     }
                                     val hasHighlights = latestNoteHighlightsJson.isNotBlank() && latestNoteHighlightsJson != "[]"
-                                    if (hasHighlights) {
+                                    if (hasHighlights || latestIsFootnotePopupEnabled || latestIsImageZoomEnabled) {
                                         evaluateJavascript(
-                                            "window.findNoteHighlightAtPoint ? window.findNoteHighlightAtPoint($xNorm, $yNorm) : -1"
+                                            "window.findInteractiveAtPoint ? window.findInteractiveAtPoint($xNorm, $yNorm) : '{\"kind\":\"none\"}'"
                                         ) { raw ->
-                                            val hitId = raw?.trim()?.toIntOrNull() ?: -1
-                                            if (hitId > 0) {
-                                                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                                                latestOnHighlightNoteClicked(hitId)
-                                            } else {
+                                            var handled = false
+                                            try {
+                                                val jsonStr = raw?.let { org.json.JSONTokener(it).nextValue()?.toString() } ?: ""
+                                                if (jsonStr.startsWith("{")) {
+                                                    val obj = org.json.JSONObject(jsonStr)
+                                                    when (obj.optString("kind")) {
+                                                        "highlight" -> if (hasHighlights) {
+                                                            val hitId = obj.optInt("id", -1)
+                                                            if (hitId > 0) {
+                                                                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                                                latestOnHighlightNoteClicked(hitId)
+                                                                handled = true
+                                                            }
+                                                        }
+                                                        "footnote" -> if (latestIsFootnotePopupEnabled) {
+                                                            val href = obj.optString("href", "")
+                                                            val label = obj.optString("label", "")
+                                                            if (href.isNotBlank()) {
+                                                                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                                                latestOnFootnoteClicked(href, label)
+                                                                handled = true
+                                                            }
+                                                        }
+                                                        "image" -> if (latestIsImageZoomEnabled) {
+                                                            val src = obj.optString("src", "")
+                                                            val alt = obj.optString("alt", "")
+                                                            if (src.isNotBlank()) {
+                                                                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                                                latestOnImageClicked(src, alt)
+                                                                handled = true
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            } catch (_: Exception) {
+                                            }
+                                            if (!handled) {
                                                 handleNormalTap()
                                             }
                                         }
@@ -362,7 +437,8 @@ fun ReaderWebViewComponent(
                 lastLoadedHtml = htmlContent
                 lastStyleKey = "$fontFamily-$fontSize-$fontWeight-$lineHeight-$textColorHex-$bgColorHex-$isHyphenationEnabled-$topPaddingDp-$bottomPaddingDp-$leftPaddingDp-$rightPaddingDp-$textAlignment-$paragraphIndentDp-$letterSpacingEm-$wordSpacingEm"
                 lastAnimationMode = pageAnimation
-                loadDataWithBaseURL(null, htmlContent, "text/html", "UTF-8", null)
+                val baseUrl = "file://${context.cacheDir.absolutePath}/"
+                loadDataWithBaseURL(baseUrl, htmlContent, "text/html", "UTF-8", null)
                 latestOnWebViewCreated(this)
             }
         },
@@ -377,7 +453,8 @@ fun ReaderWebViewComponent(
                 lastSentTargetOffset = Int.MIN_VALUE
                 Log.d("WEBVIEW_ENGINE", "WebView content changed, reloading HTML.")
                 view.alpha = 0f
-                view.loadDataWithBaseURL(null, htmlContent, "text/html", "UTF-8", null)
+                val baseUrl = "file://${view.context.cacheDir.absolutePath}/"
+                view.loadDataWithBaseURL(baseUrl, htmlContent, "text/html", "UTF-8", null)
             } else {
                 if (pageAnimation != lastAnimationMode) {
                     lastAnimationMode = pageAnimation

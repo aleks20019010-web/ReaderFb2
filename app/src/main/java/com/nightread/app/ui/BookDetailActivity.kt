@@ -60,6 +60,15 @@ class BookDetailActivity : BaseActivity() {
     private lateinit var ivShare: ImageView
     private lateinit var ivDelete: ImageView
 
+    private lateinit var tvStatusUnread: TextView
+    private lateinit var tvStatusReading: TextView
+    private lateinit var tvStatusFinished: TextView
+    private lateinit var tvQuickFavShelf: TextView
+    private lateinit var tvQuickWantShelf: TextView
+    private lateinit var tvAddShelfBtn: TextView
+    private lateinit var llCustomShelvesContainer: LinearLayout
+    private lateinit var tvEmptyShelvesHint: TextView
+
     private lateinit var llFilesContainer: LinearLayout
     private lateinit var llAuthorContainer: LinearLayout
     private lateinit var llSeriesContainer: LinearLayout
@@ -143,6 +152,15 @@ class BookDetailActivity : BaseActivity() {
         ivWantToRead = findViewById(R.id.ivWantToRead)
         ivShare = findViewById(R.id.ivShare)
         ivDelete = findViewById(R.id.ivDelete)
+
+        tvStatusUnread = findViewById(R.id.tvStatusUnread)
+        tvStatusReading = findViewById(R.id.tvStatusReading)
+        tvStatusFinished = findViewById(R.id.tvStatusFinished)
+        tvQuickFavShelf = findViewById(R.id.tvQuickFavShelf)
+        tvQuickWantShelf = findViewById(R.id.tvQuickWantShelf)
+        tvAddShelfBtn = findViewById(R.id.tvAddShelfBtn)
+        llCustomShelvesContainer = findViewById(R.id.llCustomShelvesContainer)
+        tvEmptyShelvesHint = findViewById(R.id.tvEmptyShelvesHint)
 
         llFilesContainer = findViewById(R.id.llFilesContainer)
         llAuthorContainer = findViewById(R.id.llAuthorContainer)
@@ -277,6 +295,19 @@ class BookDetailActivity : BaseActivity() {
         ivDelete.setOnClickListener {
             showDeleteConfirmation()
         }
+
+        tvStatusUnread.setOnClickListener {
+            applyQuickReadingStatus(com.nightread.app.data.BookReadingStatus.ReadingCategory.UNREAD)
+        }
+        tvStatusReading.setOnClickListener {
+            applyQuickReadingStatus(com.nightread.app.data.BookReadingStatus.ReadingCategory.READING)
+        }
+        tvStatusFinished.setOnClickListener {
+            applyQuickReadingStatus(com.nightread.app.data.BookReadingStatus.ReadingCategory.FINISHED)
+        }
+        tvQuickFavShelf.setOnClickListener { toggleFavorite() }
+        tvQuickWantShelf.setOnClickListener { toggleWantToRead() }
+        tvAddShelfBtn.setOnClickListener { showAddShelfDialog() }
     }
 
     private fun toggleFavorite() {
@@ -290,6 +321,7 @@ class BookDetailActivity : BaseActivity() {
             }
             currentBook = updated
             updateFavoriteIcon(updated.isFavorite)
+            renderShelvesAndStatus(updated)
         }
     }
 
@@ -339,6 +371,7 @@ class BookDetailActivity : BaseActivity() {
             }
             currentBook = updated
             updateWantToReadIcon(updated.isWantToRead)
+            renderShelvesAndStatus(updated)
         }
     }
 
@@ -536,16 +569,7 @@ class BookDetailActivity : BaseActivity() {
                 } else {
                     null
                 }
-                tvProgress.text = when {
-                    isFinished -> if (formattedDate != null) "Прочитано (100%), $formattedDate" else "Прочитано (100%)"
-                    isStarted && book.currentPageIndex > 0 -> if (formattedDate != null) {
-                        "Стр. ${book.currentPageIndex + 1} ($percent%), $formattedDate"
-                    } else {
-                        "Стр. ${book.currentPageIndex + 1} ($percent%)"
-                    }
-                    isStarted -> if (formattedDate != null) "$percent%, $formattedDate" else "$percent%"
-                    else -> "Не начата (0%)"
-                }
+                tvProgress.text = formatProgressSummary(book)
 
                 val filePath = book.filePath
                 var formatName = "FB2"
@@ -568,6 +592,7 @@ class BookDetailActivity : BaseActivity() {
 
                 updateFavoriteIcon(book.isFavorite)
                 updateWantToReadIcon(book.isWantToRead)
+                renderShelvesAndStatus(book)
 
                 val existingCoverFile = if (!book.coverPath.isNullOrEmpty()) File(book.coverPath) else null
                 if (existingCoverFile != null && existingCoverFile.exists()) {
@@ -950,6 +975,351 @@ class BookDetailActivity : BaseActivity() {
 
         btnReadToolbar.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#E5C07B"))
         btnReadToolbar.setTextColor(Color.parseColor("#12141A"))
+    }
+
+    private fun formatProgressSummary(book: BookEntity): String {
+        val percent = com.nightread.app.data.BookReadingStatus.displayProgressPercent(book)
+        val isFinished = com.nightread.app.data.BookReadingStatus.isFinished(book)
+        val isStarted = com.nightread.app.data.BookReadingStatus.hasStartedReading(book)
+        val formattedDate = if (book.lastReadTime > 0L) {
+            val sdf = SimpleDateFormat("d MMMM yyyy г. HH:mm", Locale("ru"))
+            sdf.format(Date(book.lastReadTime))
+        } else {
+            null
+        }
+        return when {
+            isFinished -> if (formattedDate != null) "Прочитано (100%), $formattedDate" else "Прочитано (100%)"
+            isStarted && book.currentPageIndex > 0 -> if (formattedDate != null) {
+                "Стр. ${book.currentPageIndex + 1} ($percent%), $formattedDate"
+            } else {
+                "Стр. ${book.currentPageIndex + 1} ($percent%)"
+            }
+            isStarted -> if (formattedDate != null) "$percent%, $formattedDate" else "$percent%"
+            else -> "Не начата (0%)"
+        }
+    }
+
+    private fun stylePill(view: TextView, selected: Boolean, accentHex: String = "#E5C07B") {
+        val accent = Color.parseColor(accentHex)
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpToPx(12).toFloat()
+            if (selected) {
+                setColor(Color.argb(44, Color.red(accent), Color.green(accent), Color.blue(accent)))
+                setStroke(dpToPx(1), accent)
+            } else {
+                setColor(Color.parseColor("#18FFFFFF"))
+                setStroke(dpToPx(1), Color.parseColor("#2AFFFFFF"))
+            }
+        }
+        view.background = bg
+        view.setTextColor(if (selected) accent else Color.parseColor("#C7CCD8"))
+    }
+
+    private fun renderShelvesAndStatus(book: BookEntity) {
+        val cat = com.nightread.app.data.BookReadingStatus.getCategory(book)
+        stylePill(tvStatusUnread, cat == com.nightread.app.data.BookReadingStatus.ReadingCategory.UNREAD)
+        stylePill(tvStatusReading, cat == com.nightread.app.data.BookReadingStatus.ReadingCategory.READING)
+        stylePill(tvStatusFinished, cat == com.nightread.app.data.BookReadingStatus.ReadingCategory.FINISHED)
+
+        tvQuickFavShelf.text = if (book.isFavorite) "★ ${getString(R.string.shelf_favorite)}" else "☆ ${getString(R.string.shelf_favorite)}"
+        stylePill(tvQuickFavShelf, book.isFavorite, "#E5C07B")
+
+        tvQuickWantShelf.text = getString(R.string.shelf_want_to_read)
+        stylePill(tvQuickWantShelf, book.isWantToRead, "#E5C07B")
+
+        tvAddShelfBtn.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpToPx(12).toFloat()
+            setColor(Color.argb(32, 229, 192, 123))
+            setStroke(dpToPx(1), Color.parseColor("#66E5C07B"))
+        }
+
+        val shelves = com.nightread.app.data.BookShelvesHelper.parseShelves(book.tags)
+        llCustomShelvesContainer.removeAllViews()
+        if (shelves.isEmpty()) {
+            tvEmptyShelvesHint.visibility = View.VISIBLE
+        } else {
+            tvEmptyShelvesHint.visibility = View.GONE
+            renderWrappingShelfRows(llCustomShelvesContainer, shelves) { clickedShelf ->
+                removeShelfFromBook(clickedShelf)
+            }
+        }
+    }
+
+    private fun renderWrappingShelfRows(
+        container: LinearLayout,
+        shelves: List<String>,
+        onRemoveClick: (String) -> Unit
+    ) {
+        val availWidthPx = (resources.displayMetrics.widthPixels - dpToPx(96)).coerceAtLeast(dpToPx(180))
+        var currentRow: LinearLayout? = null
+        var currentRowWidth = 0
+
+        fun newRow(): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = dpToPx(6)
+                }
+            }.also { container.addView(it) }
+        }
+
+        for (shelf in shelves) {
+            val chip = TextView(this).apply {
+                text = "$shelf  ×"
+                textSize = 12.5f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.parseColor("#E5C07B"))
+                setPadding(dpToPx(12), dpToPx(6), dpToPx(12), dpToPx(6))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dpToPx(14).toFloat()
+                    setColor(Color.argb(30, 229, 192, 123))
+                    setStroke(dpToPx(1), Color.parseColor("#55E5C07B"))
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onRemoveClick(shelf) }
+            }
+            chip.measure(
+                View.MeasureSpec.makeMeasureSpec(availWidthPx, View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            val chipWidth = chip.measuredWidth + dpToPx(8)
+            if (currentRow == null || currentRowWidth + chipWidth > availWidthPx) {
+                currentRow = newRow()
+                currentRowWidth = 0
+            }
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dpToPx(8)
+            }
+            currentRow.addView(chip, lp)
+            currentRowWidth += chipWidth
+        }
+    }
+
+    private fun removeShelfFromBook(shelfName: String) {
+        val book = currentBook ?: return
+        val newTags = com.nightread.app.data.BookShelvesHelper.removeShelf(book.tags, shelfName)
+        val updated = book.copy(tags = newTags)
+        lifecycleScope.launch {
+            val db = AppDatabase.getDatabase(this@BookDetailActivity)
+            withContext(Dispatchers.IO) { db.bookDao().updateBook(updated) }
+            currentBook = updated
+            renderShelvesAndStatus(updated)
+            CustomToast.show(this@BookDetailActivity, "Убрано с полки «$shelfName»")
+        }
+    }
+
+    private fun showAddShelfDialog() {
+        val book = currentBook ?: return
+        lifecycleScope.launch {
+            val allBooks = withContext(Dispatchers.IO) {
+                AppDatabase.getDatabase(this@BookDetailActivity).bookDao().getAllBooksSync()
+            }
+            val existingShelves = com.nightread.app.data.BookShelvesHelper.collectAllShelves(allBooks)
+            val suggestions = (existingShelves + com.nightread.app.data.BookShelvesHelper.DEFAULT_PRESET_SHELVES)
+                .distinctBy { it.lowercase(Locale.ROOT) }
+            val selected = com.nightread.app.data.BookShelvesHelper.parseShelves(book.tags).toMutableList()
+
+            val container = LinearLayout(this@BookDetailActivity).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            val pillsHolder = LinearLayout(this@BookDetailActivity).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+
+            fun rebuildSuggestionPills() {
+                pillsHolder.removeAllViews()
+                val availW = (resources.displayMetrics.widthPixels - dpToPx(108)).coerceAtLeast(dpToPx(180))
+                var row: LinearLayout? = null
+                var rowW = 0
+                for (name in suggestions) {
+                    val isSelected = selected.any { it.equals(name, ignoreCase = true) }
+                    val tv = TextView(this@BookDetailActivity).apply {
+                        text = if (isSelected) "✓ $name" else "+ $name"
+                        textSize = 13f
+                        setTypeface(null, if (isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+                        setPadding(dpToPx(12), dpToPx(7), dpToPx(12), dpToPx(7))
+                        stylePill(this, isSelected)
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener {
+                            val idx = selected.indexOfFirst { it.equals(name, ignoreCase = true) }
+                            if (idx >= 0) selected.removeAt(idx) else selected.add(name)
+                            rebuildSuggestionPills()
+                        }
+                    }
+                    tv.measure(
+                        View.MeasureSpec.makeMeasureSpec(availW, View.MeasureSpec.AT_MOST),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                    )
+                    val w = tv.measuredWidth + dpToPx(8)
+                    if (row == null || rowW + w > availW) {
+                        row = LinearLayout(this@BookDetailActivity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            layoutParams = LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT
+                            ).apply { bottomMargin = dpToPx(8) }
+                        }.also { pillsHolder.addView(it) }
+                        rowW = 0
+                    }
+                    row.addView(
+                        tv,
+                        LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ).apply { marginEnd = dpToPx(8) }
+                    )
+                    rowW += w
+                }
+            }
+            rebuildSuggestionPills()
+            container.addView(pillsHolder)
+
+            val etNewShelf = GlassDialogHelper.makeInput(
+                context = this@BookDetailActivity,
+                hint = getString(R.string.shelf_input_hint)
+            ).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dpToPx(6) }
+            }
+            container.addView(etNewShelf)
+
+            GlassDialogHelper.showDialog(
+                context = this@BookDetailActivity,
+                title = getString(R.string.shelf_dialog_title),
+                iconRes = R.drawable.ic_pin,
+                contentView = container,
+                positiveText = getString(R.string.shelf_save_action),
+                onPositive = {
+                    val customName = com.nightread.app.data.BookShelvesHelper.sanitizeShelfName(etNewShelf.text?.toString().orEmpty())
+                    if (customName.isNotEmpty() && selected.none { it.equals(customName, ignoreCase = true) }) {
+                        selected.add(customName)
+                    }
+                    val newTags = com.nightread.app.data.BookShelvesHelper.formatShelves(selected)
+                    val latest = currentBook ?: book
+                    val updated = latest.copy(tags = newTags)
+                    lifecycleScope.launch {
+                        val db = AppDatabase.getDatabase(this@BookDetailActivity)
+                        withContext(Dispatchers.IO) { db.bookDao().updateBook(updated) }
+                        currentBook = updated
+                        renderShelvesAndStatus(updated)
+                        CustomToast.show(this@BookDetailActivity, getString(R.string.shelf_updated_toast))
+                    }
+                },
+                negativeText = getString(R.string.cancel)
+            )
+        }
+    }
+
+    private fun applyQuickReadingStatus(target: com.nightread.app.data.BookReadingStatus.ReadingCategory) {
+        val book = currentBook ?: return
+        val currentCat = com.nightread.app.data.BookReadingStatus.getCategory(book)
+        if (currentCat == target) return
+
+        fun persistStatusUpdate(updated: BookEntity, clearPrefs: Boolean, toastMsg: String) {
+            lifecycleScope.launch {
+                val db = AppDatabase.getDatabase(this@BookDetailActivity)
+                withContext(Dispatchers.IO) {
+                    db.bookDao().updateProgressAndPage(
+                        sha1 = updated.sha1,
+                        charOffset = updated.currentProgressChar,
+                        pageIndex = updated.currentPageIndex,
+                        totalChars = updated.totalCharacters,
+                        timestamp = updated.lastReadTime
+                    )
+                    val sp = getSharedPreferences("reader_prefs", MODE_PRIVATE)
+                    if (clearPrefs) {
+                        sp.edit()
+                            .remove("book_page_${updated.sha1}")
+                            .remove("book_char_offset_${updated.sha1}")
+                            .remove("book_last_timestamp_${updated.sha1}")
+                            .apply()
+                        runCatching {
+                            com.nightread.app.data.SafeProgressManager.getInstance(applicationContext)
+                                .clearProgress(updated.sha1)
+                        }
+                    } else {
+                        sp.edit()
+                            .putInt("book_page_${updated.sha1}", updated.currentPageIndex)
+                            .putInt("book_char_offset_${updated.sha1}", updated.currentProgressChar)
+                            .putLong("book_last_timestamp_${updated.sha1}", updated.lastReadTime)
+                            .apply()
+                        runCatching {
+                            com.nightread.app.data.SafeProgressManager.getInstance(applicationContext)
+                                .saveProgressWithTimestamp(
+                                    bookId = updated.sha1,
+                                    pageIndex = updated.currentPageIndex,
+                                    totalPages = 0,
+                                    textOffset = updated.currentProgressChar,
+                                    timestamp = updated.lastReadTime
+                                )
+                        }
+                    }
+                }
+                currentBook = updated
+                tvProgress.text = formatProgressSummary(updated)
+                renderShelvesAndStatus(updated)
+                CustomToast.show(this@BookDetailActivity, toastMsg)
+            }
+        }
+
+        when (target) {
+            com.nightread.app.data.BookReadingStatus.ReadingCategory.UNREAD -> {
+                GlassDialogHelper.showDialog(
+                    context = this,
+                    title = getString(R.string.status_reset_title),
+                    message = getString(R.string.status_reset_message),
+                    iconRes = R.drawable.ic_action_delete,
+                    iconTint = GlassDialogHelper.WARNING,
+                    positiveText = getString(R.string.status_reset_confirm),
+                    positiveDestructive = true,
+                    onPositive = {
+                        val updated = book.copy(
+                            currentProgressChar = 0,
+                            currentPageIndex = 0,
+                            lastReadTime = 0L
+                        )
+                        persistStatusUpdate(updated, true, getString(R.string.status_set_unread_toast))
+                    },
+                    negativeText = getString(R.string.cancel)
+                )
+            }
+            com.nightread.app.data.BookReadingStatus.ReadingCategory.READING -> {
+                val safeTotal = maxOf(book.totalCharacters, 1000)
+                val newChar = if (currentCat == com.nightread.app.data.BookReadingStatus.ReadingCategory.FINISHED) {
+                    (safeTotal / 2).coerceAtLeast(1)
+                } else {
+                    maxOf(book.currentProgressChar, 1)
+                }
+                val updated = book.copy(
+                    totalCharacters = safeTotal,
+                    currentProgressChar = newChar,
+                    lastReadTime = System.currentTimeMillis()
+                )
+                persistStatusUpdate(updated, false, getString(R.string.status_set_reading_toast))
+            }
+            com.nightread.app.data.BookReadingStatus.ReadingCategory.FINISHED -> {
+                val safeTotal = maxOf(book.totalCharacters, 1000)
+                val updated = book.copy(
+                    totalCharacters = safeTotal,
+                    currentProgressChar = safeTotal,
+                    lastReadTime = System.currentTimeMillis()
+                )
+                persistStatusUpdate(updated, false, getString(R.string.status_set_finished_toast))
+            }
+        }
     }
 
     private fun adjustAlpha(color: Int, factor: Float): Int {

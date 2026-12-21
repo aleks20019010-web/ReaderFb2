@@ -12,15 +12,32 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
 import com.nightread.app.R
 import com.nightread.app.data.BookEntity
+import com.nightread.app.data.BookReadingStatus
+import com.nightread.app.data.BookRecommendationEngine
+import com.nightread.app.data.BookShelvesHelper
+import com.nightread.app.data.LibrarySeriesGrouping
+import com.nightread.app.data.SettingsManager
 import com.nightread.app.util.StoragePermissionHelper
 
 class LibraryFragment : Fragment() {
@@ -70,33 +87,104 @@ class LibraryFragment : Fragment() {
                     else -> "Библиотека"
                 }
                 val searchedBooks by viewModel.searchedBooks.collectAsState(initial = emptyList())
-                val sortOption by viewModel.sortOption.collectAsState(initial = com.nightread.app.data.SettingsManager.SORT_DATE_DESC)
-                val sortedBooks = remember(searchedBooks, sortOption, filterType) {
-                    val unique = searchedBooks.distinctBy { it.sha1 }
-                    when (filterType) {
-                        "reading" -> unique
-                            .filter { com.nightread.app.data.BookReadingStatus.isReading(it) }
-                            .sortedByDescending { it.lastReadTime }
-                        "read" -> unique
-                            .filter { com.nightread.app.data.BookReadingStatus.isFinished(it) }
-                            .sortedByDescending { it.lastReadTime }
-                        else -> viewModel.sortBooks(unique, sortOption)
+                val recommendationSnapshot by viewModel.recommendationSnapshot.collectAsState()
+                val sortOption by viewModel.sortOption.collectAsState(initial = SettingsManager.SORT_DATE_DESC)
+                val groupBySeries by viewModel.groupBySeries.collectAsState(initial = false)
+                var selectedShelfFilter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("__all__") }
+
+                LaunchedEffect(filterType, recommendationSnapshot.topExposedSha1s) {
+                    if (filterType == "all" && recommendationSnapshot.topExposedSha1s.isNotEmpty()) {
+                        viewModel.recordRecommendationExposure(recommendationSnapshot.topExposedSha1s)
                     }
+                }
+
+                val uniqueSearched = remember(searchedBooks) { searchedBooks.distinctBy { it.sha1 } }
+                val availableCustomShelves = remember(uniqueSearched) {
+                    BookShelvesHelper.collectAllShelves(uniqueSearched)
+                }
+                val allLabel = stringResource(R.string.shelf_filter_all)
+                val favLabel = stringResource(R.string.shelf_favorite)
+                val wantLabel = stringResource(R.string.shelf_want_to_read)
+                val shelfFilters = remember(filterType, availableCustomShelves, allLabel, favLabel, wantLabel) {
+                    if (filterType != "all") {
+                        emptyList()
+                    } else {
+                        buildList {
+                            add("__all__" to allLabel)
+                            add("__fav__" to favLabel)
+                            add("__want__" to wantLabel)
+                            availableCustomShelves.forEach { shelf ->
+                                add("shelf:$shelf" to shelf)
+                            }
+                        }
+                    }
+                }
+                LaunchedEffect(shelfFilters) {
+                    if (shelfFilters.isNotEmpty() && shelfFilters.none { it.first == selectedShelfFilter }) {
+                        selectedShelfFilter = "__all__"
+                    }
+                }
+
+                val sortedBooks = remember(
+                    uniqueSearched,
+                    sortOption,
+                    filterType,
+                    selectedShelfFilter,
+                    recommendationSnapshot
+                ) {
+                    when (filterType) {
+                        "reading" -> uniqueSearched
+                            .filter { BookReadingStatus.isReading(it) }
+                            .sortedByDescending { it.lastReadTime }
+                        "read" -> uniqueSearched
+                            .filter { BookReadingStatus.isFinished(it) }
+                            .sortedByDescending { it.lastReadTime }
+                        else -> {
+                            val shelfFiltered = when {
+                                selectedShelfFilter == "__fav__" -> uniqueSearched.filter { it.isFavorite }
+                                selectedShelfFilter == "__want__" -> uniqueSearched.filter { it.isWantToRead }
+                                selectedShelfFilter.startsWith("shelf:") -> {
+                                    val shelfName = selectedShelfFilter.removePrefix("shelf:")
+                                    uniqueSearched.filter { BookShelvesHelper.hasShelf(it, shelfName) }
+                                }
+                                else -> uniqueSearched
+                            }
+                            val baseSorted = viewModel.sortBooks(shelfFiltered, sortOption)
+                            BookRecommendationEngine.prioritizeLibraryBooks(baseSorted, recommendationSnapshot)
+                        }
+                    }
+                }
+
+                val displayItems = remember(sortedBooks, groupBySeries) {
+                    LibrarySeriesGrouping.buildDisplayItems(sortedBooks, groupBySeries)
                 }
 
                 val scanState by viewModel.scanState.collectAsState()
                 val isScanning = scanState.isScanning
                 val scanProgressText = scanState.status
 
-                var isGridView by remember { androidx.compose.runtime.mutableStateOf(true) }
-                var isSearchActive by remember { androidx.compose.runtime.mutableStateOf(false) }
-                var searchQuery by remember { androidx.compose.runtime.mutableStateOf("") }
-                var showSortDialog by remember { androidx.compose.runtime.mutableStateOf(false) }
+                var isGridView by remember { mutableStateOf(SettingsManager.isLibraryGridView(requireContext())) }
+                var isSearchActive by remember { mutableStateOf(false) }
+                var searchQuery by remember { mutableStateOf("") }
+                var showSortDialog by remember { mutableStateOf(false) }
                 var isSelectionMode by remember { mutableStateOf(false) }
                 var selectedSha1s by remember { mutableStateOf(setOf<String>()) }
                 var showBatchDeleteDialog by remember { mutableStateOf(false) }
+                var showBatchShelvesDialog by remember { mutableStateOf(false) }
+                var showBatchStatusDialog by remember { mutableStateOf(false) }
                 var deleteFromDeviceChecked by remember { mutableStateOf(false) }
                 var isDeletingBatch by remember { mutableStateOf(false) }
+
+                val selectedBooksList = remember(sortedBooks, selectedSha1s) {
+                    if (selectedSha1s.isEmpty()) emptyList()
+                    else sortedBooks.filter { it.sha1 in selectedSha1s }
+                }
+                val allSelectedFavorite = remember(selectedBooksList) {
+                    selectedBooksList.isNotEmpty() && selectedBooksList.all { it.isFavorite }
+                }
+                val allSelectedWantToRead = remember(selectedBooksList) {
+                    selectedBooksList.isNotEmpty() && selectedBooksList.all { it.isWantToRead }
+                }
 
                 val visibleSha1Set = remember(sortedBooks) { sortedBooks.map { it.sha1 }.toHashSet() }
                 LaunchedEffect(visibleSha1Set) {
@@ -130,6 +218,9 @@ class LibraryFragment : Fragment() {
                                     searchQuery = ""
                                     viewModel.setSearchQuery("")
                                 }
+                                filterType == "all" && selectedShelfFilter != "__all__" -> {
+                                    selectedShelfFilter = "__all__"
+                                }
                             }
                         }
                     }
@@ -140,7 +231,7 @@ class LibraryFragment : Fragment() {
                     onDispose { backCallback.remove() }
                 }
                 SideEffect {
-                    backCallback.isEnabled = isSelectionMode || isSearchActive
+                    backCallback.isEnabled = isSelectionMode || isSearchActive || (filterType == "all" && selectedShelfFilter != "__all__")
                 }
 
                 LibraryComposeUI(
@@ -153,6 +244,65 @@ class LibraryFragment : Fragment() {
                     searchQuery = searchQuery,
                     isSelectionMode = isSelectionMode,
                     selectedSha1s = selectedSha1s,
+                    displayItems = displayItems,
+                    isSeriesGroupingEnabled = groupBySeries,
+                    onToggleSeriesGrouping = {
+                        val enabled = viewModel.toggleGroupBySeries()
+                        CustomToast.show(
+                            requireContext(),
+                            getString(
+                                if (enabled) R.string.library_group_series_enabled_toast
+                                else R.string.library_group_series_disabled_toast
+                            )
+                        )
+                    },
+                    shelfFilters = shelfFilters,
+                    selectedShelfFilter = selectedShelfFilter,
+                    onShelfFilterSelected = { selectedShelfFilter = it },
+                    allSelectedFavorite = allSelectedFavorite,
+                    allSelectedWantToRead = allSelectedWantToRead,
+                    onBatchShelvesClicked = {
+                        if (selectedSha1s.isNotEmpty()) {
+                            showBatchShelvesDialog = true
+                        }
+                    },
+                    onBatchStatusClicked = {
+                        if (selectedSha1s.isNotEmpty()) {
+                            showBatchStatusDialog = true
+                        }
+                    },
+                    onBatchFavoriteClicked = {
+                        if (selectedBooksList.isNotEmpty()) {
+                            viewModel.batchToggleFavorite(selectedBooksList) { newState, _ ->
+                                context?.let { ctx ->
+                                    CustomToast.show(
+                                        ctx,
+                                        ctx.getString(
+                                            if (newState) R.string.batch_favorite_added_toast
+                                            else R.string.batch_favorite_removed_toast,
+                                            selectedBooksList.size
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onBatchWantToReadClicked = {
+                        if (selectedBooksList.isNotEmpty()) {
+                            viewModel.batchToggleWantToRead(selectedBooksList) { newState, _ ->
+                                context?.let { ctx ->
+                                    CustomToast.show(
+                                        ctx,
+                                        ctx.getString(
+                                            if (newState) R.string.batch_want_added_toast
+                                            else R.string.batch_want_removed_toast,
+                                            selectedBooksList.size
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    },
                     onSearchQueryChanged = { query ->
                         searchQuery = query
                         viewModel.setSearchQuery(query)
@@ -174,6 +324,7 @@ class LibraryFragment : Fragment() {
                     },
                     onViewModeClicked = {
                         isGridView = !isGridView
+                        SettingsManager.setLibraryGridView(requireContext(), isGridView)
                         CustomToast.show(requireContext(), if (isGridView) "Вид: Сетка" else "Вид: Список")
                     },
                     onManualImportClicked = {
@@ -196,8 +347,14 @@ class LibraryFragment : Fragment() {
                     onBookClicked = { book ->
                         com.nightread.app.data.BookPreloader.preload(requireContext(), book.sha1, book.filePath)
                         viewModel.openBook(book)
-                        val intent = android.content.Intent(requireContext(), BookDetailActivity::class.java).apply {
+                        val intent = Intent(requireContext(), BookDetailActivity::class.java).apply {
                             putExtra("BOOK_SHA1", book.sha1)
+                        }
+                        startActivity(intent)
+                    },
+                    onSeriesClicked = { group ->
+                        val intent = Intent(requireContext(), SeriesBooksActivity::class.java).apply {
+                            putExtra("SERIES_NAME", group.seriesName)
                         }
                         startActivity(intent)
                     },
@@ -213,6 +370,26 @@ class LibraryFragment : Fragment() {
                         val next = selectedSha1s.toMutableSet()
                         if (!next.add(book.sha1)) {
                             next.remove(book.sha1)
+                        }
+                        if (next.isEmpty()) {
+                            isSelectionMode = false
+                            selectedSha1s = emptySet()
+                        } else {
+                            selectedSha1s = next
+                        }
+                    },
+                    onEnterSeriesSelectionMode = { group ->
+                        isSelectionMode = true
+                        selectedSha1s = group.books.mapTo(LinkedHashSet()) { it.sha1 }
+                    },
+                    onToggleSeriesSelection = { group ->
+                        val groupSha1s = group.books.map { it.sha1 }
+                        val allIn = groupSha1s.all { it in selectedSha1s }
+                        val next = selectedSha1s.toMutableSet()
+                        if (allIn) {
+                            next.removeAll(groupSha1s.toSet())
+                        } else {
+                            next.addAll(groupSha1s)
                         }
                         if (next.isEmpty()) {
                             isSelectionMode = false
@@ -239,6 +416,53 @@ class LibraryFragment : Fragment() {
                         }
                     }
                 )
+
+                if (showBatchShelvesDialog && selectedBooksList.isNotEmpty()) {
+                    BatchShelvesGlassDialog(
+                        selectedBooks = selectedBooksList,
+                        existingShelves = availableCustomShelves,
+                        onDismiss = { showBatchShelvesDialog = false },
+                        onApply = { shelvesToAdd, shelvesToRemove ->
+                            showBatchShelvesDialog = false
+                            viewModel.batchApplyShelfUpdates(
+                                books = selectedBooksList,
+                                shelvesToAdd = shelvesToAdd,
+                                shelvesToRemove = shelvesToRemove
+                            ) { updatedCount ->
+                                isSelectionMode = false
+                                selectedSha1s = emptySet()
+                                context?.let { ctx ->
+                                    CustomToast.show(
+                                        ctx,
+                                        ctx.getString(R.string.batch_shelves_updated_toast, selectedBooksList.size)
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+
+                if (showBatchStatusDialog && selectedBooksList.isNotEmpty()) {
+                    BatchReadingStatusGlassDialog(
+                        selectedBooks = selectedBooksList,
+                        onDismiss = { showBatchStatusDialog = false },
+                        onApplyStatus = { target ->
+                            showBatchStatusDialog = false
+                            viewModel.batchSetReadingStatus(selectedBooksList, target) { _ ->
+                                isSelectionMode = false
+                                selectedSha1s = emptySet()
+                                context?.let { ctx ->
+                                    val msgRes = when (target) {
+                                        BookReadingStatus.ReadingCategory.UNREAD -> R.string.status_set_unread_toast
+                                        BookReadingStatus.ReadingCategory.READING -> R.string.status_set_reading_toast
+                                        BookReadingStatus.ReadingCategory.FINISHED -> R.string.status_set_finished_toast
+                                    }
+                                    CustomToast.show(ctx, ctx.getString(msgRes))
+                                }
+                            }
+                        }
+                    )
+                }
 
                 if (showBatchDeleteDialog) {
                     val selectedBooks = remember(sortedBooks, selectedSha1s) {
@@ -433,6 +657,339 @@ class LibraryFragment : Fragment() {
             CustomToast.show(ctx, "Поиск новых книг...")
         } else {
             CustomToast.show(ctx, getString(R.string.storage_permission_denied))
+        }
+    }
+}
+
+private enum class BatchShelfTriState {
+    NONE,
+    PARTIAL,
+    ALL
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BatchShelvesGlassDialog(
+    selectedBooks: List<BookEntity>,
+    existingShelves: List<String>,
+    onDismiss: () -> Unit,
+    onApply: (shelvesToAdd: Set<String>, shelvesToRemove: Set<String>) -> Unit
+) {
+    val goldAccent = Color(0xFFE5C07B)
+    val candidates = remember(selectedBooks, existingShelves) {
+        val fromSelected = BookShelvesHelper.collectAllShelves(selectedBooks)
+        (existingShelves + fromSelected + BookShelvesHelper.DEFAULT_PRESET_SHELVES)
+            .distinctBy { it.lowercase(java.util.Locale.ROOT) }
+    }
+    val initialStates = remember(selectedBooks, candidates) {
+        candidates.associateWith { shelf ->
+            val count = selectedBooks.count { BookShelvesHelper.hasShelf(it, shelf) }
+            when {
+                count == 0 -> BatchShelfTriState.NONE
+                count == selectedBooks.size -> BatchShelfTriState.ALL
+                else -> BatchShelfTriState.PARTIAL
+            }
+        }
+    }
+    val statesMap = remember(initialStates) {
+        mutableStateMapOf<String, BatchShelfTriState>().apply { putAll(initialStates) }
+    }
+    var newShelfInput by remember { mutableStateOf("") }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF192236),
+        titleContentColor = Color(0xFFF1F5F9),
+        textContentColor = Color(0xFFF1F5F9),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                androidx.compose.material3.Icon(
+                    imageVector = Icons.Default.Bookmarks,
+                    contentDescription = null,
+                    tint = goldAccent,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column {
+                    androidx.compose.material3.Text(
+                        text = stringResource(R.string.batch_shelves_dialog_title, selectedBooks.size),
+                        color = Color(0xFFF1F5F9),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    androidx.compose.material3.Text(
+                        text = stringResource(R.string.batch_shelves_dialog_hint),
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    candidates.forEach { shelf ->
+                        val st = statesMap[shelf] ?: BatchShelfTriState.NONE
+                        val prefix = when (st) {
+                            BatchShelfTriState.ALL -> "✓ "
+                            BatchShelfTriState.PARTIAL -> "~ "
+                            BatchShelfTriState.NONE -> "+ "
+                        }
+                        val bg = when (st) {
+                            BatchShelfTriState.ALL -> goldAccent.copy(alpha = 0.24f)
+                            BatchShelfTriState.PARTIAL -> Color(0xFF33415E).copy(alpha = 0.72f)
+                            BatchShelfTriState.NONE -> Color(0xFF101726).copy(alpha = 0.8f)
+                        }
+                        val border = when (st) {
+                            BatchShelfTriState.ALL -> goldAccent.copy(alpha = 0.9f)
+                            BatchShelfTriState.PARTIAL -> goldAccent.copy(alpha = 0.5f)
+                            BatchShelfTriState.NONE -> Color(0xFF33415E)
+                        }
+                        val textColor = when (st) {
+                            BatchShelfTriState.ALL -> goldAccent
+                            BatchShelfTriState.PARTIAL -> Color(0xFFF1F5F9)
+                            BatchShelfTriState.NONE -> Color(0xFFCBD5E1)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(bg)
+                                .border(1.dp, border, RoundedCornerShape(14.dp))
+                                .clickable {
+                                    statesMap[shelf] = if (st == BatchShelfTriState.ALL) {
+                                        BatchShelfTriState.NONE
+                                    } else {
+                                        BatchShelfTriState.ALL
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            androidx.compose.material3.Text(
+                                text = "$prefix$shelf",
+                                color = textColor,
+                                fontSize = 13.sp,
+                                fontWeight = if (st == BatchShelfTriState.ALL) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+
+                androidx.compose.material3.OutlinedTextField(
+                    value = newShelfInput,
+                    onValueChange = { newShelfInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = {
+                        androidx.compose.material3.Text(
+                            text = stringResource(R.string.shelf_input_hint),
+                            color = Color(0xFF64748B),
+                            fontSize = 13.sp
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = goldAccent,
+                        unfocusedBorderColor = Color(0xFF33415E),
+                        focusedTextColor = Color(0xFFF1F5F9),
+                        unfocusedTextColor = Color(0xFFF1F5F9),
+                        cursorColor = goldAccent
+                    )
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = {
+                    val toAdd = LinkedHashSet<String>()
+                    val toRemove = LinkedHashSet<String>()
+                    for ((shelf, st) in statesMap) {
+                        val init = initialStates[shelf] ?: BatchShelfTriState.NONE
+                        if (st != init) {
+                            when (st) {
+                                BatchShelfTriState.ALL -> toAdd.add(shelf)
+                                BatchShelfTriState.NONE -> toRemove.add(shelf)
+                                BatchShelfTriState.PARTIAL -> Unit
+                            }
+                        }
+                    }
+                    val custom = BookShelvesHelper.sanitizeShelfName(newShelfInput)
+                    if (custom.isNotEmpty()) {
+                        toAdd.add(custom)
+                        toRemove.removeAll { it.equals(custom, ignoreCase = true) }
+                    }
+                    onApply(toAdd, toRemove)
+                }
+            ) {
+                androidx.compose.material3.Text(
+                    text = stringResource(R.string.shelf_save_action),
+                    color = goldAccent,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                androidx.compose.material3.Text(
+                    text = stringResource(R.string.cancel),
+                    color = Color(0xFF94A3B8)
+                )
+            }
+        }
+    )
+}
+
+@Composable
+private fun BatchReadingStatusGlassDialog(
+    selectedBooks: List<BookEntity>,
+    onDismiss: () -> Unit,
+    onApplyStatus: (BookReadingStatus.ReadingCategory) -> Unit
+) {
+    val goldAccent = Color(0xFFE5C07B)
+    val anyStarted = remember(selectedBooks) { selectedBooks.any { BookReadingStatus.hasStartedReading(it) } }
+    var confirmResetUnread by remember { mutableStateOf(false) }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF192236),
+        titleContentColor = Color(0xFFF1F5F9),
+        textContentColor = Color(0xFFF1F5F9),
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                androidx.compose.material3.Icon(
+                    imageVector = Icons.Default.TaskAlt,
+                    contentDescription = null,
+                    tint = goldAccent,
+                    modifier = Modifier.size(22.dp)
+                )
+                androidx.compose.material3.Text(
+                    text = if (confirmResetUnread) {
+                        stringResource(R.string.status_reset_title)
+                    } else {
+                        stringResource(R.string.batch_status_dialog_title, selectedBooks.size)
+                    },
+                    color = Color(0xFFF1F5F9),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            if (confirmResetUnread) {
+                androidx.compose.material3.Text(
+                    text = stringResource(R.string.batch_status_reset_warning, selectedBooks.size),
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 13.5.sp
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BatchStatusOptionCard(
+                        icon = Icons.Default.MenuBook,
+                        title = stringResource(R.string.status_reading),
+                        subtitle = stringResource(R.string.batch_status_reading_desc),
+                        accent = goldAccent,
+                        onClick = { onApplyStatus(BookReadingStatus.ReadingCategory.READING) }
+                    )
+                    BatchStatusOptionCard(
+                        icon = Icons.Default.CheckCircle,
+                        title = stringResource(R.string.status_finished),
+                        subtitle = stringResource(R.string.batch_status_finished_desc),
+                        accent = goldAccent,
+                        onClick = { onApplyStatus(BookReadingStatus.ReadingCategory.FINISHED) }
+                    )
+                    BatchStatusOptionCard(
+                        icon = Icons.Default.RadioButtonUnchecked,
+                        title = stringResource(R.string.status_unread),
+                        subtitle = stringResource(R.string.batch_status_unread_desc),
+                        accent = Color(0xFFFF8A65),
+                        onClick = {
+                            if (anyStarted) {
+                                confirmResetUnread = true
+                            } else {
+                                onApplyStatus(BookReadingStatus.ReadingCategory.UNREAD)
+                            }
+                        }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (confirmResetUnread) {
+                androidx.compose.material3.TextButton(
+                    onClick = { onApplyStatus(BookReadingStatus.ReadingCategory.UNREAD) }
+                ) {
+                    androidx.compose.material3.Text(
+                        text = stringResource(R.string.status_reset_confirm),
+                        color = Color(0xFFFF6B6B),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(
+                onClick = {
+                    if (confirmResetUnread) confirmResetUnread = false else onDismiss()
+                }
+            ) {
+                androidx.compose.material3.Text(
+                    text = stringResource(R.string.cancel),
+                    color = Color(0xFF94A3B8)
+                )
+            }
+        }
+    )
+}
+
+@Composable
+private fun BatchStatusOptionCard(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF101726).copy(alpha = 0.8f))
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        androidx.compose.material3.Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(20.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            androidx.compose.material3.Text(
+                text = title,
+                color = Color(0xFFF1F5F9),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            androidx.compose.material3.Text(
+                text = subtitle,
+                color = Color(0xFF94A3B8),
+                fontSize = 11.5.sp
+            )
         }
     }
 }

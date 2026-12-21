@@ -307,8 +307,10 @@ class MainActivity : BaseActivity() {
 
         navView.setNavigationItemSelectedListener { menuItem ->
             when (menuItem.itemId) {
+                R.id.nav_recommended -> openRecommendedFragment()
                 R.id.nav_quotes -> openQuotesFragment()
                 R.id.nav_stats -> openStatsFragment()
+                R.id.nav_opds -> openOpdsFragment()
                 R.id.nav_sync -> openSyncFragment()
                 R.id.nav_favorites -> openFavoritesFragment()
                 R.id.nav_new_books -> openNewBooksFragment()
@@ -371,6 +373,7 @@ class MainActivity : BaseActivity() {
         }
         com.nightread.app.service.ReminderWorker.updateLastOpenTime(this)
         com.nightread.app.service.ReminderWorker.schedule(this)
+        com.nightread.app.service.SilentBookPrefetchWorker.schedulePeriodic(this)
 
         if (!isSplashActive && hasStoragePermission()) {
             val now = System.currentTimeMillis()
@@ -405,6 +408,12 @@ class MainActivity : BaseActivity() {
             .commit()
     }
 
+    fun openRecommendedFragment() {
+        supportFragmentManager.beginTransaction()
+            .replace(R.id.fragment_container, com.nightread.app.ui.RecommendedBooksFragment())
+            .commit()
+    }
+
     fun openQuotesFragment() {
         supportFragmentManager.beginTransaction()
             .replace(R.id.fragment_container, com.nightread.app.ui.QuotesFragment())
@@ -414,6 +423,12 @@ class MainActivity : BaseActivity() {
     fun openStatsFragment() {
         supportFragmentManager.beginTransaction()
             .replace(R.id.fragment_container, com.nightread.app.ui.ReadingStatsFragment())
+            .commit()
+    }
+
+    fun openOpdsFragment() {
+        supportFragmentManager.beginTransaction()
+            .replace(R.id.fragment_container, com.nightread.app.ui.OpdsCatalogFragment())
             .commit()
     }
 

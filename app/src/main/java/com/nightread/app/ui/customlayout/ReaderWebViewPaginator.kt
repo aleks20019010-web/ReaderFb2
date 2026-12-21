@@ -254,15 +254,20 @@ object ReaderWebViewPaginator {
                         margin-bottom: 0.2em;
                     }
                     img {
-                        max-width: 100%;
-                        max-height: calc(100vh - ${safeTopPadding + safeBottomPadding + 24}px);
+                        max-width: calc(100% - ${safeLeftPadding + safeRightPadding}px);
+                        max-height: calc(100vh - ${safeTopPadding + safeBottomPadding + 28}px);
                         height: auto;
                         display: block;
-                        margin: 0.5em auto;
+                        margin: 0.65em auto;
                         object-fit: contain;
+                        border-radius: 6px;
                         break-inside: avoid;
                         page-break-inside: avoid;
                         -webkit-column-break-inside: avoid;
+                    }
+                    img.book-illustration, figure.book-illustration {
+                        text-indent: 0 !important;
+                        text-align: center !important;
                     }
                     sup {
                         font-size: 0.75em;
@@ -283,10 +288,21 @@ object ReaderWebViewPaginator {
                     p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, li, div, span {
                         color: $textColorHex !important;
                     }
-                    .note {
-                        color: #007AFF !important;
-                        text-decoration: underline;
+                    a.footnote-ref, a.footnote-ref *, .footnote-ref, .note {
+                        color: ${if (isDarkBg) "#E5C07B" else "#B47218"} !important;
+                        text-decoration: underline !important;
+                        text-underline-offset: 2px;
+                        font-size: 0.85em;
+                        padding: 0 3px;
+                        border-radius: 4px;
+                        background-color: ${if (isDarkBg) "rgba(229,192,123,0.12)" else "rgba(180,114,24,0.10)"};
+                        vertical-align: super;
+                        line-height: 0;
                         cursor: pointer;
+                    }
+                    a.footnote-ref sup {
+                        font-size: 1em;
+                        vertical-align: baseline;
                     }
                 </style>
             </head>
@@ -911,7 +927,8 @@ object ReaderWebViewPaginator {
                             'mark.nr-tts-active { background-color: ' + ttsBgNow + ' !important; color: inherit !important; box-shadow: 0 0 0 1px ' + ttsOutlineNow + ' !important; } ' +
                             'h1, h2, h3, h4, h5, h6, .chapter-title, .prologue-title, .annotation-title { text-align: center !important; text-indent: 0 !important; } ' +
                             'h1, h2, h3, h4, h5, h6, .chapter-title, .prologue-title, .annotation-title, b, strong { font-weight: 700 !important; font-variation-settings: "wght" 700 !important; -webkit-text-stroke: 0px transparent !important; } ' +
-                            '.note { color: #007AFF !important; }';
+                            'img { max-width: calc(100% - ' + (leftPaddingDp + rightPaddingDp) + 'px) !important; max-height: calc(100vh - ' + (topPaddingDp + bottomPaddingDp + 28) + 'px) !important; } ' +
+                            'a.footnote-ref, a.footnote-ref *, .footnote-ref, .note { color: ' + (isDarkNow ? '#E5C07B' : '#B47218') + ' !important; background-color: ' + (isDarkNow ? 'rgba(229,192,123,0.12)' : 'rgba(180,114,24,0.10)') + ' !important; text-decoration: underline !important; }';
 
                         requestAnimationFrame(function() {
                             syncViewportMetrics();
@@ -1468,6 +1485,64 @@ object ReaderWebViewPaginator {
                         }
                     };
 
+                    window.findInteractiveAtPoint = function(xNorm, yNorm) {
+                        try {
+                            var x = Math.round((Number(xNorm) || 0) * window.innerWidth);
+                            var y = Math.round((Number(yNorm) || 0) * window.innerHeight);
+
+                            var marks = document.querySelectorAll('mark.nr-note-hl');
+                            for (var i = 0; i < marks.length; i++) {
+                                var mark = marks[i];
+                                var rects = mark.getClientRects ? mark.getClientRects() : null;
+                                if (!rects || !rects.length) continue;
+                                for (var j = 0; j < rects.length; j++) {
+                                    var rc = rects[j];
+                                    if (x >= rc.left - 3 && x <= rc.right + 3 && y >= rc.top - 4 && y <= rc.bottom + 4) {
+                                        var idNum = parseInt(mark.getAttribute('data-note-id'), 10);
+                                        if (!isNaN(idNum) && idNum > 0) {
+                                            return JSON.stringify({ kind: 'highlight', id: idNum });
+                                        }
+                                    }
+                                }
+                            }
+
+                            var notes = document.querySelectorAll('a.footnote-ref, a.noteref, a[href^="#"], .note');
+                            for (var n = 0; n < notes.length; n++) {
+                                var el = notes[n];
+                                var href = el.getAttribute('href') || el.getAttribute('data-note-id') || '';
+                                if (!href) continue;
+                                var nRects = el.getClientRects ? el.getClientRects() : null;
+                                if (!nRects || !nRects.length) continue;
+                                for (var k = 0; k < nRects.length; k++) {
+                                    var nr = nRects[k];
+                                    if (nr.width <= 0 || nr.height <= 0) continue;
+                                    if (x >= nr.left - 10 && x <= nr.right + 10 && y >= nr.top - 10 && y <= nr.bottom + 10) {
+                                        var lbl = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+                                        return JSON.stringify({ kind: 'footnote', href: href, label: lbl });
+                                    }
+                                }
+                            }
+
+                            var imgs = document.querySelectorAll('img');
+                            for (var m = 0; m < imgs.length; m++) {
+                                var img = imgs[m];
+                                var irc = img.getBoundingClientRect ? img.getBoundingClientRect() : null;
+                                if (!irc || irc.width < 24 || irc.height < 24) continue;
+                                if (x >= irc.left - 4 && x <= irc.right + 4 && y >= irc.top - 4 && y <= irc.bottom + 4) {
+                                    var src = img.getAttribute('src') || img.currentSrc || '';
+                                    if (src) {
+                                        var alt = (img.getAttribute('alt') || '').trim();
+                                        return JSON.stringify({ kind: 'image', src: src, alt: alt });
+                                    }
+                                }
+                            }
+
+                            return JSON.stringify({ kind: 'none' });
+                        } catch (e) {
+                            return JSON.stringify({ kind: 'none' });
+                        }
+                    };
+
                     window.highlightTtsSegment = function(snippet, approxOffset) {
                         try {
                             window.clearTtsHighlight();
@@ -1804,7 +1879,7 @@ object ReaderWebViewPaginator {
             } else {
                 processedLine = processedLine.replace(ANY_MARKUP_TAG_REGEX, "").trim()
                 if (processedLine.isEmpty()) continue
-                val startsWithBlockTag = Regex("^<(?:p|div|blockquote|h[1-6]|ul|ol|table|hr)\\b", RegexOption.IGNORE_CASE).containsMatchIn(processedLine)
+                val startsWithBlockTag = Regex("^<(?:p|div|blockquote|h[1-6]|ul|ol|table|hr|img|figure)\\b", RegexOption.IGNORE_CASE).containsMatchIn(processedLine)
                 if (!startsWithBlockTag) {
                     val escaped = escapeHtmlPreservingTags(processedLine)
                     processedLine = "<p data-offset=\"$lineStartOffset\">$escaped</p>"

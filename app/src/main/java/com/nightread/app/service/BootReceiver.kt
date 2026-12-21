@@ -25,6 +25,7 @@ class BootReceiver : BroadcastReceiver() {
             ) {
                 AutoDiscoveryWorker.schedule(context)
                 AutoDiscoveryWorker.scheduleContentTriggered(context)
+                SilentBookPrefetchWorker.schedulePeriodic(context)
             }
         }
     }

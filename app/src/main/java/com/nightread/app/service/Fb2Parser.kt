@@ -148,10 +148,12 @@ object Fb2Parser : BookParser {
         var inBody = false
         var isNotesBody = false
         var inTitle = false
+        var inParagraph = false
         var currentTag = ""
         val currentSectionTitle = StringBuilder()
         val currentParagraph = StringBuilder()
         val styleTagStack = ArrayDeque<String?>()
+        val footnoteLinkStack = ArrayDeque<Boolean>()
         var currentNoteId = ""
         val currentNoteText = StringBuilder()
         var parserFailedEarly = false
@@ -180,8 +182,10 @@ object Fb2Parser : BookParser {
                             }
                             "subtitle" -> {
                                 if (inBody && !isNotesBody) {
+                                    inParagraph = true
                                     currentParagraph.clear()
                                     styleTagStack.clear()
+                                    footnoteLinkStack.clear()
                                 }
                             }
                             "section" -> {
@@ -192,9 +196,38 @@ object Fb2Parser : BookParser {
                                 }
                             }
                             "p", "v" -> {
-                                if (!inTitle) {
+                                if (!inTitle && !isNotesBody) {
+                                    inParagraph = true
                                     currentParagraph.clear()
                                     styleTagStack.clear()
+                                    footnoteLinkStack.clear()
+                                }
+                            }
+                            "a" -> {
+                                if (inBody && !isNotesBody && !inTitle) {
+                                    val href = extractAttrHref(parser).orEmpty()
+                                    val linkType = parser.getAttributeValue(null, "type")?.lowercase().orEmpty()
+                                    val isNoteHref = href.startsWith("#") || linkType == "note"
+                                    val targetId = href.removePrefix("#").trim()
+                                    if (isNoteHref && targetId.isNotEmpty()) {
+                                        footnoteLinkStack.addLast(true)
+                                        currentParagraph.append("<a class=\"footnote-ref\" href=\"#${escapeHtmlAttrValue(targetId)}\">")
+                                    } else {
+                                        footnoteLinkStack.addLast(false)
+                                    }
+                                }
+                            }
+                            "image" -> {
+                                if (inBody && !isNotesBody && !inTitle) {
+                                    val rawHref = extractAttrHref(parser).orEmpty()
+                                    val imgId = rawHref.removePrefix("#").trim()
+                                    if (imgId.isNotEmpty()) {
+                                        if (inParagraph) {
+                                            currentParagraph.append("\n[[NR_IMG:$imgId]]\n")
+                                        } else {
+                                            contentBuilder.append("[[NR_IMG:$imgId]]\n\n")
+                                        }
+                                    }
                                 }
                             }
                             "emphasis", "em", "i" -> {
@@ -277,26 +310,42 @@ object Fb2Parser : BookParser {
                             "body" -> {
                                 inBody = false
                                 isNotesBody = false
+                                inParagraph = false
                             }
                             "title" -> {
                                 if (inBody && inTitle) {
                                     inTitle = false
-                                    val t = currentSectionTitle.toString()
-                                        .replace(Regex("\\s+"), " ")
-                                        .trim()
-                                    if (t.isNotEmpty()) {
-                                        contentBuilder.append("[CHAPTER]").append(t).append("[/CHAPTER]\n\n")
+                                    if (isNotesBody) {
+                                        if (currentNoteId.isNotEmpty() && currentNoteText.isNotEmpty()) {
+                                            currentNoteText.append(" — ")
+                                        }
+                                    } else {
+                                        val t = currentSectionTitle.toString()
+                                            .replace(Regex("\\s+"), " ")
+                                            .trim()
+                                        if (t.isNotEmpty()) {
+                                            contentBuilder.append("[CHAPTER]").append(t).append("[/CHAPTER]\n\n")
+                                        }
                                     }
                                 }
                             }
                             "subtitle" -> {
                                 if (inBody && !isNotesBody) {
+                                    inParagraph = false
                                     val s = currentParagraph.toString().trim()
                                     if (s.isNotEmpty()) {
                                         contentBuilder.append(s).append("\n\n")
                                     }
                                     currentParagraph.clear()
                                     styleTagStack.clear()
+                                    footnoteLinkStack.clear()
+                                }
+                            }
+                            "a" -> {
+                                if (inBody && !isNotesBody && !inTitle && footnoteLinkStack.isNotEmpty()) {
+                                    if (footnoteLinkStack.removeLast()) {
+                                        currentParagraph.append("</a>")
+                                    }
                                 }
                             }
                             "emphasis", "em", "i" -> {
@@ -330,22 +379,31 @@ object Fb2Parser : BookParser {
                                     annotationBuilder.append("\n")
                                 } else if (inBody) {
                                     if (isNotesBody && currentNoteId.isNotEmpty()) {
-                                        currentNoteText.append(" ")
+                                        currentNoteText.append("\n")
                                     } else if (inTitle) {
                                         currentSectionTitle.append(" ")
                                     } else {
+                                        inParagraph = false
                                         val p = currentParagraph.toString().trim()
                                         if (p.isNotEmpty()) {
                                             contentBuilder.append(p).append("\n\n")
                                         }
                                         currentParagraph.clear()
                                         styleTagStack.clear()
+                                        footnoteLinkStack.clear()
                                     }
                                 }
                             }
                             "section" -> {
                                 if (isNotesBody && currentNoteId.isNotEmpty()) {
-                                    notes[currentNoteId] = currentNoteText.toString().trim()
+                                    val cleanedNote = currentNoteText.toString()
+                                        .replace(Regex("[ \\t\\r]+"), " ")
+                                        .replace(Regex(" *\\n *"), "\n")
+                                        .replace(Regex("\\n{3,}"), "\n\n")
+                                        .trim()
+                                    if (cleanedNote.isNotEmpty()) {
+                                        notes[currentNoteId] = cleanedNote
+                                    }
                                     currentNoteId = ""
                                 }
                             }
@@ -368,6 +426,9 @@ object Fb2Parser : BookParser {
                 finalContent = fallbackText
             }
         }
+        if (notes.isEmpty()) {
+            extractNotesFallback(rawXml, notes)
+        }
 
         if (title.isBlank()) {
             TITLE_REGEX.find(rawXml.take(65536))?.groupValues?.get(1)?.let {
@@ -385,6 +446,51 @@ object Fb2Parser : BookParser {
             notes = notes,
             annotation = annotationBuilder.toString().trim().ifBlank { null }
         )
+    }
+
+    private fun extractAttrHref(parser: XmlPullParser): String? {
+        for (i in 0 until parser.attributeCount) {
+            val attrName = parser.getAttributeName(i)?.lowercase() ?: continue
+            if (attrName == "href" || attrName.endsWith(":href")) {
+                return parser.getAttributeValue(i)?.trim()
+            }
+        }
+        return null
+    }
+
+    private fun escapeHtmlAttrValue(value: String): String {
+        return value
+            .replace("&", "")
+            .replace("\"", "")
+            .replace("'", "")
+            .replace("<", "")
+            .replace(">", "")
+            .trim()
+    }
+
+    private fun extractNotesFallback(rawXml: String, notesOut: MutableMap<String, String>) {
+        val notesBodyMatch = Regex(
+            "<body\\b[^>]*name\\s*=\\s*[\"'](?:notes|comments)[\"'][^>]*>(.*?)</body>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        ).find(rawXml) ?: return
+        val secRegex = Regex(
+            "<section\\b[^>]*\\bid\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</section>",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        for (sec in secRegex.findAll(notesBodyMatch.groupValues[1])) {
+            val id = sec.groupValues[1].trim()
+            val body = sec.groupValues[2]
+                .replace(Regex("</(?:p|title|subtitle|v)>", RegexOption.IGNORE_CASE), "\n")
+                .replace(Regex("<[^>]+>"), " ")
+                .let { decodeCommonEntities(decodeXmlEntities(it)) }
+                .replace(Regex("[ \\t\\r]+"), " ")
+                .replace(Regex(" *\\n *"), "\n")
+                .replace(Regex("\\n{3,}"), "\n\n")
+                .trim()
+            if (id.isNotEmpty() && body.isNotEmpty()) {
+                notesOut[id] = body
+            }
+        }
     }
 
     private fun readFb2TextBeforeBinary(stream: InputStream, charset: Charset): String {

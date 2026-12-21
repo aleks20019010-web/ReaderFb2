@@ -66,6 +66,7 @@ class BookReaderActivity : FragmentActivity() {
             var bookTitle by remember { mutableStateOf("Загрузка книги...") }
             var authorName by remember { mutableStateOf("") }
             var bookText by remember { mutableStateOf("") }
+            var bookNotesMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
             var isLoading by remember { mutableStateOf(true) }
 
             LaunchedEffect(sha1) {
@@ -82,33 +83,86 @@ class BookReaderActivity : FragmentActivity() {
                                 val memCached = com.nightread.app.data.ReaderDocumentCache.getRawContent(sha1)
                                 if (!memCached.isNullOrEmpty()) {
                                     bookText = memCached
+                                    val cachedNotes = com.nightread.app.data.ReaderDocumentCache.getNotes(sha1)
+                                        ?: com.nightread.app.data.BookMediaHelper.loadNotes(applicationContext, sha1)
+                                    bookNotesMap = cachedNotes
+                                    if (cachedNotes.isNotEmpty()) {
+                                        com.nightread.app.data.ReaderDocumentCache.putNotes(sha1, cachedNotes)
+                                    }
                                 } else {
-                                    val contentFile = File(cacheDir, "$sha1.rich.content")
+                                    val legacyContentFile = File(cacheDir, "$sha1.rich.content")
+                                    if (legacyContentFile.exists()) {
+                                        runCatching { legacyContentFile.delete() }
+                                    }
+                                    val contentFile = File(cacheDir, "$sha1.rich.v2.content")
                                     val diskFile = if (!book.filePath.isNullOrEmpty()) File(book.filePath) else null
                                     if (contentFile.exists()) {
                                         val cached = try { contentFile.readText() } catch (_: Throwable) { "" }
                                         val diskLen = diskFile?.takeIf { it.exists() }?.length() ?: 0L
                                         val looksTruncated = diskLen > 8000L && cached.length < 1500 && !cached.contains("[CHAPTER]")
                                         val missingParagraphBreaks = cached.length > 2000 && !cached.contains("\n")
-                                        if (cached.isBlank() || cached.contains("\ufffd") || cached.startsWith("[sGv") || looksTruncated || missingParagraphBreaks) {
+                                        val hasUnresolvedMarkers = cached.contains("[[NR_IMG:")
+                                        if (cached.isBlank() || cached.contains("\ufffd") || cached.startsWith("[sGv") || looksTruncated || missingParagraphBreaks || hasUnresolvedMarkers) {
                                             contentFile.delete()
                                         }
                                     }
                                     if (contentFile.exists()) {
                                         bookText = cleanHtmlContent(contentFile.readText())
-                                    } else if (diskFile != null && diskFile.exists()) {
-                                        val ext = diskFile.extension.lowercase()
-                                        val text = when (ext) {
-                                            "fb3" -> com.nightread.app.service.Fb3Parser.parse(diskFile, diskFile.nameWithoutExtension).content
-                                            "epub" -> com.nightread.app.service.EpubParser.parse(diskFile, diskFile.nameWithoutExtension).content
-                                            "fb2" -> com.nightread.app.service.Fb2Parser.parseFullFb2(diskFile, diskFile.nameWithoutExtension).content
-                                            "mobi", "azw", "azw3" -> com.nightread.app.service.MobiParser.parse(diskFile, diskFile.nameWithoutExtension).content
-                                            "zip", "fbz" -> readZipFile(diskFile)
-                                            else -> decodeBytesToString(diskFile.readBytes())
+                                        val diskNotes = com.nightread.app.data.BookMediaHelper.loadNotes(applicationContext, sha1)
+                                        bookNotesMap = diskNotes
+                                        if (diskNotes.isNotEmpty()) {
+                                            com.nightread.app.data.ReaderDocumentCache.putNotes(sha1, diskNotes)
                                         }
-                                        val cleaned = cleanHtmlContent(text)
+                                    } else if (diskFile != null && diskFile.exists()) {
+                                        val mediaDir = com.nightread.app.data.BookMediaHelper.getMediaDir(applicationContext, sha1)
+                                        val ext = diskFile.extension.lowercase()
+                                        val (rawText, parsedNotes) = when (ext) {
+                                            "fb3" -> {
+                                                val parsed = com.nightread.app.service.Fb3Parser.parseFb3(
+                                                    file = diskFile,
+                                                    defaultTitle = diskFile.nameWithoutExtension,
+                                                    extractContent = true,
+                                                    mediaDir = mediaDir
+                                                )
+                                                parsed.content to parsed.notes
+                                            }
+                                            "epub" -> {
+                                                val parsed = com.nightread.app.service.EpubParser.parseForReader(
+                                                    file = diskFile,
+                                                    defaultTitle = diskFile.nameWithoutExtension,
+                                                    mediaDir = mediaDir
+                                                )
+                                                parsed.content to parsed.notes
+                                            }
+                                            "fb2" -> {
+                                                val parsed = com.nightread.app.service.Fb2Parser.parseFullFb2(diskFile, diskFile.nameWithoutExtension)
+                                                val imgIds = com.nightread.app.data.BookMediaHelper.collectFb2ImageIds(parsed.content)
+                                                val resolved = if (imgIds.isNotEmpty()) {
+                                                    val idToUri = com.nightread.app.data.BookMediaHelper.extractFb2ImagesFromFile(diskFile, mediaDir, imgIds)
+                                                    com.nightread.app.data.BookMediaHelper.resolveFb2ImagePlaceholders(parsed.content, idToUri)
+                                                } else {
+                                                    parsed.content
+                                                }
+                                                resolved to parsed.notes
+                                            }
+                                            "mobi", "azw", "azw3" -> {
+                                                val parsed = com.nightread.app.service.MobiParser.parse(diskFile, diskFile.nameWithoutExtension)
+                                                parsed.content to parsed.notes
+                                            }
+                                            "zip", "fbz" -> {
+                                                val zipRes = readZipFile(diskFile, mediaDir)
+                                                zipRes.content to zipRes.notes
+                                            }
+                                            else -> decodeBytesToString(diskFile.readBytes()) to emptyMap()
+                                        }
+                                        val cleaned = cleanHtmlContent(rawText)
                                         if (cleaned.isNotBlank()) {
-                                            try { contentFile.writeText(cleaned) } catch (e: Exception) {}
+                                            try { contentFile.writeText(cleaned) } catch (_: Exception) {}
+                                        }
+                                        bookNotesMap = parsedNotes
+                                        com.nightread.app.data.BookMediaHelper.saveNotes(applicationContext, sha1, parsedNotes)
+                                        if (parsedNotes.isNotEmpty()) {
+                                            com.nightread.app.data.ReaderDocumentCache.putNotes(sha1, parsedNotes)
                                         }
                                         bookText = cleaned
                                     } else if (!book.filePath.isNullOrEmpty()) {
@@ -147,6 +201,7 @@ class BookReaderActivity : FragmentActivity() {
                 bookTitle = bookTitle,
                 authorAndChapter = if (authorName.isNotEmpty()) authorName else "Чтение",
                 mainText = bookText,
+                notesMap = bookNotesMap,
                 isLoading = isLoading,
                 initialOffsetExtra = initialNavigateOffset,
                 onBackClick = { finish() }
@@ -321,11 +376,17 @@ class BookReaderActivity : FragmentActivity() {
         }
     }
 
+    private data class ZipReadResult(
+        val content: String,
+        val notes: Map<String, String> = emptyMap()
+    )
+
     private fun cleanHtmlContent(html: String): String {
         if (html.isBlank()) return ""
         val hasHtmlTags = Regex("<(?:p|div|br|h[1-6]|html|body|span|section|blockquote|li|tr)\\b", RegexOption.IGNORE_CASE).containsMatchIn(html)
         if (!hasHtmlTags) {
             return html
+                .replace(Regex("\\[\\[NR_IMG:[^\\]]+\\]\\]"), "")
                 .replace("\r\n", "\n")
                 .replace("\r", "\n")
                 .replace("&nbsp;", " ")
@@ -342,7 +403,61 @@ class BookReaderActivity : FragmentActivity() {
                 .trim()
         }
         return try {
-            val normalizedHtml = html
+            val stashedTags = mutableListOf<String>()
+            fun stashSafeTag(tagHtml: String): String {
+                val idx = stashedTags.size
+                stashedTags.add(tagHtml)
+                return "@@NR_SAFE_${idx}@@"
+            }
+
+            var preprocessed = html.replace(Regex("\\[\\[NR_IMG:[^\\]]+\\]\\]"), "")
+
+            // Preserve safe local book illustrations (<img src="file://..."|data:image/...>)
+            val imgRegex = Regex("<img\\b([^>]*)/?>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            preprocessed = imgRegex.replace(preprocessed) { m ->
+                val attrs = m.groupValues[1]
+                val src = Regex("""\bsrc\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
+                if (src.startsWith("file://", ignoreCase = true) || src.startsWith("data:image/", ignoreCase = true)) {
+                    val alt = Regex("""\balt\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
+                        .find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
+                    val safeSrc = src.replace("\"", "&quot;")
+                    val safeAlt = alt.replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+                    "\n\n" + stashSafeTag("<img class=\"book-illustration\" src=\"$safeSrc\" alt=\"$safeAlt\" />") + "\n\n"
+                } else {
+                    ""
+                }
+            }
+
+            // Preserve safe internal footnote anchors (<a href="#..." ...>...</a>)
+            val anchorRegex = Regex("<a\\b([^>]*)>(.*?)</a>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            preprocessed = anchorRegex.replace(preprocessed) { m ->
+                val attrs = m.groupValues[1]
+                val innerRaw = m.groupValues[2]
+                val href = Regex("""\bhref\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
+                val cls = Regex("""\bclass\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
+                val isSafeInternal = href.startsWith("#") ||
+                    (cls.contains("footnote-ref", ignoreCase = true) && !href.contains("javascript:", ignoreCase = true))
+                if (isSafeInternal && href.isNotEmpty()) {
+                    val targetId = href.substringAfter('#', href).trim()
+                    val safeHref = "#${targetId.replace("\"", "&quot;")}"
+                    val cleanInner = innerRaw
+                        .replace(Regex("<(?!/?(?:sup|sub|b|i|span)\\b)[^>]*>", RegexOption.IGNORE_CASE), "")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                    if (cleanInner.isNotEmpty() && targetId.isNotEmpty()) {
+                        stashSafeTag("<a class=\"footnote-ref\" href=\"$safeHref\">$cleanInner</a>")
+                    } else {
+                        innerRaw
+                    }
+                } else {
+                    innerRaw
+                }
+            }
+
+            var normalizedHtml = preprocessed
                 .replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "")
                 .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "")
                 .replace(Regex("<h[1-3][^>]*>(.*?)</h[1-3]>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))) { m ->
@@ -361,6 +476,13 @@ class BookReaderActivity : FragmentActivity() {
                 .replace(Regex("</(?:s|del|strike)>", RegexOption.IGNORE_CASE), "</s>")
                 .replace(Regex("<(sup|sub|code)\\b[^>]*>", RegexOption.IGNORE_CASE), "<$1>")
                 .replace(Regex("<(?!/?(?:b|i|u|s|sup|sub|code)\\b)[^>]*>", RegexOption.IGNORE_CASE), "")
+
+            if (stashedTags.isNotEmpty()) {
+                normalizedHtml = Regex("@@NR_SAFE_(\\d+)@@").replace(normalizedHtml) { m ->
+                    val idx = m.groupValues[1].toIntOrNull() ?: -1
+                    if (idx in stashedTags.indices) stashedTags[idx] else ""
+                }
+            }
 
             normalizedHtml
                 .replace("&nbsp;", " ")
@@ -385,14 +507,23 @@ class BookReaderActivity : FragmentActivity() {
         }
     }
 
-    private fun readZipFile(file: File): String {
+    private fun readZipFile(file: File, mediaDir: File): ZipReadResult {
         if (com.nightread.app.service.Fb3Parser.isFb3(file)) {
-            val parsed = com.nightread.app.service.Fb3Parser.parseFb3(file, file.nameWithoutExtension)
-            if (parsed.content.isNotBlank()) return parsed.content
+            val parsed = com.nightread.app.service.Fb3Parser.parseFb3(
+                file = file,
+                defaultTitle = file.nameWithoutExtension,
+                extractContent = true,
+                mediaDir = mediaDir
+            )
+            if (parsed.content.isNotBlank()) return ZipReadResult(parsed.content, parsed.notes)
         }
         if (com.nightread.app.data.EpubIdentifierHelper.isEpub(file)) {
-            val parsed = com.nightread.app.service.EpubParser.parse(file, file.nameWithoutExtension)
-            if (parsed.content.isNotBlank()) return parsed.content
+            val parsed = com.nightread.app.service.EpubParser.parseForReader(
+                file = file,
+                defaultTitle = file.nameWithoutExtension,
+                mediaDir = mediaDir
+            )
+            if (parsed.content.isNotBlank()) return ZipReadResult(parsed.content, parsed.notes)
         }
         try {
             java.io.FileInputStream(file).buffered().use { fis ->
@@ -406,19 +537,37 @@ class BookReaderActivity : FragmentActivity() {
                             when {
                                 entryName.endsWith(".fb3") -> {
                                     val bytes = zis.readBytes()
-                                    val parsed = com.nightread.app.service.Fb3Parser.parseBytes(bytes, fileName.removeSuffix(".fb3"))
-                                    if (parsed.content.isNotBlank()) return parsed.content
+                                    val parsed = com.nightread.app.service.Fb3Parser.parseBytes(
+                                        bytes = bytes,
+                                        defaultTitle = fileName.removeSuffix(".fb3"),
+                                        extractContent = true,
+                                        mediaDir = mediaDir
+                                    )
+                                    if (parsed.content.isNotBlank()) return ZipReadResult(parsed.content, parsed.notes)
                                 }
                                 entryName.endsWith(".fb2") -> {
                                     val parsed = com.nightread.app.service.Fb2Parser.parseFullFb2Stream(zis, fileName.removeSuffix(".fb2"))
-                                    if (parsed.content.isNotBlank()) return parsed.content
+                                    if (parsed.content.isNotBlank()) {
+                                        val imgIds = com.nightread.app.data.BookMediaHelper.collectFb2ImageIds(parsed.content)
+                                        val resolved = if (imgIds.isNotEmpty()) {
+                                            val idToUri = com.nightread.app.data.BookMediaHelper.extractFb2ImagesFromFile(file, mediaDir, imgIds)
+                                            com.nightread.app.data.BookMediaHelper.resolveFb2ImagePlaceholders(parsed.content, idToUri)
+                                        } else {
+                                            parsed.content
+                                        }
+                                        return ZipReadResult(resolved, parsed.notes)
+                                    }
                                 }
                                 entryName.endsWith(".epub") -> {
                                     val tempEpub = File.createTempFile("read_epub_", ".epub", cacheDir)
                                     try {
                                         tempEpub.outputStream().buffered().use { fos -> zis.copyTo(fos) }
-                                        val parsed = com.nightread.app.service.EpubParser.parse(tempEpub, fileName.removeSuffix(".epub"))
-                                        if (parsed.content.isNotBlank()) return parsed.content
+                                        val parsed = com.nightread.app.service.EpubParser.parseForReader(
+                                            file = tempEpub,
+                                            defaultTitle = fileName.removeSuffix(".epub"),
+                                            mediaDir = mediaDir
+                                        )
+                                        if (parsed.content.isNotBlank()) return ZipReadResult(parsed.content, parsed.notes)
                                     } finally {
                                         tempEpub.delete()
                                     }
@@ -426,11 +575,11 @@ class BookReaderActivity : FragmentActivity() {
                                 entryName.endsWith(".mobi") || entryName.endsWith(".azw") || entryName.endsWith(".azw3") -> {
                                     val bytes = zis.readBytes()
                                     val parsed = com.nightread.app.service.MobiParser.parseBytes(bytes, fileName.substringBeforeLast("."))
-                                    if (parsed.content.isNotBlank()) return parsed.content
+                                    if (parsed.content.isNotBlank()) return ZipReadResult(parsed.content, parsed.notes)
                                 }
                                 entryName.endsWith(".xml") || entryName.endsWith(".html") || entryName.endsWith(".htm") -> {
                                     val decoded = decodeBytesToString(zis.readBytes())
-                                    if (decoded.isNotBlank()) return decoded
+                                    if (decoded.isNotBlank()) return ZipReadResult(decoded)
                                 }
                                 fallbackContent == null -> {
                                     fallbackContent = decodeBytesToString(zis.readBytes())
@@ -440,19 +589,22 @@ class BookReaderActivity : FragmentActivity() {
                         entry = zis.nextEntry
                     }
                     fallbackContent?.let {
-                        if (it.isNotBlank()) return it
+                        if (it.isNotBlank()) return ZipReadResult(it)
                     }
                 }
             }
         } catch (e: Exception) {
             android.util.Log.e("BookReaderActivity", "Error reading zip file ${file.name}", e)
         }
-        return ""
+        return ZipReadResult("")
     }
 
     override fun onResume() {
         super.onResume()
         readingSessionStartMs = android.os.SystemClock.elapsedRealtime()
+        if (openedBookSha1.isNotEmpty()) {
+            com.nightread.app.data.RecommendationSignalStore.recordBookOpened(applicationContext, openedBookSha1)
+        }
     }
 
     override fun onPause() {
@@ -461,6 +613,13 @@ class BookReaderActivity : FragmentActivity() {
             val elapsedMs = android.os.SystemClock.elapsedRealtime() - readingSessionStartMs
             readingSessionStartMs = 0L
             com.nightread.app.data.ReadingStatsManager.recordReadingSession(applicationContext, elapsedMs)
+            if (openedBookSha1.isNotEmpty()) {
+                com.nightread.app.data.RecommendationSignalStore.recordBookReadingTime(
+                    applicationContext,
+                    openedBookSha1,
+                    elapsedMs
+                )
+            }
         }
         if (openedBookSha1.isNotEmpty()) {
             val sp = getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
@@ -498,6 +657,9 @@ class BookReaderActivity : FragmentActivity() {
                     timestamp = ts,
                     delaySeconds = 2L
                 )
+                if (totalPages > 0 && ((page + 1).toFloat() / totalPages.toFloat()) >= 0.80f) {
+                    com.nightread.app.service.SilentBookPrefetchWorker.scheduleNextSeriesVolumePrefetch(applicationContext)
+                }
             }
         }
     }

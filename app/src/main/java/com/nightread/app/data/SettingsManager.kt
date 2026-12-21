@@ -61,6 +61,16 @@ object SettingsManager {
     const val KEY_READING_CHARS_PER_MINUTE = "reading_chars_per_minute"
     const val KEY_TTS_SLEEP_FADE_OUT_ENABLED = "tts_sleep_fade_out_enabled"
     const val KEY_TTS_STOP_AT_CHAPTER_END = "tts_stop_at_chapter_end"
+    const val KEY_FOOTNOTE_POPUP_ENABLED = "footnote_popup_enabled"
+    const val KEY_IMAGE_ZOOM_ENABLED = "image_zoom_enabled"
+    const val KEY_LIBRARY_GROUP_SERIES = "library_group_series"
+    const val KEY_LIBRARY_GRID_VIEW = "library_grid_view"
+    const val KEY_TAP_ZONE_SCHEME = "reader_tap_zone_scheme"
+
+    const val TAP_ZONE_CLASSIC = "classic"
+    const val TAP_ZONE_ONE_HAND = "one_hand"
+    const val TAP_ZONE_NEXT_EVERYWHERE = "next_everywhere"
+    const val TAP_ZONE_DISABLED = "disabled"
 
     const val SORT_TITLE_ASC = "TITLE_ASC"
     const val SORT_TITLE_DESC = "TITLE_DESC"
@@ -128,6 +138,11 @@ object SettingsManager {
     private var cachedTtsStopAtChapterEnd: Boolean? = null
     private var cachedAutoScrollEnabled: Boolean? = null
     private var cachedAutoScrollSeconds: Int? = null
+    private var cachedFootnotePopupEnabled: Boolean? = null
+    private var cachedImageZoomEnabled: Boolean? = null
+    private var cachedLibraryGroupSeries: Boolean? = null
+    private var cachedLibraryGridView: Boolean? = null
+    private var cachedTapZoneScheme: String? = null
 
     private fun getPrefs(context: Context): SharedPreferences {
         if (prefs == null) {
@@ -730,6 +745,33 @@ object SettingsManager {
         notifyChanged()
     }
 
+    fun isLibrarySeriesGroupingEnabled(context: Context): Boolean {
+        if (cachedLibraryGroupSeries == null) {
+            cachedLibraryGroupSeries = getPrefs(context).getBoolean(KEY_LIBRARY_GROUP_SERIES, false)
+        }
+        return cachedLibraryGroupSeries!!
+    }
+
+    fun setLibrarySeriesGroupingEnabled(context: Context, enabled: Boolean) {
+        if (cachedLibraryGroupSeries == enabled) return
+        cachedLibraryGroupSeries = enabled
+        getPrefs(context).edit().putBoolean(KEY_LIBRARY_GROUP_SERIES, enabled).apply()
+        notifyChanged()
+    }
+
+    fun isLibraryGridView(context: Context): Boolean {
+        if (cachedLibraryGridView == null) {
+            cachedLibraryGridView = getPrefs(context).getBoolean(KEY_LIBRARY_GRID_VIEW, true)
+        }
+        return cachedLibraryGridView!!
+    }
+
+    fun setLibraryGridView(context: Context, isGrid: Boolean) {
+        if (cachedLibraryGridView == isGrid) return
+        cachedLibraryGridView = isGrid
+        getPrefs(context).edit().putBoolean(KEY_LIBRARY_GRID_VIEW, isGrid).apply()
+    }
+
     fun getTtsSpeechRate(context: Context): Float {
         if (cachedTtsSpeechRate == null) {
             cachedTtsSpeechRate = getPrefs(context).getFloat(KEY_TTS_SPEECH_RATE, 1.0f).coerceIn(0.75f, 2.0f)
@@ -933,6 +975,52 @@ object SettingsManager {
         cachedTtsStopAtChapterEnd = enabled
         getPrefs(context).edit().putBoolean(KEY_TTS_STOP_AT_CHAPTER_END, enabled).apply()
         notifyTtsChanged()
+    }
+
+    fun isFootnotePopupEnabled(context: Context): Boolean {
+        if (cachedFootnotePopupEnabled == null) {
+            cachedFootnotePopupEnabled = getPrefs(context).getBoolean(KEY_FOOTNOTE_POPUP_ENABLED, true)
+        }
+        return cachedFootnotePopupEnabled!!
+    }
+
+    fun setFootnotePopupEnabled(context: Context, enabled: Boolean) {
+        if (cachedFootnotePopupEnabled == enabled) return
+        cachedFootnotePopupEnabled = enabled
+        getPrefs(context).edit().putBoolean(KEY_FOOTNOTE_POPUP_ENABLED, enabled).apply()
+        notifyChanged()
+    }
+
+    fun isImageZoomEnabled(context: Context): Boolean {
+        if (cachedImageZoomEnabled == null) {
+            cachedImageZoomEnabled = getPrefs(context).getBoolean(KEY_IMAGE_ZOOM_ENABLED, true)
+        }
+        return cachedImageZoomEnabled!!
+    }
+
+    fun setImageZoomEnabled(context: Context, enabled: Boolean) {
+        if (cachedImageZoomEnabled == enabled) return
+        cachedImageZoomEnabled = enabled
+        getPrefs(context).edit().putBoolean(KEY_IMAGE_ZOOM_ENABLED, enabled).apply()
+        notifyChanged()
+    }
+
+    fun getTapZoneScheme(context: Context): String {
+        if (cachedTapZoneScheme == null) {
+            cachedTapZoneScheme = getPrefs(context).getString(KEY_TAP_ZONE_SCHEME, TAP_ZONE_CLASSIC) ?: TAP_ZONE_CLASSIC
+        }
+        return cachedTapZoneScheme ?: TAP_ZONE_CLASSIC
+    }
+
+    fun setTapZoneScheme(context: Context, scheme: String) {
+        val normalized = when (scheme) {
+            TAP_ZONE_ONE_HAND, TAP_ZONE_NEXT_EVERYWHERE, TAP_ZONE_DISABLED -> scheme
+            else -> TAP_ZONE_CLASSIC
+        }
+        if (cachedTapZoneScheme == normalized) return
+        cachedTapZoneScheme = normalized
+        getPrefs(context).edit().putString(KEY_TAP_ZONE_SCHEME, normalized).apply()
+        notifyChanged()
     }
 
     fun applyLocale(context: Context): Context {

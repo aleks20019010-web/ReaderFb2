@@ -12,6 +12,7 @@ object ReaderDocumentCache {
 
     private val rawContentCache = object : LruCache<String, String>(MAX_CACHE_ENTRIES) {}
     private val chaptersCache = object : LruCache<String, List<ReaderChapter>>(MAX_CACHE_ENTRIES) {}
+    private val notesCache = object : LruCache<String, Map<String, String>>(MAX_CACHE_ENTRIES) {}
 
     @Synchronized
     fun getRawContent(sha1OrPath: String): String? {
@@ -23,6 +24,19 @@ object ReaderDocumentCache {
     fun putRawContent(sha1OrPath: String, content: String) {
         if (sha1OrPath.isNotEmpty() && content.isNotEmpty()) {
             rawContentCache.put(sha1OrPath, content)
+        }
+    }
+
+    @Synchronized
+    fun getNotes(sha1OrPath: String): Map<String, String>? {
+        if (sha1OrPath.isEmpty()) return null
+        return notesCache.get(sha1OrPath)
+    }
+
+    @Synchronized
+    fun putNotes(sha1OrPath: String, notes: Map<String, String>) {
+        if (sha1OrPath.isNotEmpty() && notes.isNotEmpty()) {
+            notesCache.put(sha1OrPath, notes)
         }
     }
 
@@ -43,5 +57,6 @@ object ReaderDocumentCache {
     fun clear() {
         rawContentCache.evictAll()
         chaptersCache.evictAll()
+        notesCache.evictAll()
     }
 }

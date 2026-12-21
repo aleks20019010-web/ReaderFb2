@@ -116,9 +116,7 @@ class SettingsFragment : Fragment() {
         )
         val languageCodes = listOf("ru", "en", "de")
 
-        val languageAdapter = ArrayAdapter(ctx, R.layout.spinner_item, languages)
-        languageAdapter.setDropDownViewResource(R.layout.spinner_dropdown_item)
-        spinnerLanguage.adapter = languageAdapter
+        GlassSpinnerAdapter.attach(spinnerLanguage, languages)
 
         val currentLang = SettingsManager.getLanguage(ctx)
         val langIndex = languageCodes.indexOf(currentLang).coerceAtLeast(0)
@@ -201,10 +199,8 @@ class SettingsFragment : Fragment() {
             else -> listOf("1 день", "2 дня", "3 дня", "7 дней")
         }
         val periodValues = listOf(1, 2, 3, 7)
-        val periodAdapter = ArrayAdapter(ctx, R.layout.spinner_item, periods)
-        periodAdapter.setDropDownViewResource(R.layout.spinner_dropdown_item)
         val spinnerPeriod = view.findViewById<Spinner>(R.id.spinnerSyncPeriod)
-        spinnerPeriod.adapter = periodAdapter
+        GlassSpinnerAdapter.attach(spinnerPeriod, periods)
 
         val currentPeriodDays = SettingsManager.getAutoSyncIntervalDays(ctx)
         val selectionIndex = periodValues.indexOf(currentPeriodDays).coerceAtLeast(0)
@@ -289,9 +285,7 @@ class SettingsFragment : Fragment() {
         }
 
         val spinnerKaraDavPeriod = view.findViewById<Spinner>(R.id.spinnerKaraDavSyncPeriod)
-        val karaDavPeriodAdapter = ArrayAdapter(ctx, R.layout.spinner_item, periods)
-        karaDavPeriodAdapter.setDropDownViewResource(R.layout.spinner_dropdown_item)
-        spinnerKaraDavPeriod.adapter = karaDavPeriodAdapter
+        GlassSpinnerAdapter.attach(spinnerKaraDavPeriod, periods)
 
         val currentKaraDavDays = SettingsManager.getKaraDavAutoSyncIntervalDays(ctx)
         val karaDavSelectionIndex = periodValues.indexOf(currentKaraDavDays).coerceAtLeast(0)

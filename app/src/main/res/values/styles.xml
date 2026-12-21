@@ -61,8 +61,11 @@
 
     <!-- Compact Spinner Style -->
     <style name="CompactSpinnerStyle" parent="Widget.AppCompat.Spinner">
-        <item name="android:backgroundTint">@color/accent</item>
-        <item name="android:padding">4dp</item>
+        <item name="android:background">@drawable/bg_glass_spinner</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="backgroundTint">@null</item>
+        <item name="android:popupBackground">@drawable/bg_glass_dropdown_popup</item>
+        <item name="android:padding">0dp</item>
     </style>
 
     <!-- Compact SeekBar Style -->
@@ -75,11 +78,11 @@
 
     <style name="NightReadSpinnerItem" parent="Widget.AppCompat.TextView.SpinnerItem">
         <item name="android:textColor">@color/text_primary</item>
-        <item name="android:background">@color/bg_panel</item>
+        <item name="android:background">@android:color/transparent</item>
     </style>
     
     <style name="NightReadSpinnerDropdown" parent="Widget.AppCompat.Spinner.DropDown">
-        <item name="android:popupBackground">@color/bg_panel</item>
+        <item name="android:popupBackground">@drawable/bg_glass_dropdown_popup</item>
     </style>
 
     <!-- Dark Purple Bottom Sheet Style -->

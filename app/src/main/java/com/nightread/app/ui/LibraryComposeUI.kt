@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,13 +38,17 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.nightread.app.R
 import com.nightread.app.data.BookEntity
+import com.nightread.app.data.BookReadingStatus
+import com.nightread.app.data.LibraryDisplayItem
 
 // =========================================================
 // 1. ГЛАВНАЯ ТОЧКА ВХОДА (МАТЕРИАЛ 3 СТЕКЛОМОРФИЗМ)
@@ -59,6 +64,18 @@ fun LibraryComposeUI(
     searchQuery: String = "",
     isSelectionMode: Boolean = false,
     selectedSha1s: Set<String> = emptySet(),
+    displayItems: List<LibraryDisplayItem> = books.map { LibraryDisplayItem.SingleBook(it) },
+    isSeriesGroupingEnabled: Boolean = false,
+    onToggleSeriesGrouping: () -> Unit = {},
+    shelfFilters: List<Pair<String, String>> = emptyList(),
+    selectedShelfFilter: String = "__all__",
+    onShelfFilterSelected: (String) -> Unit = {},
+    allSelectedFavorite: Boolean = false,
+    allSelectedWantToRead: Boolean = false,
+    onBatchShelvesClicked: () -> Unit = {},
+    onBatchStatusClicked: () -> Unit = {},
+    onBatchFavoriteClicked: () -> Unit = {},
+    onBatchWantToReadClicked: () -> Unit = {},
     onSearchQueryChanged: (String) -> Unit = {},
     onSearchActiveChanged: (Boolean) -> Unit = {},
     onScanClicked: () -> Unit,
@@ -69,9 +86,12 @@ fun LibraryComposeUI(
     onCancelScanClicked: () -> Unit = {},
     onMenuClicked: () -> Unit,
     onBookClicked: (BookEntity) -> Unit,
+    onSeriesClicked: (LibraryDisplayItem.SeriesGroup) -> Unit = {},
     onStartSelectionModeClicked: () -> Unit = {},
     onEnterSelectionMode: (BookEntity) -> Unit = {},
     onToggleSelection: (BookEntity) -> Unit = {},
+    onEnterSeriesSelectionMode: (LibraryDisplayItem.SeriesGroup) -> Unit = {},
+    onToggleSeriesSelection: (LibraryDisplayItem.SeriesGroup) -> Unit = {},
     onSelectAllClicked: () -> Unit = {},
     onExitSelectionMode: () -> Unit = {},
     onBatchDeleteClicked: () -> Unit = {}
@@ -99,6 +119,9 @@ fun LibraryComposeUI(
                 bookCount = books.size,
                 isSelectionMode = isSelectionMode,
                 selectedCount = selectedSha1s.size,
+                isSeriesGroupingEnabled = isSeriesGroupingEnabled,
+                isGridView = isGridView,
+                onToggleSeriesGrouping = onToggleSeriesGrouping,
                 onMenuClicked = onMenuClicked,
                 onScanClicked = onScanClicked,
                 onSearchClicked = onSearchClicked,
@@ -195,28 +218,58 @@ fun LibraryComposeUI(
                     }
                 }
             }
-            if (books.isEmpty()) {
-                GlassEmptyState(onScanClicked = onScanClicked)
+            if (isSelectionMode) {
+                SelectionBatchActionsBar(
+                    selectedCount = selectedSha1s.size,
+                    allSelectedFavorite = allSelectedFavorite,
+                    allSelectedWantToRead = allSelectedWantToRead,
+                    onBatchShelvesClicked = onBatchShelvesClicked,
+                    onBatchStatusClicked = onBatchStatusClicked,
+                    onBatchFavoriteClicked = onBatchFavoriteClicked,
+                    onBatchWantToReadClicked = onBatchWantToReadClicked,
+                    onBatchDeleteClicked = onBatchDeleteClicked
+                )
+            } else if (shelfFilters.size > 1) {
+                ShelfFilterBar(
+                    filters = shelfFilters,
+                    selectedKey = selectedShelfFilter,
+                    onFilterSelected = onShelfFilterSelected
+                )
+            }
+
+            if (displayItems.isEmpty()) {
+                val isShelfFiltered = shelfFilters.size > 1 && selectedShelfFilter != "__all__"
+                GlassEmptyState(
+                    isShelfFiltered = isShelfFiltered,
+                    onResetShelfFilter = { onShelfFilterSelected("__all__") },
+                    onScanClicked = onScanClicked
+                )
             } else {
                 if (isGridView) {
                     GlassBookGrid(
-                        books = books,
+                        displayItems = displayItems,
                         isScanning = isScanning,
                         isSelectionMode = isSelectionMode,
                         selectedSha1s = selectedSha1s,
                         onBookClicked = onBookClicked,
+                        onSeriesClicked = onSeriesClicked,
                         onEnterSelectionMode = onEnterSelectionMode,
-                        onToggleSelection = onToggleSelection
+                        onToggleSelection = onToggleSelection,
+                        onEnterSeriesSelectionMode = onEnterSeriesSelectionMode,
+                        onToggleSeriesSelection = onToggleSeriesSelection
                     )
                 } else {
                     GlassBookList(
-                        books = books,
+                        displayItems = displayItems,
                         isScanning = isScanning,
                         isSelectionMode = isSelectionMode,
                         selectedSha1s = selectedSha1s,
                         onBookClicked = onBookClicked,
+                        onSeriesClicked = onSeriesClicked,
                         onEnterSelectionMode = onEnterSelectionMode,
-                        onToggleSelection = onToggleSelection
+                        onToggleSelection = onToggleSelection,
+                        onEnterSeriesSelectionMode = onEnterSeriesSelectionMode,
+                        onToggleSeriesSelection = onToggleSeriesSelection
                     )
                 }
             }
@@ -233,6 +286,9 @@ private fun GlassmorphicTopBar(
     bookCount: Int,
     isSelectionMode: Boolean = false,
     selectedCount: Int = 0,
+    isSeriesGroupingEnabled: Boolean = false,
+    isGridView: Boolean = true,
+    onToggleSeriesGrouping: () -> Unit = {},
     onMenuClicked: () -> Unit,
     onScanClicked: () -> Unit,
     onSearchClicked: () -> Unit,
@@ -245,6 +301,7 @@ private fun GlassmorphicTopBar(
     onBatchDeleteClicked: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val goldAccent = Color(0xFFE5C07B)
 
     Box(
         modifier = Modifier
@@ -281,7 +338,7 @@ private fun GlassmorphicTopBar(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -291,7 +348,7 @@ private fun GlassmorphicTopBar(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(Color(0xFF2A3754).copy(alpha = 0.6f))
                         .clickable {
@@ -303,19 +360,19 @@ private fun GlassmorphicTopBar(
                         imageVector = if (isSelectionMode) Icons.Default.Close else Icons.Default.Menu,
                         contentDescription = if (isSelectionMode) "Отменить выбор" else "Menu",
                         tint = colorScheme.tertiary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
 
                 Column {
                     Text(
                         text = if (isSelectionMode) "Выбрано: $selectedCount" else title,
                         color = colorScheme.onSurface,
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.2.sp,
+                        letterSpacing = 0.1.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -336,11 +393,12 @@ private fun GlassmorphicTopBar(
                     GlassActionIcon(
                         imageVector = Icons.Default.DoneAll,
                         description = if (selectedCount >= bookCount && bookCount > 0) "Снять выделение" else "Выбрать все",
+                        isActive = selectedCount >= bookCount && bookCount > 0,
                         onClick = onSelectAllClicked
                     )
                     Box(
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
                             .background(
                                 if (selectedCount > 0) Color(0xFFEF4444).copy(alpha = 0.25f)
@@ -353,21 +411,36 @@ private fun GlassmorphicTopBar(
                             imageVector = Icons.Default.Delete,
                             contentDescription = "Удалить выбранные",
                             tint = if (selectedCount > 0) Color(0xFFFF6B6B) else colorScheme.secondary.copy(alpha = 0.4f),
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
             } else {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     if (bookCount > 0) {
-                        GlassActionIcon(Icons.Default.Checklist, "Выбрать книги") { onStartSelectionModeClicked() }
+                        GlassActionIcon(
+                            imageVector = Icons.Default.Checklist,
+                            description = "Выбрать книги",
+                            onClick = onStartSelectionModeClicked
+                        )
                     }
+                    GlassActionIcon(
+                        imageVector = Icons.Default.CollectionsBookmark,
+                        description = stringResource(R.string.library_group_series_toggle),
+                        isActive = isSeriesGroupingEnabled,
+                        activeTint = goldAccent,
+                        onClick = onToggleSeriesGrouping
+                    )
                     GlassActionIcon(Icons.Default.Refresh, "Сканировать книги") { onScanClicked() }
                     GlassActionIcon(Icons.Default.Search, "Поиск книг") { onSearchClicked() }
-                    GlassActionIcon(Icons.Default.GridView, "Смена вида") { onViewModeClicked() }
+                    GlassActionIcon(
+                        imageVector = if (isGridView) Icons.Default.ViewAgenda else Icons.Default.GridView,
+                        description = "Смена вида",
+                        onClick = onViewModeClicked
+                    )
                     GlassActionIcon(Icons.Default.FolderOpen, "Ручной импорт") { onManualImportClicked() }
                     GlassActionIcon(Icons.Default.Sort, "Сортировка") { onSortClicked() }
                 }
@@ -377,21 +450,163 @@ private fun GlassmorphicTopBar(
 }
 
 @Composable
-private fun GlassActionIcon(imageVector: ImageVector, description: String, onClick: () -> Unit = {}) {
+private fun GlassActionIcon(
+    imageVector: ImageVector,
+    description: String,
+    isActive: Boolean = false,
+    activeTint: Color = Color(0xFFE5C07B),
+    onClick: () -> Unit = {}
+) {
     val colorScheme = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
-            .size(30.dp)
+            .size(28.dp)
             .clip(CircleShape)
-            .background(Color(0xFF222C44).copy(alpha = 0.5f))
+            .background(
+                if (isActive) activeTint.copy(alpha = 0.22f)
+                else Color(0xFF222C44).copy(alpha = 0.5f)
+            )
+            .then(
+                if (isActive) {
+                    Modifier.border(1.dp, activeTint.copy(alpha = 0.75f), CircleShape)
+                } else {
+                    Modifier
+                }
+            )
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = imageVector,
             contentDescription = description,
-            tint = colorScheme.tertiary.copy(alpha = 0.9f),
-            modifier = Modifier.size(16.dp)
+            tint = if (isActive) activeTint else colorScheme.tertiary.copy(alpha = 0.9f),
+            modifier = Modifier.size(15.dp)
+        )
+    }
+}
+
+@Composable
+private fun SelectionBatchActionsBar(
+    selectedCount: Int,
+    allSelectedFavorite: Boolean,
+    allSelectedWantToRead: Boolean,
+    onBatchShelvesClicked: () -> Unit,
+    onBatchStatusClicked: () -> Unit,
+    onBatchFavoriteClicked: () -> Unit,
+    onBatchWantToReadClicked: () -> Unit,
+    onBatchDeleteClicked: () -> Unit
+) {
+    val enabled = selectedCount > 0
+    val goldAccent = Color(0xFFE5C07B)
+    val dangerAccent = Color(0xFFFF6B6B)
+
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp)
+    ) {
+        item {
+            BatchActionPill(
+                icon = Icons.Default.Bookmarks,
+                label = stringResource(R.string.batch_action_shelves),
+                enabled = enabled,
+                tint = goldAccent,
+                isHighlighted = false,
+                onClick = onBatchShelvesClicked
+            )
+        }
+        item {
+            BatchActionPill(
+                icon = Icons.Default.TaskAlt,
+                label = stringResource(R.string.batch_action_status),
+                enabled = enabled,
+                tint = goldAccent,
+                isHighlighted = false,
+                onClick = onBatchStatusClicked
+            )
+        }
+        item {
+            BatchActionPill(
+                icon = if (allSelectedFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                label = stringResource(R.string.shelf_favorite),
+                enabled = enabled,
+                tint = goldAccent,
+                isHighlighted = enabled && allSelectedFavorite,
+                onClick = onBatchFavoriteClicked
+            )
+        }
+        item {
+            BatchActionPill(
+                icon = if (allSelectedWantToRead) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                label = stringResource(R.string.shelf_want_to_read),
+                enabled = enabled,
+                tint = goldAccent,
+                isHighlighted = enabled && allSelectedWantToRead,
+                onClick = onBatchWantToReadClicked
+            )
+        }
+        item {
+            BatchActionPill(
+                icon = Icons.Default.Delete,
+                label = stringResource(R.string.batch_action_delete),
+                enabled = enabled,
+                tint = dangerAccent,
+                isHighlighted = false,
+                onClick = onBatchDeleteClicked
+            )
+        }
+    }
+}
+
+@Composable
+private fun BatchActionPill(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    tint: Color,
+    isHighlighted: Boolean,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val contentAlpha = if (enabled) 1f else 0.42f
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                when {
+                    !enabled -> Color(0xFF1A2234).copy(alpha = 0.45f)
+                    isHighlighted -> tint.copy(alpha = 0.22f)
+                    else -> Color(0xFF1A2234).copy(alpha = 0.84f)
+                }
+            )
+            .border(
+                width = 1.dp,
+                color = when {
+                    !enabled -> colorScheme.outline.copy(alpha = 0.18f)
+                    isHighlighted -> tint.copy(alpha = 0.88f)
+                    else -> tint.copy(alpha = 0.36f)
+                },
+                shape = RoundedCornerShape(16.dp)
+            )
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint.copy(alpha = contentAlpha),
+            modifier = Modifier.size(15.dp)
+        )
+        Text(
+            text = label,
+            color = (if (isHighlighted || tint == Color(0xFFFF6B6B)) tint else colorScheme.onSurface).copy(alpha = contentAlpha),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
         )
     }
 }
@@ -401,18 +616,20 @@ private fun GlassActionIcon(imageVector: ImageVector, description: String, onCli
 // =========================================================
 @Composable
 private fun GlassBookGrid(
-    books: List<BookEntity>,
+    displayItems: List<LibraryDisplayItem>,
     isScanning: Boolean = false,
     isSelectionMode: Boolean = false,
     selectedSha1s: Set<String> = emptySet(),
     onBookClicked: (BookEntity) -> Unit,
+    onSeriesClicked: (LibraryDisplayItem.SeriesGroup) -> Unit = {},
     onEnterSelectionMode: (BookEntity) -> Unit = {},
-    onToggleSelection: (BookEntity) -> Unit = {}
+    onToggleSelection: (BookEntity) -> Unit = {},
+    onEnterSeriesSelectionMode: (LibraryDisplayItem.SeriesGroup) -> Unit = {},
+    onToggleSeriesSelection: (LibraryDisplayItem.SeriesGroup) -> Unit = {}
 ) {
-    val uniqueBooks = remember(books) { books.distinctBy { it.sha1 } }
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-    LaunchedEffect(isScanning, uniqueBooks.firstOrNull()?.sha1) {
-        if (uniqueBooks.isNotEmpty() && !isSelectionMode) {
+    LaunchedEffect(isScanning, displayItems.firstOrNull()?.stableKey) {
+        if (displayItems.isNotEmpty() && !isSelectionMode) {
             gridState.scrollToItem(0)
         }
     }
@@ -448,23 +665,43 @@ private fun GlassBookGrid(
         contentPadding = PaddingValues(bottom = 24.dp, top = 4.dp)
     ) {
         items(
-            items = uniqueBooks,
-            key = { it.sha1 }
-        ) { book ->
-            val isSelected = selectedSha1s.contains(book.sha1)
-            GlassBookCard(
-                book = book,
-                pulseScale = pulseScale,
-                glowAlpha = glowAlpha,
-                isSelectionMode = isSelectionMode,
-                isSelected = isSelected,
-                onClicked = {
-                    if (isSelectionMode) onToggleSelection(book) else onBookClicked(book)
-                },
-                onLongClicked = {
-                    if (isSelectionMode) onToggleSelection(book) else onEnterSelectionMode(book)
+            items = displayItems,
+            key = { it.stableKey }
+        ) { item ->
+            when (item) {
+                is LibraryDisplayItem.SingleBook -> {
+                    val book = item.book
+                    val isSelected = selectedSha1s.contains(book.sha1)
+                    GlassBookCard(
+                        book = book,
+                        pulseScale = pulseScale,
+                        glowAlpha = glowAlpha,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = isSelected,
+                        onClicked = {
+                            if (isSelectionMode) onToggleSelection(book) else onBookClicked(book)
+                        },
+                        onLongClicked = {
+                            if (isSelectionMode) onToggleSelection(book) else onEnterSelectionMode(book)
+                        }
+                    )
                 }
-            )
+                is LibraryDisplayItem.SeriesGroup -> {
+                    GlassSeriesCard(
+                        group = item,
+                        pulseScale = pulseScale,
+                        glowAlpha = glowAlpha,
+                        isSelectionMode = isSelectionMode,
+                        selectedSha1s = selectedSha1s,
+                        onClicked = {
+                            if (isSelectionMode) onToggleSeriesSelection(item) else onSeriesClicked(item)
+                        },
+                        onLongClicked = {
+                            if (isSelectionMode) onToggleSeriesSelection(item) else onEnterSeriesSelectionMode(item)
+                        }
+                    )
+                }
+            }
         }
     }
 }
@@ -753,11 +990,400 @@ private fun GlassBookCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GlassSeriesCard(
+    group: LibraryDisplayItem.SeriesGroup,
+    pulseScale: Float = 1.0f,
+    glowAlpha: Float = 0.35f,
+    isSelectionMode: Boolean = false,
+    selectedSha1s: Set<String> = emptySet(),
+    onClicked: () -> Unit,
+    onLongClicked: () -> Unit = {}
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val goldAccent = Color(0xFFE5C07B)
+    val leadBook = group.leadBook
+    val coverUri = remember(leadBook.coverPath) {
+        if (!leadBook.coverPath.isNullOrBlank()) {
+            try {
+                val file = java.io.File(leadBook.coverPath)
+                if (file.exists() && file.length() > 0L) Uri.fromFile(file) else null
+            } catch (_: Exception) {
+                null
+            }
+        } else null
+    }
+    val secondaryCoverUri = remember(group.stackCoverPaths) {
+        group.stackCoverPaths.getOrNull(1)?.let { path ->
+            try {
+                val f = java.io.File(path)
+                if (f.exists() && f.length() > 0L) Uri.fromFile(f) else null
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    val glowColor = remember(leadBook.coverGradientStart) {
+        try {
+            Color(android.graphics.Color.parseColor(leadBook.coverGradientStart))
+        } catch (_: Exception) {
+            Color(0xFF4A6FA5)
+        }
+    }
+
+    val fallbackGradient = remember(leadBook.coverGradientStart, leadBook.coverGradientEnd) {
+        val start = try {
+            Color(android.graphics.Color.parseColor(leadBook.coverGradientStart))
+        } catch (_: Exception) {
+            Color(0xFF1A233A)
+        }
+        val end = try {
+            Color(android.graphics.Color.parseColor(leadBook.coverGradientEnd))
+        } catch (_: Exception) {
+            Color(0xFF0D121F)
+        }
+        Brush.linearGradient(listOf(start, end))
+    }
+
+    val seriesProgress = remember(group.books) {
+        if (group.books.isEmpty()) 0f
+        else group.books.map { BookReadingStatus.progressFraction(it) }.average().toFloat().coerceIn(0f, 1f)
+    }
+
+    val selectedCount = remember(group.books, selectedSha1s) {
+        group.books.count { it.sha1 in selectedSha1s }
+    }
+    val allSelected = selectedCount == group.books.size && group.books.isNotEmpty()
+    val partialSelected = selectedCount in 1 until group.books.size
+
+    Box(
+        modifier = Modifier
+            .height(280.dp)
+            .shadow(10.dp, RoundedCornerShape(14.dp), spotColor = colorScheme.outlineVariant)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF212B44).copy(alpha = 0.86f),
+                        Color(0xFF12192A).copy(alpha = 0.94f)
+                    )
+                )
+            )
+            .combinedClickable(
+                onClick = onClicked,
+                onLongClick = onLongClicked
+            )
+            .drawBehind {
+                if (isSelectionMode && (allSelected || partialSelected)) {
+                    drawRoundRect(
+                        color = if (allSelected) colorScheme.primary else goldAccent,
+                        cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                        size = Size(size.width - 4f, size.height - 4f),
+                        topLeft = Offset(2f, 2f),
+                        style = Stroke(width = 3.dp.toPx())
+                    )
+                } else {
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                goldAccent.copy(alpha = 0.55f),
+                                colorScheme.outline.copy(alpha = 0.22f),
+                                goldAccent.copy(alpha = 0.35f)
+                            )
+                        ),
+                        cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                        size = Size(size.width - 2f, size.height - 2f),
+                        topLeft = Offset(1f, 1f),
+                        style = Stroke(width = 1.4f)
+                    )
+                }
+            }
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(195.dp)
+                    .padding(start = 10.dp, end = 12.dp, top = 12.dp, bottom = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = pulseScale * 1.03f
+                            scaleY = pulseScale * 1.03f
+                            alpha = glowAlpha
+                        }
+                        .background(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    glowColor.copy(alpha = 0.6f),
+                                    glowColor.copy(alpha = 0.12f),
+                                    Color.Transparent
+                                )
+                            ),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                )
+
+                // Back stacked card 2
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 7.dp, bottom = 7.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF28344E).copy(alpha = 0.85f))
+                        .border(1.dp, goldAccent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                )
+
+                // Back stacked card 1
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 3.dp, end = 3.dp, top = 3.dp, bottom = 3.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF1E283F))
+                        .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(10.dp))
+                ) {
+                    if (secondaryCoverUri != null) {
+                        AsyncImage(
+                            model = secondaryCoverUri,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                            alpha = 0.55f
+                        )
+                    }
+                }
+
+                // Front lead cover
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 6.dp, end = 6.dp)
+                        .graphicsLayer {
+                            scaleX = pulseScale
+                            scaleY = pulseScale
+                        }
+                        .shadow(8.dp, RoundedCornerShape(10.dp), spotColor = Color.Black)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(brush = fallbackGradient)
+                        .border(1.dp, goldAccent.copy(alpha = 0.55f), RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (coverUri != null) {
+                        AsyncImage(
+                            model = coverUri,
+                            contentDescription = group.seriesName,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Text(
+                            text = group.seriesName.trim().firstOrNull()?.uppercase() ?: "С",
+                            color = goldAccent.copy(alpha = 0.9f),
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    // Book count pill (top-left)
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(5.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xCC0D1320))
+                            .border(0.8.dp, goldAccent.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CollectionsBookmark,
+                            contentDescription = null,
+                            tint = goldAccent,
+                            modifier = Modifier.size(10.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.library_series_count_short, group.books.size),
+                            color = Color.White,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (seriesProgress > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(Color.Black.copy(alpha = 0.45f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(seriesProgress)
+                                    .background(goldAccent)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.Top
+            ) {
+                Text(
+                    text = group.seriesName,
+                    color = colorScheme.onSurface,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 14.sp
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                if (!group.commonAuthor.isNullOrBlank()) {
+                    Text(
+                        text = group.commonAuthor,
+                        color = colorScheme.secondary,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = stringResource(
+                        R.string.library_series_card_subtitle,
+                        group.finishedCount,
+                        group.books.size
+                    ),
+                    color = goldAccent.copy(alpha = 0.92f),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (isSelectionMode) {
+            if (allSelected || partialSelected) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(
+                            (if (allSelected) colorScheme.primary else goldAccent).copy(alpha = 0.20f)
+                        )
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            allSelected -> colorScheme.primary
+                            partialSelected -> goldAccent
+                            else -> Color(0xFF0F172A).copy(alpha = 0.72f)
+                        }
+                    )
+                    .border(
+                        width = 1.5.dp,
+                        color = if (allSelected || partialSelected) colorScheme.onPrimary else Color.White.copy(alpha = 0.85f),
+                        shape = CircleShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    allSelected -> Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = "Выбрано",
+                        tint = colorScheme.onPrimary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    partialSelected -> Icon(
+                        imageVector = Icons.Default.Remove,
+                        contentDescription = "Частично выбрано",
+                        tint = Color(0xFF0F172A),
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShelfFilterBar(
+    filters: List<Pair<String, String>>,
+    selectedKey: String,
+    onFilterSelected: (String) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val goldAccent = Color(0xFFE5C07B)
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp)
+    ) {
+        items(
+            items = filters,
+            key = { it.first }
+        ) { (key, label) ->
+            val isSelected = key == selectedKey
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        if (isSelected) goldAccent.copy(alpha = 0.20f)
+                        else Color(0xFF1A2234).copy(alpha = 0.72f)
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (isSelected) goldAccent.copy(alpha = 0.85f)
+                        else colorScheme.outline.copy(alpha = 0.30f),
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    .clickable { onFilterSelected(key) }
+                    .padding(horizontal = 13.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    color = if (isSelected) goldAccent else colorScheme.onSurface.copy(alpha = 0.82f),
+                    fontSize = 12.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
 // =========================================================
 // 5. ПУСТОЙ ЭКРАН В СТИЛЕ СТЕКЛОМОРФИЗМ
 // =========================================================
 @Composable
-private fun GlassEmptyState(onScanClicked: () -> Unit) {
+private fun GlassEmptyState(
+    isShelfFiltered: Boolean = false,
+    onResetShelfFilter: () -> Unit = {},
+    onScanClicked: () -> Unit
+) {
     val colorScheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
@@ -783,7 +1409,7 @@ private fun GlassEmptyState(onScanClicked: () -> Unit) {
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Default.FolderOpen,
+                imageVector = if (isShelfFiltered) Icons.Default.FilterList else Icons.Default.FolderOpen,
                 contentDescription = null,
                 tint = colorScheme.tertiary,
                 modifier = Modifier.size(42.dp)
@@ -793,7 +1419,11 @@ private fun GlassEmptyState(onScanClicked: () -> Unit) {
         Spacer(modifier = Modifier.height(20.dp))
 
         Text(
-            text = "Библиотека пуста",
+            text = if (isShelfFiltered) {
+                androidx.compose.ui.res.stringResource(com.nightread.app.R.string.shelf_empty_title)
+            } else {
+                "Библиотека пуста"
+            },
             color = colorScheme.onSurface,
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold
@@ -802,7 +1432,11 @@ private fun GlassEmptyState(onScanClicked: () -> Unit) {
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Начните сканирование устройства или добавьте файлы книг",
+            text = if (isShelfFiltered) {
+                androidx.compose.ui.res.stringResource(com.nightread.app.R.string.shelf_empty_subtitle)
+            } else {
+                "Начните сканирование устройства или добавьте файлы книг"
+            },
             color = colorScheme.secondary,
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
@@ -812,7 +1446,7 @@ private fun GlassEmptyState(onScanClicked: () -> Unit) {
         Spacer(modifier = Modifier.height(32.dp))
 
         Button(
-            onClick = onScanClicked,
+            onClick = if (isShelfFiltered) onResetShelfFilter else onScanClicked,
             colors = ButtonDefaults.buttonColors(
                 containerColor = colorScheme.primary
             ),
@@ -823,14 +1457,18 @@ private fun GlassEmptyState(onScanClicked: () -> Unit) {
                 .shadow(8.dp, RoundedCornerShape(14.dp), spotColor = colorScheme.tertiary)
         ) {
             Icon(
-                imageVector = Icons.Default.Refresh,
+                imageVector = if (isShelfFiltered) Icons.Default.DoneAll else Icons.Default.Refresh,
                 contentDescription = null,
                 tint = colorScheme.onPrimary,
                 modifier = Modifier.size(20.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
             Text(
-                text = "Сканировать",
+                text = if (isShelfFiltered) {
+                    androidx.compose.ui.res.stringResource(com.nightread.app.R.string.shelf_show_all_button)
+                } else {
+                    "Сканировать"
+                },
                 color = colorScheme.onPrimary,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold
@@ -841,18 +1479,20 @@ private fun GlassEmptyState(onScanClicked: () -> Unit) {
 
 @Composable
 private fun GlassBookList(
-    books: List<BookEntity>,
+    displayItems: List<LibraryDisplayItem>,
     isScanning: Boolean = false,
     isSelectionMode: Boolean = false,
     selectedSha1s: Set<String> = emptySet(),
     onBookClicked: (BookEntity) -> Unit,
+    onSeriesClicked: (LibraryDisplayItem.SeriesGroup) -> Unit = {},
     onEnterSelectionMode: (BookEntity) -> Unit = {},
-    onToggleSelection: (BookEntity) -> Unit = {}
+    onToggleSelection: (BookEntity) -> Unit = {},
+    onEnterSeriesSelectionMode: (LibraryDisplayItem.SeriesGroup) -> Unit = {},
+    onToggleSeriesSelection: (LibraryDisplayItem.SeriesGroup) -> Unit = {}
 ) {
-    val uniqueBooks = remember(books) { books.distinctBy { it.sha1 } }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(isScanning, uniqueBooks.firstOrNull()?.sha1) {
-        if (uniqueBooks.isNotEmpty() && !isSelectionMode) {
+    LaunchedEffect(isScanning, displayItems.firstOrNull()?.stableKey) {
+        if (displayItems.isNotEmpty() && !isSelectionMode) {
             listState.scrollToItem(0)
         }
     }
@@ -865,21 +1505,39 @@ private fun GlassBookList(
         contentPadding = PaddingValues(bottom = 24.dp, top = 4.dp)
     ) {
         items(
-            items = uniqueBooks,
-            key = { it.sha1 }
-        ) { book ->
-            val isSelected = selectedSha1s.contains(book.sha1)
-            GlassBookRowItem(
-                book = book,
-                isSelectionMode = isSelectionMode,
-                isSelected = isSelected,
-                onClicked = {
-                    if (isSelectionMode) onToggleSelection(book) else onBookClicked(book)
-                },
-                onLongClicked = {
-                    if (isSelectionMode) onToggleSelection(book) else onEnterSelectionMode(book)
+            items = displayItems,
+            key = { it.stableKey }
+        ) { item ->
+            when (item) {
+                is LibraryDisplayItem.SingleBook -> {
+                    val book = item.book
+                    val isSelected = selectedSha1s.contains(book.sha1)
+                    GlassBookRowItem(
+                        book = book,
+                        isSelectionMode = isSelectionMode,
+                        isSelected = isSelected,
+                        onClicked = {
+                            if (isSelectionMode) onToggleSelection(book) else onBookClicked(book)
+                        },
+                        onLongClicked = {
+                            if (isSelectionMode) onToggleSelection(book) else onEnterSelectionMode(book)
+                        }
+                    )
                 }
-            )
+                is LibraryDisplayItem.SeriesGroup -> {
+                    GlassSeriesRowItem(
+                        group = item,
+                        isSelectionMode = isSelectionMode,
+                        selectedSha1s = selectedSha1s,
+                        onClicked = {
+                            if (isSelectionMode) onToggleSeriesSelection(item) else onSeriesClicked(item)
+                        },
+                        onLongClicked = {
+                            if (isSelectionMode) onToggleSeriesSelection(item) else onEnterSeriesSelectionMode(item)
+                        }
+                    )
+                }
+            }
         }
     }
 }
@@ -1017,6 +1675,198 @@ private fun GlassBookRowItem(
                             imageVector = Icons.Default.Check,
                             contentDescription = "Выбрано",
                             tint = colorScheme.onPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GlassSeriesRowItem(
+    group: LibraryDisplayItem.SeriesGroup,
+    isSelectionMode: Boolean = false,
+    selectedSha1s: Set<String> = emptySet(),
+    onClicked: () -> Unit,
+    onLongClicked: () -> Unit = {}
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val goldAccent = Color(0xFFE5C07B)
+    val leadBook = group.leadBook
+    val coverUri = remember(leadBook.coverPath) {
+        if (!leadBook.coverPath.isNullOrBlank()) {
+            try {
+                val file = java.io.File(leadBook.coverPath)
+                if (file.exists() && file.length() > 0L) Uri.fromFile(file) else null
+            } catch (_: Exception) {
+                null
+            }
+        } else null
+    }
+    val seriesProgress = remember(group.books) {
+        if (group.books.isEmpty()) 0f
+        else group.books.map { BookReadingStatus.progressFraction(it) }.average().toFloat().coerceIn(0f, 1f)
+    }
+    val selectedCount = remember(group.books, selectedSha1s) {
+        group.books.count { it.sha1 in selectedSha1s }
+    }
+    val allSelected = selectedCount == group.books.size && group.books.isNotEmpty()
+    val partialSelected = selectedCount in 1 until group.books.size
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(92.dp)
+            .shadow(8.dp, RoundedCornerShape(14.dp), spotColor = colorScheme.outlineVariant)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                brush = Brush.horizontalGradient(
+                    listOf(
+                        if (isSelectionMode && (allSelected || partialSelected)) colorScheme.primary.copy(alpha = 0.24f) else Color(0xFF222D47).copy(alpha = 0.85f),
+                        if (isSelectionMode && (allSelected || partialSelected)) colorScheme.primary.copy(alpha = 0.14f) else Color(0xFF131A2B).copy(alpha = 0.92f)
+                    )
+                )
+            )
+            .combinedClickable(
+                onClick = onClicked,
+                onLongClick = onLongClicked
+            )
+            .border(
+                width = if (isSelectionMode && (allSelected || partialSelected)) 2.dp else 1.dp,
+                color = when {
+                    isSelectionMode && allSelected -> colorScheme.primary
+                    isSelectionMode && partialSelected -> goldAccent
+                    else -> goldAccent.copy(alpha = 0.35f)
+                },
+                shape = RoundedCornerShape(14.dp)
+            )
+            .padding(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(56.dp)
+                    .fillMaxHeight()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 5.dp, bottom = 4.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF33415E))
+                        .border(0.8.dp, goldAccent.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(end = 5.dp, top = 4.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF2E3B55))
+                        .border(1.dp, goldAccent.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                ) {
+                    if (coverUri != null) {
+                        AsyncImage(
+                            model = coverUri,
+                            contentDescription = group.seriesName,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.CollectionsBookmark,
+                                contentDescription = null,
+                                tint = goldAccent.copy(alpha = 0.8f),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = group.seriesName,
+                    color = colorScheme.onSurface,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = buildString {
+                        if (!group.commonAuthor.isNullOrBlank()) {
+                            append(group.commonAuthor)
+                            append(" • ")
+                        }
+                        append(
+                            stringResource(
+                                R.string.library_series_row_meta,
+                                group.books.size,
+                                group.finishedCount,
+                                group.books.size
+                            )
+                        )
+                    },
+                    color = goldAccent.copy(alpha = 0.9f),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { seriesProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = goldAccent,
+                    trackColor = colorScheme.surfaceVariant
+                )
+            }
+
+            if (isSelectionMode) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                allSelected -> colorScheme.primary
+                                partialSelected -> goldAccent
+                                else -> Color(0xFF0F172A).copy(alpha = 0.7f)
+                            }
+                        )
+                        .border(
+                            width = 1.5.dp,
+                            color = if (allSelected || partialSelected) colorScheme.onPrimary else Color.White.copy(alpha = 0.85f),
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when {
+                        allSelected -> Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Выбрано",
+                            tint = colorScheme.onPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        partialSelected -> Icon(
+                            imageVector = Icons.Default.Remove,
+                            contentDescription = "Частично выбрано",
+                            tint = Color(0xFF0F172A),
                             modifier = Modifier.size(15.dp)
                         )
                     }

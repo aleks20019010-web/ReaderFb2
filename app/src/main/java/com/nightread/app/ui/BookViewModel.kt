@@ -10,6 +10,11 @@ import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.BookDao
 import com.nightread.app.data.BookDeduplicator
 import com.nightread.app.data.BookEntity
+import com.nightread.app.data.BookReadingStatus
+import com.nightread.app.data.BookRecommendationEngine
+import com.nightread.app.data.BookShelvesHelper
+import com.nightread.app.data.RecommendationSignalStore
+import com.nightread.app.data.SafeProgressManager
 import com.nightread.app.data.SettingsManager
 import com.nightread.app.scanner.LibraryScanner
 import com.nightread.app.scanner.ScannerPreferences
@@ -19,9 +24,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -34,8 +45,11 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
 
-    private val _sortOption = MutableStateFlow(SettingsManager.SORT_DATE_DESC)
+    private val _sortOption = MutableStateFlow(SettingsManager.getSortOption(application))
     val sortOption: StateFlow<String> = _sortOption.asStateFlow()
+
+    private val _groupBySeries = MutableStateFlow(SettingsManager.isLibrarySeriesGroupingEnabled(application))
+    val groupBySeries: StateFlow<Boolean> = _groupBySeries.asStateFlow()
 
     val scanState: StateFlow<ScannerState> = NewBookScanState.state
 
@@ -47,6 +61,74 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
         get() = NewBookScanState.state.value.status
 
     val allBooks: Flow<List<BookEntity>> = bookDao.getAllBooks()
+
+    private val notesCountByBookFlow: Flow<Map<String, Int>> = database.noteDao()
+        .getAllNotes()
+        .map { notes ->
+            val counts = HashMap<String, Int>()
+            for (note in notes) {
+                counts[note.bookId] = (counts[note.bookId] ?: 0) + 1
+            }
+            counts
+        }
+        .distinctUntilChanged()
+
+    val recommendationSnapshot: StateFlow<BookRecommendationEngine.RecommendationSnapshot> = combine(
+        allBooks.distinctUntilChanged { oldList, newList ->
+            recommendationSignature(oldList) == recommendationSignature(newList)
+        },
+        notesCountByBookFlow,
+        RecommendationSignalStore.signalVersion
+    ) { books, notesCounts, _ ->
+        val signals = RecommendationSignalStore.getSnapshot(getApplication())
+        BookRecommendationEngine.buildSnapshot(
+            allBooks = books,
+            notesCountByBookId = notesCounts,
+            signals = signals
+        )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = BookRecommendationEngine.RecommendationSnapshot.EMPTY
+        )
+
+    val recommendedBooks: StateFlow<List<BookEntity>> = recommendationSnapshot
+        .map { it.drawerRecommendations }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList()
+        )
+
+    fun recordRecommendationExposure(topSha1s: List<String>) {
+        if (topSha1s.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            RecommendationSignalStore.recordTopExposures(getApplication(), topSha1s)
+        }
+    }
+
+    private fun recommendationSignature(books: List<BookEntity>): Int {
+        var h = books.size
+        for (b in books) {
+            h = 31 * h + b.sha1.hashCode()
+            h = 31 * h + b.title.hashCode()
+            h = 31 * h + (b.author?.hashCode() ?: 0)
+            h = 31 * h + (b.annotation?.hashCode() ?: 0)
+            h = 31 * h + (b.summary?.hashCode() ?: 0)
+            h = 31 * h + (b.series?.hashCode() ?: 0)
+            h = 31 * h + (b.seriesIndex ?: 0)
+            h = 31 * h + b.category.hashCode()
+            h = 31 * h + (b.language?.hashCode() ?: 0)
+            h = 31 * h + if (b.isFavorite) 1 else 0
+            h = 31 * h + if (b.isWantToRead) 1 else 0
+            h = 31 * h + b.currentProgressChar
+            h = 31 * h + b.totalCharacters
+            h = 31 * h + (b.lastReadTime xor (b.lastReadTime ushr 32)).toInt()
+        }
+        return h
+    }
 
     val searchedBooks: Flow<List<BookEntity>> = _searchQuery.flatMapLatest { query ->
         if (query.isBlank()) {
@@ -62,6 +144,18 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSortOption(option: String) {
         _sortOption.value = option
+        SettingsManager.setSortOption(getApplication(), option)
+    }
+
+    fun setGroupBySeries(enabled: Boolean) {
+        _groupBySeries.value = enabled
+        SettingsManager.setLibrarySeriesGroupingEnabled(getApplication(), enabled)
+    }
+
+    fun toggleGroupBySeries(): Boolean {
+        val next = !_groupBySeries.value
+        setGroupBySeries(next)
+        return next
     }
 
     fun sortBooks(books: List<BookEntity>, sortOption: String): List<BookEntity> {
@@ -79,6 +173,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openBook(book: BookEntity, context: Context? = null) {
+        RecommendationSignalStore.recordBookOpened(getApplication(), book.sha1)
         if (context == null) return
         val intent = android.content.Intent(context, BookDetailActivity::class.java).apply {
             putExtra("BOOK_SHA1", book.sha1)
@@ -267,6 +362,196 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
             if (onComplete != null) {
                 withContext(Dispatchers.Main) {
                     onComplete(result)
+                }
+            }
+        }
+    }
+
+    fun batchApplyShelfUpdates(
+        books: List<BookEntity>,
+        shelvesToAdd: Set<String>,
+        shelvesToRemove: Set<String>,
+        favoriteOverride: Boolean? = null,
+        wantToReadOverride: Boolean? = null,
+        onComplete: ((Int) -> Unit)? = null
+    ) {
+        if (books.isEmpty()) {
+            onComplete?.invoke(0)
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val updatedList = ArrayList<BookEntity>(books.size)
+            for (book in books.distinctBy { it.sha1 }) {
+                var nextTags = book.tags
+                for (shelf in shelvesToRemove) {
+                    nextTags = BookShelvesHelper.removeShelf(nextTags, shelf)
+                }
+                for (shelf in shelvesToAdd) {
+                    nextTags = BookShelvesHelper.addShelf(nextTags, shelf)
+                }
+                val nextFav = favoriteOverride ?: book.isFavorite
+                val nextWant = wantToReadOverride ?: book.isWantToRead
+                if (nextTags != book.tags || nextFav != book.isFavorite || nextWant != book.isWantToRead) {
+                    updatedList.add(
+                        book.copy(
+                            tags = nextTags,
+                            isFavorite = nextFav,
+                            isWantToRead = nextWant
+                        )
+                    )
+                }
+            }
+            if (updatedList.isNotEmpty()) {
+                updatedList.chunked(200).forEach { chunk ->
+                    bookDao.updateBooks(chunk)
+                }
+            }
+            if (onComplete != null) {
+                withContext(Dispatchers.Main) {
+                    onComplete(updatedList.size)
+                }
+            }
+        }
+    }
+
+    fun batchToggleFavorite(
+        books: List<BookEntity>,
+        onComplete: ((newState: Boolean, changedCount: Int) -> Unit)? = null
+    ) {
+        val unique = books.distinctBy { it.sha1 }
+        if (unique.isEmpty()) {
+            onComplete?.invoke(false, 0)
+            return
+        }
+        val targetState = !unique.all { it.isFavorite }
+        viewModelScope.launch(Dispatchers.IO) {
+            val changed = unique.filter { it.isFavorite != targetState }
+                .map { it.copy(isFavorite = targetState) }
+            if (changed.isNotEmpty()) {
+                changed.chunked(200).forEach { bookDao.updateBooks(it) }
+            }
+            if (onComplete != null) {
+                withContext(Dispatchers.Main) {
+                    onComplete(targetState, changed.size)
+                }
+            }
+        }
+    }
+
+    fun batchToggleWantToRead(
+        books: List<BookEntity>,
+        onComplete: ((newState: Boolean, changedCount: Int) -> Unit)? = null
+    ) {
+        val unique = books.distinctBy { it.sha1 }
+        if (unique.isEmpty()) {
+            onComplete?.invoke(false, 0)
+            return
+        }
+        val targetState = !unique.all { it.isWantToRead }
+        viewModelScope.launch(Dispatchers.IO) {
+            val changed = unique.filter { it.isWantToRead != targetState }
+                .map { it.copy(isWantToRead = targetState) }
+            if (changed.isNotEmpty()) {
+                changed.chunked(200).forEach { bookDao.updateBooks(it) }
+            }
+            if (onComplete != null) {
+                withContext(Dispatchers.Main) {
+                    onComplete(targetState, changed.size)
+                }
+            }
+        }
+    }
+
+    fun batchSetReadingStatus(
+        books: List<BookEntity>,
+        target: BookReadingStatus.ReadingCategory,
+        onComplete: ((Int) -> Unit)? = null
+    ) {
+        val unique = books.distinctBy { it.sha1 }
+        if (unique.isEmpty()) {
+            onComplete?.invoke(0)
+            return
+        }
+        val appContext = getApplication<Application>().applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val spEditor = appContext.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
+            val safeMgr = runCatching { SafeProgressManager.getInstance(appContext) }.getOrNull()
+            val updatedList = ArrayList<BookEntity>(unique.size)
+
+            for (book in unique) {
+                val currentCat = BookReadingStatus.getCategory(book)
+                if (currentCat == target) continue
+                val updated = when (target) {
+                    BookReadingStatus.ReadingCategory.UNREAD -> {
+                        spEditor
+                            .remove("book_page_${book.sha1}")
+                            .remove("book_char_offset_${book.sha1}")
+                            .remove("book_last_timestamp_${book.sha1}")
+                        runCatching { safeMgr?.clearProgress(book.sha1) }
+                        book.copy(
+                            currentProgressChar = 0,
+                            currentPageIndex = 0,
+                            lastReadTime = 0L
+                        )
+                    }
+                    BookReadingStatus.ReadingCategory.READING -> {
+                        val safeTotal = maxOf(book.totalCharacters, 1000)
+                        val newChar = if (currentCat == BookReadingStatus.ReadingCategory.FINISHED) {
+                            (safeTotal / 2).coerceAtLeast(1)
+                        } else {
+                            maxOf(book.currentProgressChar, 1)
+                        }
+                        spEditor
+                            .putInt("book_page_${book.sha1}", book.currentPageIndex)
+                            .putInt("book_char_offset_${book.sha1}", newChar)
+                            .putLong("book_last_timestamp_${book.sha1}", now)
+                        runCatching {
+                            safeMgr?.saveProgressWithTimestamp(
+                                bookId = book.sha1,
+                                pageIndex = book.currentPageIndex,
+                                totalPages = 0,
+                                textOffset = newChar,
+                                timestamp = now
+                            )
+                        }
+                        book.copy(
+                            totalCharacters = safeTotal,
+                            currentProgressChar = newChar,
+                            lastReadTime = now
+                        )
+                    }
+                    BookReadingStatus.ReadingCategory.FINISHED -> {
+                        val safeTotal = maxOf(book.totalCharacters, 1000)
+                        spEditor
+                            .putInt("book_page_${book.sha1}", book.currentPageIndex)
+                            .putInt("book_char_offset_${book.sha1}", safeTotal)
+                            .putLong("book_last_timestamp_${book.sha1}", now)
+                        runCatching {
+                            safeMgr?.saveProgressWithTimestamp(
+                                bookId = book.sha1,
+                                pageIndex = book.currentPageIndex,
+                                totalPages = 0,
+                                textOffset = safeTotal,
+                                timestamp = now
+                            )
+                        }
+                        book.copy(
+                            totalCharacters = safeTotal,
+                            currentProgressChar = safeTotal,
+                            lastReadTime = now
+                        )
+                    }
+                }
+                updatedList.add(updated)
+            }
+            spEditor.apply()
+            if (updatedList.isNotEmpty()) {
+                updatedList.chunked(200).forEach { bookDao.updateBooks(it) }
+            }
+            if (onComplete != null) {
+                withContext(Dispatchers.Main) {
+                    onComplete(updatedList.size)
                 }
             }
         }

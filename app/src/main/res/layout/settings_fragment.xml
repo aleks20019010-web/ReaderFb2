@@ -72,9 +72,11 @@
                 <Spinner
                     android:id="@+id/spinnerLanguage"
                     android:layout_width="match_parent"
-                    android:layout_height="48dp"
+                    android:layout_height="44dp"
+                    android:background="@drawable/bg_glass_spinner"
+                    android:backgroundTint="@null"
                     android:spinnerMode="dropdown"
-                    android:popupBackground="@color/surface"
+                    android:popupBackground="@drawable/bg_glass_dropdown_popup"
                     android:textColor="@color/text_primary" />
             </LinearLayout>
 
@@ -172,9 +174,11 @@
                 <Spinner
                     android:id="@+id/spinnerSyncPeriod"
                     android:layout_width="match_parent"
-                    android:layout_height="48dp"
+                    android:layout_height="44dp"
+                    android:background="@drawable/bg_glass_spinner"
+                    android:backgroundTint="@null"
                     android:spinnerMode="dropdown"
-                    android:popupBackground="@color/surface"
+                    android:popupBackground="@drawable/bg_glass_dropdown_popup"
                     android:textColor="@color/text_primary" />
             </LinearLayout>
 
@@ -320,9 +324,11 @@
                 <Spinner
                     android:id="@+id/spinnerKaraDavSyncPeriod"
                     android:layout_width="match_parent"
-                    android:layout_height="48dp"
+                    android:layout_height="44dp"
+                    android:background="@drawable/bg_glass_spinner"
+                    android:backgroundTint="@null"
                     android:spinnerMode="dropdown"
-                    android:popupBackground="@color/surface"
+                    android:popupBackground="@drawable/bg_glass_dropdown_popup"
                     android:textColor="@color/text_primary" />
             </LinearLayout>
 

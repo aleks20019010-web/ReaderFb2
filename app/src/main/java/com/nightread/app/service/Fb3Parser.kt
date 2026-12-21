@@ -16,7 +16,8 @@ data class Fb3ParsedBook(
     val coverBytes: ByteArray? = null,
     val series: String? = null,
     val seriesIndex: Int? = null,
-    val language: String? = null
+    val language: String? = null,
+    val notes: Map<String, String> = emptyMap()
 )
 
 object Fb3Parser : BookParser {
@@ -50,19 +51,30 @@ object Fb3Parser : BookParser {
             title = parsed.title,
             author = parsed.author,
             content = parsed.content,
+            notes = parsed.notes,
             coverBytes = parsed.coverBytes,
             annotation = parsed.annotation
         )
     }
 
-    fun parseFb3(inputStream: InputStream, defaultTitle: String, extractContent: Boolean = true): Fb3ParsedBook {
-        return parseStream(inputStream, defaultTitle, extractContent)
+    fun parseFb3(
+        inputStream: InputStream,
+        defaultTitle: String,
+        extractContent: Boolean = true,
+        mediaDir: File? = null
+    ): Fb3ParsedBook {
+        return parseStream(inputStream, defaultTitle, extractContent, mediaDir)
     }
 
-    fun parseFb3(file: File, defaultTitle: String, extractContent: Boolean = true): Fb3ParsedBook {
+    fun parseFb3(
+        file: File,
+        defaultTitle: String,
+        extractContent: Boolean = true,
+        mediaDir: File? = null
+    ): Fb3ParsedBook {
         return try {
             FileInputStream(file).use { fis ->
-                parseStream(fis, defaultTitle, extractContent)
+                parseStream(fis, defaultTitle, extractContent, mediaDir)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error parsing FB3 file: ${file.absolutePath}", e)
@@ -70,10 +82,15 @@ object Fb3Parser : BookParser {
         }
     }
 
-    fun parseBytes(bytes: ByteArray, defaultTitle: String, extractContent: Boolean = true): Fb3ParsedBook {
+    fun parseBytes(
+        bytes: ByteArray,
+        defaultTitle: String,
+        extractContent: Boolean = true,
+        mediaDir: File? = null
+    ): Fb3ParsedBook {
         return try {
             java.io.ByteArrayInputStream(bytes).use { bais ->
-                parseStream(bais, defaultTitle, extractContent)
+                parseStream(bais, defaultTitle, extractContent, mediaDir)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error parsing FB3 bytes", e)
@@ -81,12 +98,20 @@ object Fb3Parser : BookParser {
         }
     }
 
-    private fun parseStream(inputStream: InputStream, defaultTitle: String, extractContent: Boolean): Fb3ParsedBook {
+    private fun parseStream(
+        inputStream: InputStream,
+        defaultTitle: String,
+        extractContent: Boolean,
+        mediaDir: File?
+    ): Fb3ParsedBook {
         return try {
             var descriptionXml: String? = null
             val bodyXmls = mutableListOf<String>()
             val zipEntriesMap = mutableMapOf<String, ByteArray>()
+            val mediaUriMap = mutableMapOf<String, String>()
+            var bodyRelsXml: String? = null
             var nestedFb3Bytes: ByteArray? = null
+            var totalImgBytes = 0L
 
             ZipInputStream(inputStream.buffered()).use { zis ->
                 var entry = zis.nextEntry
@@ -98,16 +123,37 @@ object Fb3Parser : BookParser {
                         } else if (name.endsWith("description.xml") || name == "fb3/description.xml") {
                             val bytes = readEntryBytes(zis, 2 * 1024 * 1024)
                             descriptionXml = String(bytes, Charsets.UTF_8)
+                        } else if (extractContent && name.endsWith("body.xml.rels")) {
+                            val bytes = readEntryBytes(zis, 512 * 1024)
+                            bodyRelsXml = String(bytes, Charsets.UTF_8)
                         } else if (extractContent && (name.endsWith("body.xml") || (name.contains("body") && name.endsWith(".xml")))) {
                             val bytes = readEntryBytes(zis, 10 * 1024 * 1024)
                             bodyXmls.add(String(bytes, Charsets.UTF_8))
-                        } else if (name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png")) {
-                            // Only collect potential cover images up to limit
-                            if (zipEntriesMap.size < 10 && (name.contains("cover") || name.contains("title") || zipEntriesMap.isEmpty())) {
+                        } else if (name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png") || name.endsWith(".webp") || name.endsWith(".gif")) {
+                            val shouldKeepForReader = extractContent && mediaDir != null && totalImgBytes < 14L * 1024L * 1024L
+                            val shouldKeepForCover = zipEntriesMap.size < 10 && (name.contains("cover") || name.contains("title") || zipEntriesMap.isEmpty())
+                            if (shouldKeepForReader || shouldKeepForCover) {
                                 val bytes = readEntryBytes(zis, 3 * 1024 * 1024)
                                 if (bytes.isNotEmpty()) {
-                                    zipEntriesMap[entry.name] = bytes
-                                    zipEntriesMap[name] = bytes
+                                    if (shouldKeepForCover) {
+                                        zipEntriesMap[entry.name] = bytes
+                                        zipEntriesMap[name] = bytes
+                                    }
+                                    if (shouldKeepForReader && mediaDir != null) {
+                                        val uri = com.nightread.app.data.BookMediaHelper.saveRawImageBytes(
+                                            mediaDir = mediaDir,
+                                            logicalKey = entry.name,
+                                            bytes = bytes,
+                                            hintExtension = name.substringAfterLast('.', "")
+                                        )
+                                        if (uri != null) {
+                                            totalImgBytes += bytes.size
+                                            mediaUriMap[entry.name.replace("\\", "/")] = uri
+                                            mediaUriMap[name.replace("\\", "/")] = uri
+                                            mediaUriMap[entry.name.substringAfterLast('/')] = uri
+                                            mediaUriMap[name.substringAfterLast('/')] = uri
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -117,7 +163,7 @@ object Fb3Parser : BookParser {
             }
 
             if (nestedFb3Bytes != null && descriptionXml == null) {
-                return parseBytes(nestedFb3Bytes!!, defaultTitle, extractContent)
+                return parseBytes(nestedFb3Bytes!!, defaultTitle, extractContent, mediaDir)
             }
 
             // Extract metadata from description.xml
@@ -132,7 +178,6 @@ object Fb3Parser : BookParser {
             if (descriptionXml != null) {
                 val desc = descriptionXml!!
 
-                // Title extraction
                 val titleMainMatch = Regex("<title[^>]*>\\s*<main>\\s*([^<]+?)\\s*</main>", RegexOption.IGNORE_CASE).find(desc)
                     ?: Regex("<book-title>\\s*([^<]+?)\\s*</book-title>", RegexOption.IGNORE_CASE).find(desc)
                     ?: Regex("<title>\\s*([^<]+?)\\s*</title>", RegexOption.IGNORE_CASE).find(desc)
@@ -143,7 +188,6 @@ object Fb3Parser : BookParser {
                     }
                 }
 
-                // Authors extraction
                 val authorMatches = Regex("<author[^>]*>\\s*(.*?)\\s*</author>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).findAll(desc).toList()
                 val authorList = mutableListOf<String>()
                 for (authMatch in authorMatches) {
@@ -160,7 +204,6 @@ object Fb3Parser : BookParser {
                     author = authorList.joinToString(", ")
                 }
 
-                // Sequence / Series extraction
                 val seqMatch = Regex("<sequence[^>]+>", RegexOption.IGNORE_CASE).find(desc)
                 if (seqMatch != null) {
                     val attrs = seqMatch.groupValues[0]
@@ -170,21 +213,18 @@ object Fb3Parser : BookParser {
                     if (numMatch != null) seriesIndex = numMatch.groupValues[1].toIntOrNull()
                 }
 
-                // Language
                 val langMatch = Regex("<lang>\\s*([^<]+?)\\s*</lang>", RegexOption.IGNORE_CASE).find(desc)
                     ?: Regex("<language>\\s*([^<]+?)\\s*</language>", RegexOption.IGNORE_CASE).find(desc)
                 if (langMatch != null) {
                     language = langMatch.groupValues[1].trim()
                 }
 
-                // Annotation
                 val annotMatch = Regex("<annotation[^>]*>\\s*(.*?)\\s*</annotation>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)).find(desc)
                 if (annotMatch != null) {
                     val rawAnnot = annotMatch.groupValues[1]
                     annotation = stripTags(unescapeXml(rawAnnot)).trim()
                 }
 
-                // Cover path inside ZIP
                 val coverMatch = Regex("<cover[^>]*>\\s*<image[^>]+(?:src|href)=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(desc)
                     ?: Regex("<image[^>]+(?:src|href)=[\"']([^\"']+)[\"'][^>]*class=[\"'][^\"']*cover[^\"']*[\"']", RegexOption.IGNORE_CASE).find(desc)
                 if (coverMatch != null) {
@@ -192,7 +232,25 @@ object Fb3Parser : BookParser {
                 }
             }
 
-            // Cover bytes extraction
+            // Map relationship IDs from body.xml.rels (FB3 <img src="rId..."> -> img/pic.jpg)
+            if (bodyRelsXml != null && mediaUriMap.isNotEmpty()) {
+                val relRegex = Regex("""<Relationship\b([^>]+)>""", RegexOption.IGNORE_CASE)
+                val idRegex = Regex("""\bId\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                val targetRegex = Regex("""\bTarget\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                for (m in relRegex.findAll(bodyRelsXml!!)) {
+                    val attrs = m.groupValues[1]
+                    val relId = idRegex.find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
+                    val target = targetRegex.find(attrs)?.groupValues?.get(1)?.trim()?.removePrefix("/")?.lowercase().orEmpty()
+                    if (relId.isNotEmpty() && target.isNotEmpty()) {
+                        val resolvedUri = mediaUriMap[target]
+                            ?: mediaUriMap[target.substringAfterLast('/')]
+                        if (resolvedUri != null) {
+                            mediaUriMap[relId] = resolvedUri
+                        }
+                    }
+                }
+            }
+
             var coverBytes: ByteArray? = null
             if (!coverPathInZip.isNullOrBlank()) {
                 val key = coverPathInZip!!
@@ -205,14 +263,18 @@ object Fb3Parser : BookParser {
                 }?.value
             }
 
-            // Combine body content into HTML string
             val rawBody = if (extractContent && bodyXmls.isNotEmpty()) {
                 bodyXmls.joinToString("\n")
             } else {
                 ""
             }
 
-            val formattedContent = if (extractContent) formatFb3BodyToHtml(rawBody) else ""
+            val notesMap = LinkedHashMap<String, String>()
+            val formattedContent = if (extractContent) {
+                formatFb3BodyToHtml(rawBody, mediaUriMap, notesMap)
+            } else {
+                ""
+            }
 
             Fb3ParsedBook(
                 title = title,
@@ -222,7 +284,8 @@ object Fb3Parser : BookParser {
                 coverBytes = coverBytes,
                 series = series,
                 seriesIndex = seriesIndex,
-                language = language ?: "ru"
+                language = language ?: "ru",
+                notes = notesMap
             )
         } catch (e: Throwable) {
             Log.e(TAG, "Error in parseStream for FB3", e)
@@ -242,10 +305,66 @@ object Fb3Parser : BookParser {
         return bos.toByteArray()
     }
 
-    private fun formatFb3BodyToHtml(bodyXml: String): String {
+    private fun formatFb3BodyToHtml(
+        bodyXml: String,
+        mediaUriMap: Map<String, String>,
+        notesOut: MutableMap<String, String>
+    ): String {
         if (bodyXml.isBlank()) return "<p>Содержимое книги пусто.</p>"
 
-        var html = bodyXml
+        // Extract <notes> / <notebody> sections into notesOut and strip notes block from main text flow
+        val noteSecRegex = Regex(
+            """<notebody\b[^>]*\bid\s*=\s*["']([^"']+)["'][^>]*>(.*?)</notebody>|<note\b[^>]*\bid\s*=\s*["']([^"']+)["'][^>]*>(.*?)</note>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        var html = bodyXml.replace(noteSecRegex) { m ->
+            val id = (m.groupValues[1].ifEmpty { m.groupValues[3] }).trim()
+            val inner = (m.groupValues[2].ifEmpty { m.groupValues[4] })
+                .replace(Regex("</(?:p|title|subtitle)>", RegexOption.IGNORE_CASE), "\n")
+                .let { stripTags(unescapeXml(it)) }
+                .trim()
+            if (id.isNotEmpty() && inner.isNotEmpty()) {
+                notesOut[id] = inner
+            }
+            ""
+        }
+        html = html.replace(
+            Regex("""<notes\b[^>]*>.*?</notes>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)),
+            ""
+        )
+
+        // Convert <noteref id="...">text</noteref> and <a href="#...">text</a>
+        html = html.replace(
+            Regex("""<noteref\b[^>]*\bidref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</noteref>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        ) { m ->
+            val id = m.groupValues[1].trim().removePrefix("#")
+            val text = m.groupValues[2]
+            "<a class=\"footnote-ref\" href=\"#$id\">$text</a>"
+        }
+
+        // Convert <img src="..."> or <image ...> to local cached illustration URLs
+        if (mediaUriMap.isNotEmpty()) {
+            html = html.replace(
+                Regex("""<(?:img|image)\b([^>]*)/?>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            ) { m ->
+                val attrs = m.groupValues[1]
+                val ref = Regex("""(?:\bsrc|\b(?:[a-zA-Z0-9_-]+:)?href)\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+                    .find(attrs)?.groupValues?.get(1)?.trim()?.removePrefix("#")?.removePrefix("/")
+                val uri = ref?.let { key ->
+                    mediaUriMap[key]
+                        ?: mediaUriMap[key.lowercase()]
+                        ?: mediaUriMap[key.substringAfterLast('/')]
+                        ?: mediaUriMap[key.substringAfterLast('/').lowercase()]
+                }
+                if (uri != null) {
+                    "\n<img class=\"book-illustration\" src=\"$uri\" alt=\"\" />\n"
+                } else {
+                    ""
+                }
+            }
+        }
+
+        html = html
             .replace(Regex("<fb3-body[^>]*>", RegexOption.IGNORE_CASE), "<div>")
             .replace(Regex("</fb3-body>", RegexOption.IGNORE_CASE), "</div>")
             .replace(Regex("<section[^>]*>", RegexOption.IGNORE_CASE), "<section>")

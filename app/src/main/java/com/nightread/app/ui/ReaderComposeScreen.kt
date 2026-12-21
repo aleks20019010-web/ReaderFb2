@@ -16,10 +16,14 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -42,14 +47,17 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Headphones
@@ -107,18 +115,23 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -129,6 +142,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.nightread.app.data.BookMediaHelper
 import com.nightread.app.data.BookmarkDatabase
 import com.nightread.app.data.BookmarkEntity
 import com.nightread.app.data.BookmarkRepository
@@ -154,6 +170,17 @@ enum class ThemeType(val displayName: String) {
     SEPIA_CONTRAST("Сепия контраст"),
     HIGH_CONTRAST("Высокая контрастность")
 }
+
+private data class ReaderFootnotePopupState(
+    val label: String,
+    val href: String,
+    val body: String
+)
+
+private data class ReaderImageZoomState(
+    val src: String,
+    val alt: String
+)
 
 @Composable
 fun Volumetric3DIconButton(
@@ -228,6 +255,7 @@ fun ReaderComposeScreen(
     bookTitle: String = "",
     authorAndChapter: String = "",
     mainText: String = "",
+    notesMap: Map<String, String> = emptyMap(),
     isLoading: Boolean = false,
     initialOffsetExtra: Int = -1,
     onBackClick: () -> Unit = {}
@@ -236,6 +264,7 @@ fun ReaderComposeScreen(
     val view = LocalView.current
     val window = (context as? Activity)?.window
     val layoutDirection = LocalLayoutDirection.current
+    val clipboardManager = LocalClipboardManager.current
 
     var settingsVersion by remember { mutableStateOf(0) }
     var ttsSettingsVersion by remember { mutableStateOf(0) }
@@ -270,11 +299,15 @@ fun ReaderComposeScreen(
     val isSilentModeEnabled = remember(settingsVersion, context) { SettingsManager.isSilentModeEnabled(context) }
     val isStatusBarEnabled = remember(settingsVersion, context) { SettingsManager.isStatusBarEnabled(context) }
     val isStatusBarShowTimeLeft = remember(settingsVersion, context) { SettingsManager.isStatusBarShowTimeLeftEnabled(context) }
+    val isFootnotePopupEnabled = remember(settingsVersion, context) { SettingsManager.isFootnotePopupEnabled(context) }
+    val isImageZoomEnabled = remember(settingsVersion, context) { SettingsManager.isImageZoomEnabled(context) }
+    val tapZoneScheme = remember(settingsVersion, context) { SettingsManager.getTapZoneScheme(context) }
     var readingCharsPerMinute by remember { mutableIntStateOf(SettingsManager.getReadingCharsPerMinute(context)) }
     LaunchedEffect(settingsVersion) {
         readingCharsPerMinute = SettingsManager.getReadingCharsPerMinute(context)
     }
-    var activeFootnoteText by remember { mutableStateOf<String?>(null) }
+    var activeFootnotePopup by remember { mutableStateOf<ReaderFootnotePopupState?>(null) }
+    var zoomedImageState by remember { mutableStateOf<ReaderImageZoomState?>(null) }
     val isHyphenationEnabled = remember(settingsVersion, context) { SettingsManager.isHyphenationEnabled(context) }
     val textAlignment = remember(settingsVersion, context) { SettingsManager.getTextAlignment(context) }
     val sideMarginsDp = remember(settingsVersion, context) { SettingsManager.getSideMarginsDp(context) }
@@ -1285,22 +1318,70 @@ fun ReaderComposeScreen(
                                             }
                                         }
                                     },
+                                    isFootnotePopupEnabled = isFootnotePopupEnabled,
+                                    isImageZoomEnabled = isImageZoomEnabled,
+                                    tapZoneScheme = tapZoneScheme,
                                     onNoteClicked = { noteId ->
-                                        val cleanId = noteId.trim().removePrefix("#").replace("'", "\\'")
-                                        val wv = webViewRef
-                                        if (wv != null && cleanId.isNotEmpty()) {
-                                            val js = "(function(){ var el = document.getElementById('$cleanId') || document.querySelector('[name=\"$cleanId\"]'); return el ? (el.innerText || el.textContent || '') : ''; })()"
-                                            wv.evaluateJavascript(js) { raw ->
-                                                val decoded = raw
-                                                    ?.trim()
-                                                    ?.removeSurrounding("\"")
-                                                    ?.replace("\\n", "\n")
-                                                    ?.replace("\\\"", "\"")
-                                                    ?.trim()
-                                                activeFootnoteText = if (!decoded.isNullOrBlank() && decoded != "null") decoded else noteId
+                                        if (isFootnotePopupEnabled) {
+                                            val cleanId = noteId.trim().removePrefix("#").replace("'", "\\'")
+                                            val wv = webViewRef
+                                            if (wv != null && cleanId.isNotEmpty()) {
+                                                val js = "(function(){ var el = document.getElementById('$cleanId') || document.querySelector('[name=\"$cleanId\"]'); return el ? (el.innerText || el.textContent || '') : ''; })()"
+                                                wv.evaluateJavascript(js) { raw ->
+                                                    val decoded = raw?.let {
+                                                        try { org.json.JSONTokener(it).nextValue()?.toString() } catch (_: Exception) { null }
+                                                    }?.trim()
+                                                    val body = decoded?.takeIf { it.isNotBlank() && it != "null" }
+                                                        ?: BookMediaHelper.lookupNote(notesMap, noteId)
+                                                        ?: "Текст сноски не найден ($cleanId)"
+                                                    activeFootnotePopup = ReaderFootnotePopupState(
+                                                        label = cleanId,
+                                                        href = noteId,
+                                                        body = body
+                                                    )
+                                                }
+                                            } else {
+                                                val body = BookMediaHelper.lookupNote(notesMap, noteId)
+                                                    ?: "Текст сноски не найден"
+                                                activeFootnotePopup = ReaderFootnotePopupState(
+                                                    label = cleanId,
+                                                    href = noteId,
+                                                    body = body
+                                                )
                                             }
-                                        } else if (noteId.isNotBlank()) {
-                                            activeFootnoteText = noteId
+                                        }
+                                    },
+                                    onFootnoteClicked = { href, label ->
+                                        if (isFootnotePopupEnabled) {
+                                            val cleanId = href.trim().removePrefix("#").replace("'", "\\'")
+                                            val displayLabel = label.trim().ifEmpty { cleanId }
+                                            val wv = webViewRef
+                                            fun finishLookup(domText: String?) {
+                                                val body = domText?.takeIf { it.isNotBlank() && it != "null" }
+                                                    ?: BookMediaHelper.lookupNote(notesMap, href)
+                                                    ?: "Текст сноски не найден (${cleanId.ifEmpty { href }})"
+                                                activeFootnotePopup = ReaderFootnotePopupState(
+                                                    label = displayLabel,
+                                                    href = href,
+                                                    body = body
+                                                )
+                                            }
+                                            if (wv != null && cleanId.isNotEmpty()) {
+                                                val js = "(function(){ var el = document.getElementById('$cleanId') || document.querySelector('[name=\"$cleanId\"]'); return el ? (el.innerText || el.textContent || '') : ''; })()"
+                                                wv.evaluateJavascript(js) { raw ->
+                                                    val decoded = raw?.let {
+                                                        try { org.json.JSONTokener(it).nextValue()?.toString() } catch (_: Exception) { null }
+                                                    }?.trim()
+                                                    finishLookup(decoded)
+                                                }
+                                            } else {
+                                                finishLookup(null)
+                                            }
+                                        }
+                                    },
+                                    onImageClicked = { src, alt ->
+                                        if (isImageZoomEnabled && src.isNotBlank()) {
+                                            zoomedImageState = ReaderImageZoomState(src = src, alt = alt)
                                         }
                                     },
                                     onHighlightNoteClicked = { hitNoteId ->
@@ -1611,57 +1692,112 @@ fun ReaderComposeScreen(
                 }
             }
 
-            // Popup Footnote Card
+            // Popup Footnote Scrim + Card
             AnimatedVisibility(
-                visible = activeFootnoteText != null,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 28.dp)
+                visible = activeFootnotePopup != null,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(140)),
+                modifier = Modifier.fillMaxSize()
             ) {
-                activeFootnoteText?.let { noteBody ->
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color(0xFF192236).copy(alpha = 0.96f),
-                        border = BorderStroke(1.dp, Color(0xFF00BCD4).copy(alpha = 0.4f)),
-                        shadowElevation = 12.dp,
-                        modifier = Modifier.fillMaxWidth()
+                activeFootnotePopup?.let { popup ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.48f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { activeFootnotePopup = null }
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 28.dp),
+                        contentAlignment = Alignment.BottomCenter
                     ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = Color(0xFF12141A).copy(alpha = 0.97f),
+                            border = BorderStroke(1.dp, Color(0xFFE5C07B).copy(alpha = 0.45f)),
+                            shadowElevation = 16.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {}
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(
-                                    text = "Примечание",
-                                    color = Color(0xFF00BCD4),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                IconButton(
-                                    onClick = { activeFootnoteText = null },
-                                    modifier = Modifier.size(28.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Закрыть",
-                                        tint = Color(0xFF94A3B8),
-                                        modifier = Modifier.size(18.dp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .background(Color(0xFFE5C07B), CircleShape)
+                                        )
+                                        Text(
+                                            text = if (popup.label.isNotBlank()) "Сноска ${popup.label}" else "Примечание",
+                                            color = Color(0xFFE5C07B),
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = {
+                                                clipboardManager.setText(AnnotatedString(popup.body))
+                                                CustomToast.show(context, "Текст сноски скопирован")
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.ContentCopy,
+                                                contentDescription = "Копировать",
+                                                tint = Color(0xFFE5C07B),
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { activeFootnotePopup = null },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Закрыть",
+                                                tint = Color(0xFF9BA1AE),
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                HorizontalDivider(color = Color(0xFF282D38))
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 260.dp)
+                                        .verticalScroll(rememberScrollState())
+                                ) {
+                                    Text(
+                                        text = popup.body,
+                                        color = Color(0xFFF4F5F7),
+                                        fontSize = 15.sp,
+                                        lineHeight = 22.sp
                                     )
                                 }
                             }
-                            Text(
-                                text = noteBody,
-                                color = Color(0xFFF1F5F9),
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp
-                            )
                         }
                     }
                 }
@@ -2616,6 +2752,182 @@ fun ReaderComposeScreen(
                     }
                 }
             }
+        }
+
+        // --- Full-screen Image Zoom Overlay ---
+        AnimatedVisibility(
+            visible = zoomedImageState != null,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(150)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            zoomedImageState?.let { imgState ->
+                ReaderImageZoomOverlay(
+                    imageState = imgState,
+                    onDismiss = { zoomedImageState = null }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderImageZoomOverlay(
+    imageState: ReaderImageZoomState,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var scale by remember(imageState.src) { mutableFloatStateOf(1f) }
+    var offset by remember(imageState.src) { mutableStateOf(Offset.Zero) }
+
+    val dataUriBitmap = remember(imageState.src) {
+        if (imageState.src.startsWith("data:image/", ignoreCase = true)) {
+            val comma = imageState.src.indexOf(',')
+            if (comma != -1 && comma + 1 < imageState.src.length) {
+                try {
+                    val b64 = imageState.src.substring(comma + 1)
+                    val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                } catch (_: Throwable) {
+                    null
+                }
+            } else null
+        } else null
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.94f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(imageState.src) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (scale > 1.1f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2.5f
+                            }
+                        },
+                        onTap = {
+                            if (scale <= 1.05f) {
+                                onDismiss()
+                            }
+                        }
+                    )
+                }
+                .pointerInput(imageState.src) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (scale * zoom).coerceIn(1f, 5f)
+                        scale = nextScale
+                        offset = if (nextScale <= 1.02f) Offset.Zero else offset + pan
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            val zoomModifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 72.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                }
+
+            if (dataUriBitmap != null) {
+                Image(
+                    bitmap = dataUriBitmap,
+                    contentDescription = imageState.alt.ifBlank { "Иллюстрация" },
+                    contentScale = ContentScale.Fit,
+                    modifier = zoomModifier
+                )
+            } else {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(imageState.src)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = imageState.alt.ifBlank { "Иллюстрация" },
+                    contentScale = ContentScale.Fit,
+                    modifier = zoomModifier
+                )
+            }
+        }
+
+        // Top controls: zoom reset pill + close button
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (scale > 1.05f) {
+                Surface(
+                    onClick = {
+                        scale = 1f
+                        offset = Offset.Zero
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF12141A).copy(alpha = 0.88f),
+                    border = BorderStroke(1.dp, Color(0xFFE5C07B).copy(alpha = 0.55f))
+                ) {
+                    Text(
+                        text = "${String.format(java.util.Locale.US, "%.1f", scale)}× • Сброс",
+                        color = Color(0xFFE5C07B),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.width(1.dp))
+            }
+
+            Surface(
+                onClick = onDismiss,
+                shape = CircleShape,
+                color = Color(0xFF12141A).copy(alpha = 0.88f),
+                border = BorderStroke(1.dp, Color(0xFFE5C07B).copy(alpha = 0.45f)),
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Закрыть",
+                        tint = Color(0xFFF4F5F7),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // Bottom alt caption or subtle gesture hint
+        val bottomText = imageState.alt.ifBlank { "Двойное касание или сведение пальцев для масштаба" }
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFF12141A).copy(alpha = 0.82f),
+            border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.14f)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 18.dp)
+        ) {
+            Text(
+                text = bottomText,
+                color = Color(0xFFF4F5F7).copy(alpha = if (imageState.alt.isNotBlank()) 0.94f else 0.72f),
+                fontSize = 12.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            )
         }
     }
 }

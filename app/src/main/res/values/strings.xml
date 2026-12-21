@@ -299,4 +299,116 @@
     <string name="tts_fade_out_desc">Снижает громкость за 60 с до таймера сна</string>
     <string name="tts_stop_chapter_end_title">Стоп по концу главы</string>
     <string name="tts_stop_chapter_end_desc">Пауза озвучки на границе следующей главы</string>
+
+    <!-- Reader Settings Categories -->
+    <string name="bs_cat_theme_light">Тема и свет</string>
+    <string name="bs_cat_typography">Текст и шрифт</string>
+    <string name="bs_cat_layout">Вёрстка и страница</string>
+    <string name="bs_cat_reading">Чтение и статус</string>
+    <string name="bs_cat_audio_sleep">Озвучка и сон</string>
+    <string name="bs_section_sleep_timer">Таймер сна</string>
+    <string name="bs_back">Назад</string>
+
+    <!-- Footnotes & Illustrations Settings -->
+    <string name="bs_section_footnotes_media">Сноски и иллюстрации</string>
+    <string name="footnote_popup_title">Сноски во всплывающем окне</string>
+    <string name="footnote_popup_desc">Открывать примечания и сноски поверх страницы без потери места чтения</string>
+    <string name="image_zoom_title">Увеличение иллюстраций</string>
+    <string name="image_zoom_desc">Нажатие на картинку в книге открывает просмотр с зумом</string>
+
+    <!-- Book Detail Status & Shelves -->
+    <string name="cancel">Отмена</string>
+    <string name="book_shelves_status_header">СТАТУС И ПОЛКИ</string>
+    <string name="status_unread">Не начата</string>
+    <string name="status_reading">Читаю</string>
+    <string name="status_finished">Прочитано</string>
+    <string name="shelf_favorite">Избранное</string>
+    <string name="shelf_want_to_read">Хочу прочитать</string>
+    <string name="book_custom_shelves_label">Мои полки</string>
+    <string name="shelf_add_button">+ Полка</string>
+    <string name="book_custom_shelves_empty">Полки не назначены. Нажмите «+ Полка», чтобы добавить книгу на полку.</string>
+    <string name="shelf_dialog_title">Полки книги</string>
+    <string name="shelf_input_hint">Новая полка (например: Фантастика)</string>
+    <string name="shelf_save_action">Сохранить</string>
+    <string name="shelf_updated_toast">Полки обновлены</string>
+    <string name="status_reset_title">Сбросить прогресс чтения?</string>
+    <string name="status_reset_message">Книга будет отмечена как неначатая, а позиция чтения вернётся к 0%.</string>
+    <string name="status_reset_confirm">Сбросить</string>
+    <string name="status_set_unread_toast">Статус: Не начата</string>
+    <string name="status_set_reading_toast">Статус: Читаю</string>
+    <string name="status_set_finished_toast">Статус: Прочитано</string>
+
+    <!-- Library Shelf Filters -->
+    <string name="shelf_filter_all">Все</string>
+    <string name="shelf_empty_title">На этой полке пусто</string>
+    <string name="shelf_empty_subtitle">Добавьте книги на выбранную полку или сбросьте фильтр</string>
+    <string name="shelf_show_all_button">Показать все</string>
+
+    <!-- Library Series Grouping & Batch Actions -->
+    <string name="library_group_series_toggle">Группировка по сериям</string>
+    <string name="library_group_series_enabled_toast">Серии сгруппированы</string>
+    <string name="library_group_series_disabled_toast">Показаны все книги отдельно</string>
+    <string name="library_series_count_short">%1$d кн.</string>
+    <string name="library_series_card_subtitle">Серия • %1$d/%2$d прочит.</string>
+    <string name="library_series_row_meta">Серия • %1$d кн. • %2$d/%3$d прочит.</string>
+    <string name="batch_action_shelves">Полки</string>
+    <string name="batch_action_status">Статус</string>
+    <string name="batch_action_delete">Удалить</string>
+    <string name="batch_favorite_added_toast">Добавлено в «Избранное»: %1$d</string>
+    <string name="batch_favorite_removed_toast">Убрано из «Избранного»: %1$d</string>
+    <string name="batch_want_added_toast">Добавлено в «Хочу прочитать»: %1$d</string>
+    <string name="batch_want_removed_toast">Убрано из «Хочу прочитать»: %1$d</string>
+    <string name="batch_shelves_updated_toast">Полки обновлены для книг: %1$d</string>
+    <string name="batch_shelves_dialog_title">Полки (%1$d кн.)</string>
+    <string name="batch_shelves_dialog_hint">✓ на всех выбранных  •  ~ на части книг</string>
+    <string name="batch_status_dialog_title">Статус чтения (%1$d кн.)</string>
+    <string name="batch_status_reset_warning">Прогресс чтения будет сброшен до 0%% для выбранных книг (%1$d).</string>
+    <string name="batch_status_reading_desc">Отметить книги как начатые и перенести в «Читаю»</string>
+    <string name="batch_status_finished_desc">Установить 100% прогресса и перенести в «Прочитано»</string>
+    <string name="batch_status_unread_desc">Сбросить позицию чтения до 0%</string>
+
+    <!-- OPDS Catalogs -->
+    <string name="drawer_opds">Сетевые каталоги (OPDS)</string>
+    <string name="opds_title">Сетевые каталоги</string>
+    <string name="opds_catalogs_subtitle">Выберите библиотеку или добавьте свой OPDS-сервер (например, Calibre)</string>
+    <string name="opds_add_catalog">Добавить каталог</string>
+    <string name="opds_edit_catalog">Редактировать каталог</string>
+    <string name="opds_field_name">Название</string>
+    <string name="opds_field_url">URL каталога</string>
+    <string name="opds_field_username">Логин (необязательно)</string>
+    <string name="opds_field_password">Пароль (необязательно)</string>
+    <string name="opds_search_hint">Поиск по каталогу…</string>
+    <string name="opds_search_results">Поиск</string>
+    <string name="opds_loading">Загрузка каталога…</string>
+    <string name="opds_load_error">Не удалось загрузить каталог</string>
+    <string name="opds_retry">Повторить</string>
+    <string name="opds_empty_feed">В этом разделе пока нет книг</string>
+    <string name="opds_load_more">Загрузить ещё</string>
+    <string name="opds_downloading">Скачивание книги…</string>
+    <string name="opds_downloading_pct">Скачивание: %1$d%%</string>
+    <string name="opds_download_format">Скачать %1$s</string>
+    <string name="opds_downloaded_ready">Книга добавлена в библиотеку</string>
+    <string name="opds_already_in_library">Книга уже есть в библиотеке</string>
+    <string name="opds_download_error">Не удалось скачать книгу</string>
+    <string name="opds_read_now">Читать</string>
+
+    <!-- Reader Tap-Zone Schemes -->
+    <string name="bs_tap_zone_scheme">Схема тап-зон</string>
+    <string name="tap_zone_classic">Классическая (края и центр)</string>
+    <string name="tap_zone_classic_desc">Слева — назад, справа — вперёд, центр — меню</string>
+    <string name="tap_zone_one_hand">Одной рукой (справа и низ — вперёд)</string>
+    <string name="tap_zone_one_hand_desc">Нижняя и правая области листают вперёд, верх-лево — назад</string>
+    <string name="tap_zone_next_everywhere">Вперёд везде, кроме левого края</string>
+    <string name="tap_zone_next_everywhere_desc">Узкая левая полоса — назад, центр — меню, остальное — вперёд</string>
+    <string name="tap_zone_disabled">Только свайпы (без тапов по краям)</string>
+    <string name="tap_zone_disabled_desc">Тап по центру открывает меню, края не листают страницы</string>
+
+    <!-- Recommendations -->
+    <string name="drawer_recommended">Рекомендовано</string>
+    <string name="recommended_title">Рекомендовано</string>
+    <string name="recommended_empty_title">Пока нет книг для рекомендаций</string>
+    <string name="recommended_empty_subtitle">Добавьте непрочитанные книги в библиотеку или прочтите несколько книг для точного подбора.</string>
+    <string name="recommended_open_library">Перейти в библиотеку</string>
+    <string name="recommended_untitled">Без названия</string>
+    <string name="recommended_unknown_author">Неизвестный автор</string>
 </resources>

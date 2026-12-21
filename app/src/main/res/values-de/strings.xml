@@ -235,4 +235,116 @@
     <string name="tts_fade_out_desc">Senkt Lautstärke in den letzten 60 s des Timers</string>
     <string name="tts_stop_chapter_end_title">Stopp am Kapitelende</string>
     <string name="tts_stop_chapter_end_desc">Pausiert Vorlesen vor dem nächsten Kapitel</string>
+
+    <!-- Reader Settings Categories -->
+    <string name="bs_cat_theme_light">Design &amp; Licht</string>
+    <string name="bs_cat_typography">Text &amp; Schrift</string>
+    <string name="bs_cat_layout">Layout &amp; Seite</string>
+    <string name="bs_cat_reading">Lesen &amp; Status</string>
+    <string name="bs_cat_audio_sleep">Audio &amp; Schlaf</string>
+    <string name="bs_section_sleep_timer">Schlaftimer</string>
+    <string name="bs_back">Zurück</string>
+
+    <!-- Footnotes & Illustrations Settings -->
+    <string name="bs_section_footnotes_media">Fußnoten &amp; Illustrationen</string>
+    <string name="footnote_popup_title">Fußnoten im Popup-Fenster</string>
+    <string name="footnote_popup_desc">Anmerkungen und Fußnoten direkt über der Seite öffnen</string>
+    <string name="image_zoom_title">Illustrations-Zoom</string>
+    <string name="image_zoom_desc">Tippen auf ein Buchbild öffnet die interaktive Zoom-Ansicht</string>
+
+    <!-- Book Detail Status & Shelves -->
+    <string name="cancel">Abbrechen</string>
+    <string name="book_shelves_status_header">STATUS &amp; REGALE</string>
+    <string name="status_unread">Ungelesen</string>
+    <string name="status_reading">Lese gerade</string>
+    <string name="status_finished">Gelesen</string>
+    <string name="shelf_favorite">Favoriten</string>
+    <string name="shelf_want_to_read">Möchte lesen</string>
+    <string name="book_custom_shelves_label">Meine Regale</string>
+    <string name="shelf_add_button">+ Regal</string>
+    <string name="book_custom_shelves_empty">Keine Regale zugewiesen. Tippen Sie auf „+ Regal“, um das Buch hinzuzufügen.</string>
+    <string name="shelf_dialog_title">Buchregale</string>
+    <string name="shelf_input_hint">Neues Regal (z. B. Sci-Fi)</string>
+    <string name="shelf_save_action">Speichern</string>
+    <string name="shelf_updated_toast">Regale aktualisiert</string>
+    <string name="status_reset_title">Lesefortschritt zurücksetzen?</string>
+    <string name="status_reset_message">Das Buch wird als ungelesen markiert und die Leseposition auf 0 % zurückgesetzt.</string>
+    <string name="status_reset_confirm">Zurücksetzen</string>
+    <string name="status_set_unread_toast">Status: Ungelesen</string>
+    <string name="status_set_reading_toast">Status: Lese gerade</string>
+    <string name="status_set_finished_toast">Status: Gelesen</string>
+
+    <!-- Library Shelf Filters -->
+    <string name="shelf_filter_all">Alle</string>
+    <string name="shelf_empty_title">Dieses Regal ist leer</string>
+    <string name="shelf_empty_subtitle">Fügen Sie Bücher hinzu oder setzen Sie den Filter zurück</string>
+    <string name="shelf_show_all_button">Alle anzeigen</string>
+
+    <!-- Library Series Grouping & Batch Actions -->
+    <string name="library_group_series_toggle">Nach Reihen gruppieren</string>
+    <string name="library_group_series_enabled_toast">Reihen gruppiert</string>
+    <string name="library_group_series_disabled_toast">Einzelne Bücher werden angezeigt</string>
+    <string name="library_series_count_short">%1$d B.</string>
+    <string name="library_series_card_subtitle">Reihe • %1$d/%2$d gel.</string>
+    <string name="library_series_row_meta">Reihe • %1$d Bücher • %2$d/%3$d gelesen</string>
+    <string name="batch_action_shelves">Regale</string>
+    <string name="batch_action_status">Status</string>
+    <string name="batch_action_delete">Löschen</string>
+    <string name="batch_favorite_added_toast">Zu Favoriten hinzugefügt: %1$d</string>
+    <string name="batch_favorite_removed_toast">Aus Favoriten entfernt: %1$d</string>
+    <string name="batch_want_added_toast">Zu „Möchte lesen“ hinzugefügt: %1$d</string>
+    <string name="batch_want_removed_toast">Aus „Möchte lesen“ entfernt: %1$d</string>
+    <string name="batch_shelves_updated_toast">Regale für %1$d Bücher aktualisiert</string>
+    <string name="batch_shelves_dialog_title">Regale (%1$d Bücher)</string>
+    <string name="batch_shelves_dialog_hint">✓ bei allen ausgewählten  •  ~ bei einigen</string>
+    <string name="batch_status_dialog_title">Lesestatus (%1$d Bücher)</string>
+    <string name="batch_status_reset_warning">Der Lesefortschritt wird für %1$d ausgewählte Bücher auf 0%% zurückgesetzt.</string>
+    <string name="batch_status_reading_desc">Bücher als begonnen markieren und nach „Lese gerade“ verschieben</string>
+    <string name="batch_status_finished_desc">Fortschritt auf 100 % setzen und nach „Gelesen“ verschieben</string>
+    <string name="batch_status_unread_desc">Leseposition auf 0 % zurücksetzen</string>
+
+    <!-- OPDS Catalogs -->
+    <string name="drawer_opds">Netzwerkkataloge (OPDS)</string>
+    <string name="opds_title">Netzwerkkataloge</string>
+    <string name="opds_catalogs_subtitle">Wählen Sie eine Bibliothek oder fügen Sie einen eigenen OPDS-Server hinzu</string>
+    <string name="opds_add_catalog">Katalog hinzufügen</string>
+    <string name="opds_edit_catalog">Katalog bearbeiten</string>
+    <string name="opds_field_name">Name</string>
+    <string name="opds_field_url">Katalog-URL</string>
+    <string name="opds_field_username">Benutzername (optional)</string>
+    <string name="opds_field_password">Passwort (optional)</string>
+    <string name="opds_search_hint">Im Katalog suchen…</string>
+    <string name="opds_search_results">Suche</string>
+    <string name="opds_loading">Katalog wird geladen…</string>
+    <string name="opds_load_error">Katalog konnte nicht geladen werden</string>
+    <string name="opds_retry">Wiederholen</string>
+    <string name="opds_empty_feed">Keine Bücher in diesem Bereich</string>
+    <string name="opds_load_more">Mehr laden</string>
+    <string name="opds_downloading">Buch wird heruntergeladen…</string>
+    <string name="opds_downloading_pct">Download: %1$d%%</string>
+    <string name="opds_download_format">%1$s herunterladen</string>
+    <string name="opds_downloaded_ready">Buch zur Bibliothek hinzugefügt</string>
+    <string name="opds_already_in_library">Das Buch ist bereits in der Bibliothek</string>
+    <string name="opds_download_error">Download fehlgeschlagen</string>
+    <string name="opds_read_now">Jetzt lesen</string>
+
+    <!-- Reader Tap-Zone Schemes -->
+    <string name="bs_tap_zone_scheme">Tippzonen-Schema</string>
+    <string name="tap_zone_classic">Klassisch (Ränder &amp; Mitte)</string>
+    <string name="tap_zone_classic_desc">Links blättert zurück, rechts vor, Mitte öffnet das Menü</string>
+    <string name="tap_zone_one_hand">Einhändig (rechts &amp; unten vor)</string>
+    <string name="tap_zone_one_hand_desc">Rechter und unterer Bereich blättern vor, oben links zurück</string>
+    <string name="tap_zone_next_everywhere">Überall vor außer linker Rand</string>
+    <string name="tap_zone_next_everywhere_desc">Schmaler linker Streifen zurück, Mitte Menü, sonst vor</string>
+    <string name="tap_zone_disabled">Nur Wischen (ohne Rand-Tippen)</string>
+    <string name="tap_zone_disabled_desc">Mitte öffnet Menü, Ränder blättern nicht versehentlich</string>
+
+    <!-- Recommendations -->
+    <string name="drawer_recommended">Empfohlen</string>
+    <string name="recommended_title">Empfohlen</string>
+    <string name="recommended_empty_title">Noch keine Empfehlungen verfügbar</string>
+    <string name="recommended_empty_subtitle">Füge ungelesene Bücher hinzu oder lies ein paar Bücher zu Ende, um passende Vorschläge zu erhalten.</string>
+    <string name="recommended_open_library">Zur Bibliothek</string>
+    <string name="recommended_untitled">Ohne Titel</string>
+    <string name="recommended_unknown_author">Unbekannter Autor</string>
 </resources>
