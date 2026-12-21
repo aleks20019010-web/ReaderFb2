@@ -21,6 +21,7 @@ import com.nightread.app.R
 import com.nightread.app.data.DictionaryDirection
 import com.nightread.app.data.DictionaryDownloader
 import com.nightread.app.data.DictionaryLookupResult
+import com.nightread.app.data.NoteColorHelper
 import com.nightread.app.data.SettingsManager
 import kotlinx.coroutines.launch
 import java.net.URLEncoder
@@ -82,11 +83,28 @@ class SelectionBottomSheet : BottomSheetDialogFragment() {
         val tvInstantTranslation = view.findViewById<TextView>(R.id.tvInstantTranslation)
         val tvWordBreakdown = view.findViewById<TextView>(R.id.tvWordBreakdown)
         val btnDownloadDict = view.findViewById<Button>(R.id.btnDownloadDict)
+        val tvNoteColorLabel = view.findViewById<TextView>(R.id.tvNoteColorLabel)
+        val containerNoteColors = view.findViewById<LinearLayout>(R.id.containerNoteColors)
 
         val btnSaveNote = view.findViewById<Button>(R.id.btnSaveNote)
         val btnCopy = view.findViewById<Button>(R.id.btnCopy)
         val btnDict = view.findViewById<Button>(R.id.btnDictionary)
         val btnTranslate = view.findViewById<Button>(R.id.btnTranslate)
+
+        var selectedNoteColor = NoteColorHelper.DEFAULT_COLOR
+        tvNoteColorLabel?.setTextColor(secondaryColor)
+        containerNoteColors?.let { host ->
+            host.removeAllViews()
+            host.addView(
+                NoteColorHelper.buildColorPickerRow(
+                    context = requireContext(),
+                    initialColor = selectedNoteColor,
+                    swatchSizeDp = 24
+                ) { chosen ->
+                    selectedNoteColor = chosen
+                }
+            )
+        }
 
         tvSelected.text = selectedText
         tvSelected.setTextColor(textColor)
@@ -188,7 +206,7 @@ class SelectionBottomSheet : BottomSheetDialogFragment() {
             val noteText = latestResult?.translation?.takeIf { it.isNotBlank() }
                 ?: "Выделено при чтении"
             val act = activity as? BookReaderActivity
-            act?.saveNoteForBook(selectedText, noteText)
+            act?.saveNoteForBook(selectedText, noteText, selectedNoteColor)
             dismiss()
         }
 

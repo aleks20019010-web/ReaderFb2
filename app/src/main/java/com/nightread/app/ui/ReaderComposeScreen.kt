@@ -132,7 +132,10 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.nightread.app.data.BookmarkDatabase
 import com.nightread.app.data.BookmarkEntity
 import com.nightread.app.data.BookmarkRepository
+import com.nightread.app.data.NoteColorHelper
+import com.nightread.app.data.NoteManager
 import com.nightread.app.data.ReaderTtsManager
+import com.nightread.app.data.ReadingTimeEstimator
 import com.nightread.app.data.SettingsManager
 import com.nightread.app.ui.customlayout.ReaderChapter
 import com.nightread.app.ui.customlayout.ReaderChapterExtractor
@@ -236,6 +239,7 @@ fun ReaderComposeScreen(
 
     var settingsVersion by remember { mutableStateOf(0) }
     var ttsSettingsVersion by remember { mutableStateOf(0) }
+    var autoScrollSettingsVersion by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         SettingsManager.settingsChanged.collect {
             settingsVersion++
@@ -246,9 +250,16 @@ fun ReaderComposeScreen(
             ttsSettingsVersion++
         }
     }
+    LaunchedEffect(Unit) {
+        SettingsManager.autoScrollSettingsChanged.collect {
+            autoScrollSettingsVersion++
+        }
+    }
 
     val fontSize = remember(settingsVersion, context) { SettingsManager.getFontSize(context) }
     val lineSpacing = remember(settingsVersion, context) { SettingsManager.getLineSpacing(context) }
+    val letterSpacingEm = remember(settingsVersion, context) { SettingsManager.getLetterSpacing(context) }
+    val wordSpacingEm = remember(settingsVersion, context) { SettingsManager.getWordSpacing(context) }
     val fontFamilyStr = remember(settingsVersion, context) { SettingsManager.getFontFamily(context) }
     val fontWeightInt = remember(settingsVersion, context) { SettingsManager.getFontWeightAsInt(context) }
     val readingThemeStr = remember(settingsVersion, context) { SettingsManager.getReadingTheme(context) }
@@ -258,6 +269,11 @@ fun ReaderComposeScreen(
     val extraDimIntensity = remember(settingsVersion, context) { SettingsManager.getExtraDimIntensity(context) }
     val isSilentModeEnabled = remember(settingsVersion, context) { SettingsManager.isSilentModeEnabled(context) }
     val isStatusBarEnabled = remember(settingsVersion, context) { SettingsManager.isStatusBarEnabled(context) }
+    val isStatusBarShowTimeLeft = remember(settingsVersion, context) { SettingsManager.isStatusBarShowTimeLeftEnabled(context) }
+    var readingCharsPerMinute by remember { mutableIntStateOf(SettingsManager.getReadingCharsPerMinute(context)) }
+    LaunchedEffect(settingsVersion) {
+        readingCharsPerMinute = SettingsManager.getReadingCharsPerMinute(context)
+    }
     var activeFootnoteText by remember { mutableStateOf<String?>(null) }
     val isHyphenationEnabled = remember(settingsVersion, context) { SettingsManager.isHyphenationEnabled(context) }
     val textAlignment = remember(settingsVersion, context) { SettingsManager.getTextAlignment(context) }
@@ -270,7 +286,21 @@ fun ReaderComposeScreen(
     val isDistractionFreeSaved = remember(settingsVersion, context) { SettingsManager.isDistractionFreeEnabled(context) }
     val isTtsHighlightEnabled = remember(ttsSettingsVersion, context) { SettingsManager.isTtsHighlightEnabled(context) }
     val ttsHighlightColor = remember(ttsSettingsVersion, context) { SettingsManager.getTtsHighlightColor(context) }
+    val isTtsFadeOutEnabled = remember(ttsSettingsVersion, context) { SettingsManager.isTtsSleepFadeOutEnabled(context) }
+    val isAutoScrollEnabled = remember(autoScrollSettingsVersion, context) { SettingsManager.isAutoScrollEnabled(context) }
+    val autoScrollSecondsPerPage = remember(autoScrollSettingsVersion, context) { SettingsManager.getAutoScrollSecondsPerPage(context) }
+    var isAutoScrollPaused by remember { mutableStateOf(false) }
+    var autoScrollProgress by remember { mutableFloatStateOf(0f) }
     var sleepTimerRemaining by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(isAutoScrollEnabled) {
+        if (isAutoScrollEnabled) {
+            isAutoScrollPaused = false
+            autoScrollProgress = 0f
+        } else {
+            autoScrollProgress = 0f
+        }
+    }
 
     var isDistractionFreeMode by remember { mutableStateOf(isDistractionFreeSaved) }
     var isHideBars by remember { mutableStateOf(isDistractionFreeSaved) }
@@ -298,17 +328,65 @@ fun ReaderComposeScreen(
     var pendingTargetOffset by remember { mutableStateOf<Int?>(null) }
     var showTocSheet by remember { mutableStateOf(false) }
 
-    val ttsManager = remember(context) {
-        ReaderTtsManager(context) { newOffset ->
-            if (newOffset >= 0) {
-                (context as? BookReaderActivity)?.currentCharOffset = newOffset
-            }
+    var gestureIndicatorText by remember { mutableStateOf<String?>(null) }
+    var gestureIndicatorIcon by remember { mutableStateOf<ImageVector?>(null) }
+    var showGestureIndicatorTime by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(showGestureIndicatorTime) {
+        if (showGestureIndicatorTime > 0L) {
+            delay(1500L)
+            gestureIndicatorText = null
         }
+    }
+
+    val ttsManager = remember(context) {
+        ReaderTtsManager(
+            context = context,
+            onOffsetChanged = { newOffset ->
+                if (newOffset >= 0) {
+                    (context as? BookReaderActivity)?.currentCharOffset = newOffset
+                }
+            },
+            onChapterEndStopped = {
+                gestureIndicatorText = "Озвучка остановлена в конце главы"
+                gestureIndicatorIcon = Icons.Filled.Headphones
+                showGestureIndicatorTime = System.currentTimeMillis()
+            }
+        )
     }
     val ttsState by ttsManager.state.collectAsState()
 
+    val noteManager = remember(context) { NoteManager(context) }
+    val bookNotes by noteManager.getNotesForBook(sha1.ifEmpty { "default_book" }).collectAsState(initial = emptyList())
+    val noteHighlightsJson = remember(bookNotes) {
+        val arr = org.json.JSONArray()
+        bookNotes.forEach { note ->
+            val q = note.selectedText.trim()
+            if (q.length >= 2) {
+                val c = NoteColorHelper.normalizeColor(note.color)
+                val r = android.graphics.Color.red(c)
+                val g = android.graphics.Color.green(c)
+                val b = android.graphics.Color.blue(c)
+                arr.put(
+                    org.json.JSONObject().apply {
+                        put("id", note.id)
+                        put("offset", note.charOffset)
+                        put("text", q)
+                        put("bg", "rgba($r,$g,$b,0.24)")
+                        put("border", "rgba($r,$g,$b,0.72)")
+                    }
+                )
+            }
+        }
+        arr.toString()
+    }
+
     LaunchedEffect(mainText) {
         ttsManager.prepareBook(mainText)
+    }
+
+    LaunchedEffect(sha1, bookTitle, authorAndChapter) {
+        ttsManager.setBookMetadata(sha1 = sha1, title = bookTitle, author = authorAndChapter)
     }
 
     LaunchedEffect(ttsSettingsVersion, ttsManager) {
@@ -345,17 +423,6 @@ fun ReaderComposeScreen(
         SettingsManager.getAmberFilterIntensity(context)
     }
     var currentWarmth by remember { mutableIntStateOf(initialWarmth) }
-
-    var gestureIndicatorText by remember { mutableStateOf<String?>(null) }
-    var gestureIndicatorIcon by remember { mutableStateOf<ImageVector?>(null) }
-    var showGestureIndicatorTime by remember { mutableLongStateOf(0L) }
-
-    LaunchedEffect(showGestureIndicatorTime) {
-        if (showGestureIndicatorTime > 0L) {
-            delay(1500L)
-            gestureIndicatorText = null
-        }
-    }
 
     LaunchedEffect(currentBrightness) {
         (context as? Activity)?.let {
@@ -586,9 +653,63 @@ fun ReaderComposeScreen(
         }
     }
 
-    LaunchedEffect(isSilentModeEnabled, currentWebViewPage, ttsState.isPlaying) {
+    LaunchedEffect(ttsState.isPlaying) {
+        if (ttsState.isPlaying && isAutoScrollEnabled && !isAutoScrollPaused) {
+            isAutoScrollPaused = true
+        }
+    }
+
+    LaunchedEffect(
+        isAutoScrollEnabled,
+        isAutoScrollPaused,
+        autoScrollSecondsPerPage,
+        currentWebViewPage,
+        totalWebViewPages,
+        ttsState.isPlaying,
+        ttsState.isActive,
+        isSearchMode,
+        isProgressLoaded
+    ) {
+        val shouldRun = isAutoScrollEnabled &&
+            !isAutoScrollPaused &&
+            !ttsState.isPlaying &&
+            !ttsState.isActive &&
+            !isSearchMode &&
+            isProgressLoaded &&
+            totalWebViewPages > 1
+
+        if (!shouldRun) {
+            if (isAutoScrollEnabled && totalWebViewPages > 1 && currentWebViewPage >= totalWebViewPages - 1) {
+                autoScrollProgress = 1f
+            } else if (!isAutoScrollEnabled) {
+                autoScrollProgress = 0f
+            }
+            return@LaunchedEffect
+        }
+
+        if (currentWebViewPage >= totalWebViewPages - 1) {
+            isAutoScrollPaused = true
+            autoScrollProgress = 1f
+            return@LaunchedEffect
+        }
+
+        autoScrollProgress = 0f
+        val durationMs = (autoScrollSecondsPerPage.coerceIn(5, 90) * 1000L)
+        val tickMs = 50L
+        var elapsedMs = 0L
+        while (elapsedMs < durationMs) {
+            delay(tickMs)
+            elapsedMs += tickMs
+            autoScrollProgress = (elapsedMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        }
+        autoScrollProgress = 0f
+        webViewRef?.evaluateJavascript("if (window.nextPage) { window.nextPage(); }", null)
+    }
+
+    LaunchedEffect(isSilentModeEnabled, isAutoScrollEnabled, isAutoScrollPaused, currentWebViewPage, ttsState.isPlaying) {
         val act = context as? Activity
-        if (!isSilentModeEnabled) {
+        val keepAwake = isSilentModeEnabled || (isAutoScrollEnabled && !isAutoScrollPaused)
+        if (!keepAwake) {
             try {
                 act?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } catch (_: Exception) {}
@@ -597,7 +718,7 @@ fun ReaderComposeScreen(
         try {
             act?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } catch (_: Exception) {}
-        if (ttsState.isPlaying) {
+        if (!isSilentModeEnabled || ttsState.isPlaying) {
             return@LaunchedEffect
         }
         delay(2 * 60 * 1000L)
@@ -616,11 +737,28 @@ fun ReaderComposeScreen(
                 sleepTimerRemaining -= 1000L
             }
             if (isSleepTimerEnabled && sleepTimerRemaining <= 0) {
+                ttsManager.setSleepFadeVolume(1.0f)
                 ttsManager.stopAndClose()
                 onBackClick()
             }
         } else {
             sleepTimerRemaining = 0L
+            ttsManager.setSleepFadeVolume(1.0f)
+        }
+    }
+
+    LaunchedEffect(isSleepTimerEnabled, isTtsFadeOutEnabled, sleepTimerRemaining, sleepTimerDuration, ttsState.isPlaying) {
+        if (!isSleepTimerEnabled || !isTtsFadeOutEnabled || !ttsState.isPlaying || sleepTimerRemaining <= 0L) {
+            ttsManager.setSleepFadeVolume(1.0f)
+            return@LaunchedEffect
+        }
+        val totalMs = (sleepTimerDuration.coerceAtLeast(1) * 60_000L)
+        val fadeWindowMs = minOf(60_000L, (totalMs * 0.25f).toLong().coerceAtLeast(10_000L))
+        if (sleepTimerRemaining <= fadeWindowMs) {
+            val scale = (sleepTimerRemaining.toFloat() / fadeWindowMs.toFloat()).coerceIn(0.08f, 1.0f)
+            ttsManager.setSleepFadeVolume(scale)
+        } else {
+            ttsManager.setSleepFadeVolume(1.0f)
         }
     }
 
@@ -662,6 +800,49 @@ fun ReaderComposeScreen(
 
     val currentChapter = remember(savedTextOffset, chapters) {
         chapters.find { it.startOffset <= savedTextOffset && it.endOffset > savedTextOffset }
+    }
+
+    LaunchedEffect(chapters) {
+        ttsManager.setChapterBoundaries(chapters.map { it.endOffset })
+    }
+
+    val remainingTimeEstimate = remember(mainText.length, savedTextOffset, currentChapter, readingCharsPerMinute) {
+        if (mainText.isEmpty()) null
+        else ReadingTimeEstimator.estimate(
+            totalChars = mainText.length,
+            currentOffset = savedTextOffset,
+            chapterEndOffset = currentChapter?.endOffset,
+            charsPerMinute = readingCharsPerMinute
+        )
+    }
+
+    val remainingTimeLabel = remember(remainingTimeEstimate, chapters.size) {
+        remainingTimeEstimate?.let {
+            ReadingTimeEstimator.formatStatusBarLabel(it, hasMultipleChapters = chapters.size > 1)
+        }.orEmpty()
+    }
+
+    var lastPacePage by remember(sha1) { mutableIntStateOf(-1) }
+    var lastPaceTimestamp by remember(sha1) { mutableLongStateOf(0L) }
+    LaunchedEffect(currentWebViewPage, isRestoringProgress, isProgressLoaded, ttsState.isPlaying) {
+        if (!isProgressLoaded || isRestoringProgress || ttsState.isPlaying) {
+            lastPacePage = currentWebViewPage
+            lastPaceTimestamp = System.currentTimeMillis()
+            return@LaunchedEffect
+        }
+        val now = System.currentTimeMillis()
+        if (lastPacePage >= 0 && currentWebViewPage == lastPacePage + 1 && lastPaceTimestamp > 0L) {
+            val elapsed = now - lastPaceTimestamp
+            ReadingTimeEstimator.recordPageRead(
+                context = context,
+                elapsedMs = elapsed,
+                totalChars = mainText.length,
+                totalPages = totalWebViewPages
+            )
+            readingCharsPerMinute = SettingsManager.getReadingCharsPerMinute(context)
+        }
+        lastPacePage = currentWebViewPage
+        lastPaceTimestamp = now
     }
 
     val database = remember { com.nightread.app.data.DatabaseProvider.getInstance(context) }
@@ -1019,7 +1200,9 @@ fun ReaderComposeScreen(
                                 pageAnimation,
                                 isHyphenationEnabled,
                                 textAlignment,
-                                paragraphIndentDp
+                                paragraphIndentDp,
+                                letterSpacingEm,
+                                wordSpacingEm
                             ) {
                                 com.nightread.app.ui.customlayout.ReaderWebViewEngine.prepareHtmlForBook(
                                     context = context,
@@ -1041,7 +1224,9 @@ fun ReaderComposeScreen(
                                     isHyphenationEnabled = isHyphenationEnabled,
                                     initialTargetOffset = currentTargetOffsetForHtml,
                                     textAlignment = textAlignment,
-                                    paragraphIndentDp = paragraphIndentDp
+                                    paragraphIndentDp = paragraphIndentDp,
+                                    letterSpacingEm = letterSpacingEm,
+                                    wordSpacingEm = wordSpacingEm
                                 )
                             }
 
@@ -1063,6 +1248,8 @@ fun ReaderComposeScreen(
                                     isHyphenationEnabled = isHyphenationEnabled,
                                     textAlignment = textAlignment,
                                     paragraphIndentDp = paragraphIndentDp,
+                                    letterSpacingEm = letterSpacingEm,
+                                    wordSpacingEm = wordSpacingEm,
                                     pageAnimation = pageAnimation,
                                     topPaddingDp = topPaddingDpVal,
                                     bottomPaddingDp = bottomPaddingDpVal,
@@ -1072,6 +1259,7 @@ fun ReaderComposeScreen(
                                     bgColor = Color.Transparent,
                                     currentPage = currentWebViewPage,
                                     targetOffset = pendingTargetOffset,
+                                    noteHighlightsJson = noteHighlightsJson,
                                     onTargetOffsetHandled = {
                                         pendingTargetOffset = null
                                         isRestoringProgress = false
@@ -1113,6 +1301,16 @@ fun ReaderComposeScreen(
                                             }
                                         } else if (noteId.isNotBlank()) {
                                             activeFootnoteText = noteId
+                                        }
+                                    },
+                                    onHighlightNoteClicked = { hitNoteId ->
+                                        val matched = bookNotes.firstOrNull { it.id == hitNoteId }
+                                        if (matched != null) {
+                                            NoteActionDialogs.showEditNoteDialog(
+                                                context = context,
+                                                scope = coroutineScope,
+                                                note = matched
+                                            )
                                         }
                                     },
                                     onNextPage = { if (SettingsManager.isHapticFeedbackEnabled(context)) triggerReaderVibration(false) },
@@ -1384,19 +1582,31 @@ fun ReaderComposeScreen(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 36.dp, vertical = 2.dp),
+                        .padding(horizontal = 24.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = if (batteryPct in 0..100) "$timeText  •  $batteryPct%" else timeText,
                         color = statusColor,
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        maxLines = 1
                     )
+                    if (isStatusBarShowTimeLeft && remainingTimeLabel.isNotEmpty()) {
+                        Text(
+                            text = remainingTimeLabel,
+                            color = statusColor,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                    }
                     Text(
                         text = if (totalWebViewPages > 1) "${currentWebViewPage + 1} / $totalWebViewPages  ($pct%)" else "$pct%",
                         color = statusColor,
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        maxLines = 1
                     )
                 }
             }
@@ -1728,6 +1938,17 @@ fun ReaderComposeScreen(
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium
                                     )
+                                    if (isStatusBarShowTimeLeft && remainingTimeLabel.isNotEmpty()) {
+                                        Text(
+                                            text = remainingTimeLabel,
+                                            color = accentGold.copy(alpha = 0.88f),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 8.dp)
+                                        )
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
                                         color = panelTextColor.copy(alpha = 0.10f)
@@ -1911,6 +2132,8 @@ fun ReaderComposeScreen(
                                     )
 
                                     if (isSleepTimerEnabled && sleepTimerRemaining > 0L) {
+                                        val isFading = isTtsFadeOutEnabled && ttsState.sleepFadeVolume < 0.99f
+                                        val fadePct = (ttsState.sleepFadeVolume * 100f).toInt().coerceIn(8, 100)
                                         Surface(
                                             onClick = {
                                                 fragmentActivity?.supportFragmentManager?.let { fm ->
@@ -1933,7 +2156,7 @@ fun ReaderComposeScreen(
                                                     modifier = Modifier.size(12.dp)
                                                 )
                                                 Text(
-                                                    text = timerLabel,
+                                                    text = if (isFading) "$timerLabel · $fadePct%" else timerLabel,
                                                     color = accentGold,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.SemiBold
@@ -1959,19 +2182,46 @@ fun ReaderComposeScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Surface(
-                                        onClick = { ttsManager.cycleSpeed() },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = Color.White.copy(alpha = 0.10f),
-                                        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.16f))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text(
-                                            text = speedLabel,
-                                            color = panelTextColor,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                                        )
+                                        Surface(
+                                            onClick = { ttsManager.cycleSpeed() },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = Color.White.copy(alpha = 0.10f),
+                                            border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.16f))
+                                        ) {
+                                            Text(
+                                                text = speedLabel,
+                                                color = panelTextColor,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                val enabled = ttsManager.toggleStopAtChapterEnd()
+                                                gestureIndicatorText = if (enabled) "Стоп в конце главы: вкл." else "Стоп в конце главы: выкл."
+                                                gestureIndicatorIcon = Icons.Filled.Timer
+                                                showGestureIndicatorTime = System.currentTimeMillis()
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (ttsState.stopAtChapterEnd) accentGold.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
+                                            border = BorderStroke(
+                                                0.6.dp,
+                                                if (ttsState.stopAtChapterEnd) accentGold.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.14f)
+                                            )
+                                        ) {
+                                            Text(
+                                                text = if (ttsState.stopAtChapterEnd) "До главы" else "Глава",
+                                                color = if (ttsState.stopAtChapterEnd) accentGold else panelTextColor.copy(alpha = 0.72f),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
                                     }
 
                                     Spacer(modifier = Modifier.weight(1f))
@@ -2037,6 +2287,149 @@ fun ReaderComposeScreen(
                                         fontSize = 11.sp
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Smooth Auto-Scroll Mini Control Bar
+            AnimatedVisibility(
+                visible = isAutoScrollEnabled && !isSearchMode && !ttsState.isActive,
+                enter = fadeIn(tween(180)) + slideInVertically(initialOffsetY = { it / 2 }),
+                exit = fadeOut(tween(150)) + slideOutVertically(targetOffsetY = { it / 2 }),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = when {
+                            !isHideBars -> 114.dp
+                            isStatusBarEnabled -> 26.dp
+                            else -> 14.dp
+                        }
+                    )
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().testTag("auto_scroll_bar"),
+                    shape = RoundedCornerShape(20.dp),
+                    color = glassBgColor,
+                    border = BorderStroke(0.8.dp, accentGold.copy(alpha = 0.35f)),
+                    shadowElevation = 10.dp
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.5.dp)
+                        ) {
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.14f),
+                                start = Offset(0f, size.height / 2f),
+                                end = Offset(size.width, size.height / 2f),
+                                strokeWidth = size.height
+                            )
+                            drawLine(
+                                color = accentGold,
+                                start = Offset(0f, size.height / 2f),
+                                end = Offset(size.width * autoScrollProgress, size.height / 2f),
+                                strokeWidth = size.height
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    if (isAutoScrollPaused && totalWebViewPages > 1 && currentWebViewPage >= totalWebViewPages - 1) {
+                                        autoScrollProgress = 0f
+                                    }
+                                    isAutoScrollPaused = !isAutoScrollPaused
+                                },
+                                shape = CircleShape,
+                                color = accentGold,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                    Icon(
+                                        imageVector = if (isAutoScrollPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                                        contentDescription = if (isAutoScrollPaused) "Продолжить автолистание" else "Пауза автолистания",
+                                        tint = Color(0xFF12141A),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = "Автолистание • ${autoScrollSecondsPerPage} с/стр.",
+                                color = panelTextColor.copy(alpha = 0.92f),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            Surface(
+                                onClick = {
+                                    val next = (autoScrollSecondsPerPage - 2).coerceIn(5, 90)
+                                    SettingsManager.setAutoScrollSecondsPerPage(context, next)
+                                },
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.10f),
+                                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.16f)),
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "−",
+                                        color = panelTextColor,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = {
+                                    val next = (autoScrollSecondsPerPage + 2).coerceIn(5, 90)
+                                    SettingsManager.setAutoScrollSecondsPerPage(context, next)
+                                },
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.10f),
+                                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.16f)),
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "+",
+                                        color = panelTextColor,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    isAutoScrollPaused = false
+                                    autoScrollProgress = 0f
+                                    SettingsManager.setAutoScrollEnabled(context, false)
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Выключить автолистание",
+                                    tint = panelTextColor.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }

@@ -307,6 +307,7 @@ class MainActivity : BaseActivity() {
 
         navView.setNavigationItemSelectedListener { menuItem ->
             when (menuItem.itemId) {
+                R.id.nav_quotes -> openQuotesFragment()
                 R.id.nav_stats -> openStatsFragment()
                 R.id.nav_sync -> openSyncFragment()
                 R.id.nav_favorites -> openFavoritesFragment()
@@ -354,6 +355,7 @@ class MainActivity : BaseActivity() {
         }
 
         handleIncomingBookIntent(intent)
+        handleContinueReadingIntent(intent)
     }
 
     override fun onResume() {
@@ -403,6 +405,12 @@ class MainActivity : BaseActivity() {
             .commit()
     }
 
+    fun openQuotesFragment() {
+        supportFragmentManager.beginTransaction()
+            .replace(R.id.fragment_container, com.nightread.app.ui.QuotesFragment())
+            .commit()
+    }
+
     fun openStatsFragment() {
         supportFragmentManager.beginTransaction()
             .replace(R.id.fragment_container, com.nightread.app.ui.ReadingStatsFragment())
@@ -446,6 +454,16 @@ class MainActivity : BaseActivity() {
             drawerLayout.openDrawer(androidx.core.view.GravityCompat.START)
         }
         handleIncomingBookIntent(intent)
+        handleContinueReadingIntent(intent)
+    }
+
+    private fun handleContinueReadingIntent(intent: Intent?) {
+        val sha1 = intent?.getStringExtra("OPEN_BOOK_SHA1")?.takeIf { it.isNotBlank() } ?: return
+        intent.removeExtra("OPEN_BOOK_SHA1")
+        val readerIntent = Intent(this, com.nightread.app.ui.BookReaderActivity::class.java).apply {
+            putExtra("BOOK_SHA1", sha1)
+        }
+        startActivity(readerIntent)
     }
 
     private fun handleIncomingBookIntent(intent: Intent?) {

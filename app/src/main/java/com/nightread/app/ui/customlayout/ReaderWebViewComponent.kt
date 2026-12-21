@@ -42,6 +42,8 @@ fun ReaderWebViewComponent(
     isHyphenationEnabled: Boolean = true,
     textAlignment: String = "justify",
     paragraphIndentDp: Int = 12,
+    letterSpacingEm: Float = 0.0f,
+    wordSpacingEm: Float = 0.0f,
     pageAnimation: String = "slide",
     topPaddingDp: Int = 0,
     bottomPaddingDp: Int = 20,
@@ -52,9 +54,11 @@ fun ReaderWebViewComponent(
     currentPage: Int = 0,
     targetOffset: Int? = null,
     onTargetOffsetHandled: () -> Unit = {},
+    noteHighlightsJson: String = "[]",
     onPositionChanged: (Int, Int, Int) -> Unit,
     onWordSelected: (String) -> Unit,
     onNoteClicked: (String) -> Unit,
+    onHighlightNoteClicked: (Int) -> Unit = {},
     onNextPage: () -> Unit = {},
     onPreviousPage: () -> Unit = {},
     onToggleBars: () -> Unit = {},
@@ -71,11 +75,14 @@ fun ReaderWebViewComponent(
     val latestOnVerticalScroll by rememberUpdatedState(onVerticalScroll)
     val latestOnWordSelected by rememberUpdatedState(onWordSelected)
     val latestOnNoteClicked by rememberUpdatedState(onNoteClicked)
+    val latestOnHighlightNoteClicked by rememberUpdatedState(onHighlightNoteClicked)
     val latestOnWebViewCreated by rememberUpdatedState(onWebViewCreated)
+    val latestNoteHighlightsJson by rememberUpdatedState(noteHighlightsJson)
 
     var lastLoadedHtml by remember { mutableStateOf("") }
     var lastStyleKey by remember { mutableStateOf("") }
     var lastAnimationMode by remember { mutableStateOf(pageAnimation) }
+    var lastAppliedHighlightsJson by remember { mutableStateOf("") }
     var lastSentTargetOffset by remember { mutableIntStateOf(Int.MIN_VALUE) }
     var lastValidOffset by remember { mutableIntStateOf(-1) }
 
@@ -138,6 +145,9 @@ fun ReaderWebViewComponent(
                     },
                     onNoteClicked = { noteId ->
                         post { latestOnNoteClicked(noteId) }
+                    },
+                    onHighlightNoteClicked = { noteId ->
+                        post { latestOnHighlightNoteClicked(noteId) }
                     }
                 )
                 addJavascriptInterface(bridge, "ReaderBridge")
@@ -156,6 +166,15 @@ fun ReaderWebViewComponent(
                             view?.evaluateJavascript("if (window.scrollToOffset) { window.scrollToOffset($offsetToScroll); }", null)
                         } else {
                             view?.evaluateJavascript("if (window.scrollToPage) { window.scrollToPage($currentCurrentPage); }", null)
+                        }
+
+                        val hlJson = latestNoteHighlightsJson
+                        if (hlJson.isNotBlank() && hlJson != "[]") {
+                            val quoted = org.json.JSONObject.quote(hlJson)
+                            view?.postDelayed({
+                                lastAppliedHighlightsJson = hlJson
+                                view.evaluateJavascript("if (window.applyNoteHighlights) { window.applyNoteHighlights($quoted); }", null)
+                            }, 180L)
                         }
 
                         view?.postDelayed({
@@ -279,24 +298,44 @@ fun ReaderWebViewComponent(
                                 if (duration < 400L && abs(deltaX) < tapSlop && abs(deltaY) < tapSlop) {
                                     evaluateJavascript("if(window.clearTextSelection){window.clearTextSelection();}", null)
                                     val screenHeight = height.coerceAtLeast(1)
-                                    when {
-                                        upX < screenWidth * 0.22f && upY < screenHeight * 0.14f -> {
-                                            latestOnTopLeftTap()
+                                    val xNorm = (upX / screenWidth.toFloat()).coerceIn(0f, 1f)
+                                    val yNorm = (upY / screenHeight.toFloat()).coerceIn(0f, 1f)
+                                    val handleNormalTap = {
+                                        when {
+                                            upX < screenWidth * 0.22f && upY < screenHeight * 0.14f -> {
+                                                latestOnTopLeftTap()
+                                            }
+                                            upX > screenWidth * 0.78f && upY < screenHeight * 0.14f -> {
+                                                latestOnTopRightTap()
+                                            }
+                                            upX < screenWidth * 0.25f -> {
+                                                evaluateJavascript("if(window.prevPage){window.prevPage();}", null)
+                                                latestOnPreviousPage()
+                                            }
+                                            upX > screenWidth * 0.75f -> {
+                                                evaluateJavascript("if(window.nextPage){window.nextPage();}", null)
+                                                latestOnNextPage()
+                                            }
+                                            else -> {
+                                                latestOnToggleBars()
+                                            }
                                         }
-                                        upX > screenWidth * 0.78f && upY < screenHeight * 0.14f -> {
-                                            latestOnTopRightTap()
+                                    }
+                                    val hasHighlights = latestNoteHighlightsJson.isNotBlank() && latestNoteHighlightsJson != "[]"
+                                    if (hasHighlights) {
+                                        evaluateJavascript(
+                                            "window.findNoteHighlightAtPoint ? window.findNoteHighlightAtPoint($xNorm, $yNorm) : -1"
+                                        ) { raw ->
+                                            val hitId = raw?.trim()?.toIntOrNull() ?: -1
+                                            if (hitId > 0) {
+                                                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                                latestOnHighlightNoteClicked(hitId)
+                                            } else {
+                                                handleNormalTap()
+                                            }
                                         }
-                                        upX < screenWidth * 0.25f -> {
-                                            evaluateJavascript("if(window.prevPage){window.prevPage();}", null)
-                                            latestOnPreviousPage()
-                                        }
-                                        upX > screenWidth * 0.75f -> {
-                                            evaluateJavascript("if(window.nextPage){window.nextPage();}", null)
-                                            latestOnNextPage()
-                                        }
-                                        else -> {
-                                            latestOnToggleBars()
-                                        }
+                                    } else {
+                                        handleNormalTap()
                                     }
                                 }
                             }
@@ -321,19 +360,20 @@ fun ReaderWebViewComponent(
                 }
 
                 lastLoadedHtml = htmlContent
-                lastStyleKey = "$fontFamily-$fontSize-$fontWeight-$lineHeight-$textColorHex-$bgColorHex-$isHyphenationEnabled-$topPaddingDp-$bottomPaddingDp-$leftPaddingDp-$rightPaddingDp-$textAlignment-$paragraphIndentDp"
+                lastStyleKey = "$fontFamily-$fontSize-$fontWeight-$lineHeight-$textColorHex-$bgColorHex-$isHyphenationEnabled-$topPaddingDp-$bottomPaddingDp-$leftPaddingDp-$rightPaddingDp-$textAlignment-$paragraphIndentDp-$letterSpacingEm-$wordSpacingEm"
                 lastAnimationMode = pageAnimation
                 loadDataWithBaseURL(null, htmlContent, "text/html", "UTF-8", null)
                 latestOnWebViewCreated(this)
             }
         },
         update = { view ->
-            val currentStyleKey = "$fontFamily-$fontSize-$fontWeight-$lineHeight-$textColorHex-$bgColorHex-$isHyphenationEnabled-$topPaddingDp-$bottomPaddingDp-$leftPaddingDp-$rightPaddingDp-$textAlignment-$paragraphIndentDp"
+            val currentStyleKey = "$fontFamily-$fontSize-$fontWeight-$lineHeight-$textColorHex-$bgColorHex-$isHyphenationEnabled-$topPaddingDp-$bottomPaddingDp-$leftPaddingDp-$rightPaddingDp-$textAlignment-$paragraphIndentDp-$letterSpacingEm-$wordSpacingEm"
 
             if (htmlContent != lastLoadedHtml) {
                 lastLoadedHtml = htmlContent
                 lastStyleKey = currentStyleKey
                 lastAnimationMode = pageAnimation
+                lastAppliedHighlightsJson = ""
                 lastSentTargetOffset = Int.MIN_VALUE
                 Log.d("WEBVIEW_ENGINE", "WebView content changed, reloading HTML.")
                 view.alpha = 0f
@@ -351,12 +391,17 @@ fun ReaderWebViewComponent(
                     val safeTextColor = escapeJsSingleQuoted(textColorHex)
                     val safeBgColor = escapeJsSingleQuoted(bgColorHex)
                     val safeAlign = escapeJsSingleQuoted(textAlignment)
-                    val jsCode = "if (window.updateStyles) { window.updateStyles('$safeFont', $fontSize,$fontWeight, $lineHeight, '$safeTextColor', '$safeBgColor',${if (isHyphenationEnabled) "true" else "false"}, $topPaddingDp,$bottomPaddingDp, $leftPaddingDp,$rightPaddingDp, '$safeAlign', $paragraphIndentDp); }"
+                    val jsCode = "if (window.updateStyles) { window.updateStyles('$safeFont', $fontSize,$fontWeight, $lineHeight, '$safeTextColor', '$safeBgColor',${if (isHyphenationEnabled) "true" else "false"}, $topPaddingDp,$bottomPaddingDp, $leftPaddingDp,$rightPaddingDp, '$safeAlign', $paragraphIndentDp, $letterSpacingEm, $wordSpacingEm); }"
                     view.evaluateJavascript(jsCode, null)
                 } else if (targetOffset != null && targetOffset != lastSentTargetOffset) {
                     lastSentTargetOffset = targetOffset
                     Log.d("WEBVIEW_ENGINE", "WebView scrolling to targetOffset: $targetOffset")
                     view.evaluateJavascript("if (window.scrollToOffset) { window.scrollToOffset($targetOffset); }", null)
+                }
+                if (noteHighlightsJson != lastAppliedHighlightsJson) {
+                    lastAppliedHighlightsJson = noteHighlightsJson
+                    val quoted = org.json.JSONObject.quote(noteHighlightsJson)
+                    view.evaluateJavascript("if (window.applyNoteHighlights) { window.applyNoteHighlights($quoted); }", null)
                 }
             }
         }

@@ -5,7 +5,8 @@ import android.webkit.JavascriptInterface
 class ReaderWebViewBridge(
     private val onPositionChanged: (Int, Int, Int) -> Unit, // sourceOffset, pageIndex, totalPages
     private val onWordSelected: (String) -> Unit,
-    private val onNoteClicked: (String) -> Unit
+    private val onNoteClicked: (String) -> Unit,
+    private val onHighlightNoteClicked: (Int) -> Unit = {}
 ) {
     @JavascriptInterface
     fun reportPosition(sourceOffset: Int, pageIndex: Int, totalPages: Int) {
@@ -23,5 +24,11 @@ class ReaderWebViewBridge(
     fun onNoteClick(noteId: String) {
         android.util.Log.d("WEBVIEW_ENGINE", "Bridge onNoteClick: $noteId")
         onNoteClicked(noteId)
+    }
+
+    @JavascriptInterface
+    fun onHighlightNoteClick(noteId: Int) {
+        android.util.Log.d("WEBVIEW_ENGINE", "Bridge onHighlightNoteClick: $noteId")
+        onHighlightNoteClicked(noteId)
     }
 }

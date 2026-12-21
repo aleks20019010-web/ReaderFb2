@@ -451,6 +451,28 @@
                     android:orientation="vertical"
                     android:visibility="gone">
 
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnExportBookNotes"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="38dp"
+                        android:layout_gravity="end"
+                        android:layout_marginBottom="8dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingHorizontal="14dp"
+                        android:text="Экспорт цитат"
+                        android:textAllCaps="false"
+                        android:textColor="#E5C07B"
+                        android:textSize="13sp"
+                        android:visibility="gone"
+                        app:cornerRadius="12dp"
+                        app:icon="@drawable/ic_action_share"
+                        app:iconSize="16dp"
+                        app:iconTint="#E5C07B"
+                        app:strokeColor="#55E5C07B"
+                        app:strokeWidth="1dp" />
+
                     <androidx.recyclerview.widget.RecyclerView
                         android:id="@+id/rvNotes"
                         android:layout_width="match_parent"

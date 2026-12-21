@@ -196,4 +196,43 @@
     <string name="achievement_default_title">Titel</string>
     <string name="achievement_default_desc">Erfolgsbeschreibung...</string>
     <string name="achievement_unlocked">Freigeschaltet 🌟</string>
+
+    <!-- Quotes & Notes Screen -->
+    <string name="drawer_quotes">Zitate &amp; Notizen</string>
+    <string name="quotes_search_hint">Zitate, Notizen, Bücher suchen…</string>
+    <string name="quotes_export">Zitate exportieren</string>
+    <string name="quotes_filter_all_books">Alle Bücher</string>
+    <string name="quotes_filter_all_colors">Alle Farben</string>
+    <string name="quotes_empty">Noch keine gespeicherten Zitate oder Notizen</string>
+    <string name="quotes_no_matches">Keine Treffer für die ausgewählten Filter</string>
+
+    <!-- Home Screen Widget & Shortcut -->
+    <string name="widget_continue_reading_label">WEITERLESEN</string>
+    <string name="widget_continue_reading_empty_title">Kein offenes Buch</string>
+    <string name="widget_continue_reading_empty_author">Öffnen Sie ein Buch in NightRead</string>
+    <string name="widget_continue_reading_desc">Schnell zum zuletzt gelesenen Buch zurückkehren</string>
+    <string name="shortcut_continue_reading_short">Weiterlesen</string>
+
+    <!-- Background TTS Media Controls -->
+    <string name="tts_notification_channel_name">Vorlesemodus</string>
+    <string name="tts_notification_channel_desc">TTS-Steuerung auf dem Sperrbildschirm und in der Benachrichtigungsleiste</string>
+    <string name="tts_action_prev">Zurück</string>
+    <string name="tts_action_play">Abspielen</string>
+    <string name="tts_action_pause">Pause</string>
+    <string name="tts_action_next">Weiter</string>
+    <string name="tts_action_stop">Schließen</string>
+
+    <!-- Reading Time & Smart TTS Cards -->
+    <string name="card_reading_info_title">Lesezeit &amp; Leiste</string>
+    <string name="card_reading_info_desc">Adaptive Restzeit für Kapitel und Buch</string>
+    <string name="status_bar_time_left_title">Restzeit Kapitel &amp; Buch</string>
+    <string name="status_bar_time_left_desc">Prognose in Statusleiste und Bedienfeld zeigen</string>
+    <string name="reading_pace_format">Tempo: ~%1$d W/Min</string>
+    <string name="reading_pace_reset">Zurücksetzen</string>
+    <string name="reading_pace_reset_done">Lesetempo auf Standard zurückgesetzt</string>
+    <string name="card_tts_sleep_title">Smarter TTS-Schlaf &amp; Stopp</string>
+    <string name="tts_fade_out_title">Sanftes Ausblenden</string>
+    <string name="tts_fade_out_desc">Senkt Lautstärke in den letzten 60 s des Timers</string>
+    <string name="tts_stop_chapter_end_title">Stopp am Kapitelende</string>
+    <string name="tts_stop_chapter_end_desc">Pausiert Vorlesen vor dem nächsten Kapitel</string>
 </resources>

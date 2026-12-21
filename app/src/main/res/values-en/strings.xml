@@ -211,4 +211,43 @@
     <string name="storage_permission_message">To discover and read your books (.fb2, .epub, .mobi, .txt, .zip, audiobooks), the app requires access to files on your device.</string>
     <string name="storage_permission_grant">Grant Access</string>
     <string name="storage_permission_denied">File access permission is required to scan for books</string>
+
+    <!-- Quotes & Notes Screen -->
+    <string name="drawer_quotes">Quotes &amp; Notes</string>
+    <string name="quotes_search_hint">Search quotes, notes, books…</string>
+    <string name="quotes_export">Export quotes</string>
+    <string name="quotes_filter_all_books">All books</string>
+    <string name="quotes_filter_all_colors">All colors</string>
+    <string name="quotes_empty">No saved quotes or notes yet</string>
+    <string name="quotes_no_matches">Nothing matched the selected filters</string>
+
+    <!-- Home Screen Widget & Shortcut -->
+    <string name="widget_continue_reading_label">CONTINUE READING</string>
+    <string name="widget_continue_reading_empty_title">No open book</string>
+    <string name="widget_continue_reading_empty_author">Open a book in NightRead</string>
+    <string name="widget_continue_reading_desc">Quickly return to your last read book</string>
+    <string name="shortcut_continue_reading_short">Continue reading</string>
+
+    <!-- Background TTS Media Controls -->
+    <string name="tts_notification_channel_name">Book narration</string>
+    <string name="tts_notification_channel_desc">TTS playback controls on lock screen and notification shade</string>
+    <string name="tts_action_prev">Previous</string>
+    <string name="tts_action_play">Play</string>
+    <string name="tts_action_pause">Pause</string>
+    <string name="tts_action_next">Next</string>
+    <string name="tts_action_stop">Close</string>
+
+    <!-- Reading Time & Smart TTS Cards -->
+    <string name="card_reading_info_title">Reading time &amp; bar</string>
+    <string name="card_reading_info_desc">Adaptive estimate for chapter and book end</string>
+    <string name="status_bar_time_left_title">Time left in chapter &amp; book</string>
+    <string name="status_bar_time_left_desc">Show estimate in status bar and reader panel</string>
+    <string name="reading_pace_format">Pace: ~%1$d wpm</string>
+    <string name="reading_pace_reset">Reset</string>
+    <string name="reading_pace_reset_done">Reading pace reset to default</string>
+    <string name="card_tts_sleep_title">Smart TTS sleep &amp; stop</string>
+    <string name="tts_fade_out_title">Smooth volume fade-out</string>
+    <string name="tts_fade_out_desc">Lowers volume over last 60 s of sleep timer</string>
+    <string name="tts_stop_chapter_end_title">Stop at end of chapter</string>
+    <string name="tts_stop_chapter_end_desc">Auto-pause narration before the next chapter</string>
 </resources>

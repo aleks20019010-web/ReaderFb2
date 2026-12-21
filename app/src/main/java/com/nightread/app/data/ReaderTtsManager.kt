@@ -11,6 +11,8 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import com.nightread.app.service.ReaderTtsMediaService
+import com.nightread.app.service.TtsMediaController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,13 +46,16 @@ data class ReaderTtsState(
     val currentSnippet: String = "",
     val currentCharOffset: Int = 0,
     val currentEndOffset: Int = 0,
+    val sleepFadeVolume: Float = 1.0f,
+    val stopAtChapterEnd: Boolean = false,
     val errorMessage: String? = null
 )
 
 class ReaderTtsManager(
     context: Context,
-    private val onOffsetChanged: (Int) -> Unit = {}
-) {
+    private val onOffsetChanged: (Int) -> Unit = {},
+    private val onChapterEndStopped: () -> Unit = {}
+) : TtsMediaController {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -59,7 +64,8 @@ class ReaderTtsManager(
         ReaderTtsState(
             speechRate = SettingsManager.getTtsSpeechRate(appContext),
             pitch = SettingsManager.getTtsPitch(appContext),
-            voiceName = SettingsManager.getTtsVoiceName(appContext)
+            voiceName = SettingsManager.getTtsVoiceName(appContext),
+            stopAtChapterEnd = SettingsManager.isTtsStopAtChapterEndEnabled(appContext)
         )
     )
     val state: StateFlow<ReaderTtsState> = _state.asStateFlow()
@@ -72,6 +78,97 @@ class ReaderTtsManager(
     private var audioFocusRequest: AudioFocusRequest? = null
     private var hasAudioFocus = false
     private var isReleased = false
+    private var metaBookSha1: String = ""
+    private var metaBookTitle: String = ""
+    private var metaBookAuthor: String = ""
+    private var chapterEndOffsets: List<Int> = emptyList()
+    private var sleepFadeVolume: Float = 1.0f
+
+    fun setBookMetadata(sha1: String, title: String, author: String) {
+        metaBookSha1 = sha1
+        metaBookTitle = title
+        metaBookAuthor = author
+        if (_state.value.isActive) {
+            syncMediaNotification()
+        }
+    }
+
+    fun setChapterBoundaries(endOffsets: List<Int>) {
+        chapterEndOffsets = endOffsets.filter { it > 0 }.distinct().sorted()
+    }
+
+    fun setSleepFadeVolume(volume: Float) {
+        val clamped = volume.coerceIn(0.08f, 1.0f)
+        if (kotlin.math.abs(sleepFadeVolume - clamped) < 0.02f) return
+        sleepFadeVolume = clamped
+        _state.value = _state.value.copy(sleepFadeVolume = clamped)
+    }
+
+    fun toggleStopAtChapterEnd(): Boolean {
+        val next = !_state.value.stopAtChapterEnd
+        SettingsManager.setTtsStopAtChapterEndEnabled(appContext, next)
+        _state.value = _state.value.copy(stopAtChapterEnd = next)
+        return next
+    }
+
+    private fun findChapterBucketForOffset(offset: Int): Int {
+        if (chapterEndOffsets.isEmpty()) return 0
+        for (i in chapterEndOffsets.indices) {
+            if (offset < chapterEndOffsets[i]) return i
+        }
+        return chapterEndOffsets.size
+    }
+
+    override fun onMediaPlay() {
+        mainHandler.post {
+            if (!isReleased) resume()
+        }
+    }
+
+    override fun onMediaPause() {
+        mainHandler.post {
+            if (!isReleased) pause()
+        }
+    }
+
+    override fun onMediaNext() {
+        mainHandler.post {
+            if (!isReleased) nextSentence()
+        }
+    }
+
+    override fun onMediaPrev() {
+        mainHandler.post {
+            if (!isReleased) previousSentence()
+        }
+    }
+
+    override fun onMediaStop() {
+        mainHandler.post {
+            if (!isReleased) stopAndClose()
+        }
+    }
+
+    private fun syncMediaNotification() {
+        val st = _state.value
+        if (st.isActive) {
+            ReaderTtsMediaService.registerController(this)
+        }
+        ReaderTtsMediaService.syncState(
+            context = appContext,
+            snapshot = ReaderTtsMediaService.TtsNotificationSnapshot(
+                bookSha1 = metaBookSha1,
+                bookTitle = metaBookTitle,
+                bookAuthor = metaBookAuthor,
+                snippet = st.currentSnippet,
+                isActive = st.isActive,
+                isPlaying = st.isPlaying,
+                segmentIndex = st.currentSegmentIndex,
+                totalSegments = st.totalSegments,
+                speechRate = st.speechRate
+            )
+        )
+    }
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         mainHandler.post {
@@ -141,9 +238,11 @@ class ReaderTtsManager(
     fun pause() {
         activeUtteranceToken = ""
         pendingAutoPlayIndex = null
+        sleepFadeVolume = 1.0f
         runCatching { tts?.stop() }
         abandonAudioFocus()
-        _state.value = _state.value.copy(isPlaying = false)
+        _state.value = _state.value.copy(isPlaying = false, sleepFadeVolume = 1.0f)
+        syncMediaNotification()
     }
 
     fun resume() {
@@ -203,17 +302,20 @@ class ReaderTtsManager(
         val newRate = SettingsManager.getTtsSpeechRate(appContext)
         val newPitch = SettingsManager.getTtsPitch(appContext)
         val newVoice = SettingsManager.getTtsVoiceName(appContext)
+        val newStopChapterEnd = SettingsManager.isTtsStopAtChapterEndEnabled(appContext)
         val prev = _state.value
-        val changed = kotlin.math.abs(prev.speechRate - newRate) > 0.005f ||
+        val voiceOrToneChanged = kotlin.math.abs(prev.speechRate - newRate) > 0.005f ||
             kotlin.math.abs(prev.pitch - newPitch) > 0.005f ||
             prev.voiceName != newVoice
-        if (!changed) return
+        if (!voiceOrToneChanged && prev.stopAtChapterEnd == newStopChapterEnd) return
 
         _state.value = prev.copy(
             speechRate = newRate,
             pitch = newPitch,
-            voiceName = newVoice
+            voiceName = newVoice,
+            stopAtChapterEnd = newStopChapterEnd
         )
+        if (!voiceOrToneChanged) return
         val engine = tts
         if (engine != null && _state.value.isReady) {
             runCatching { engine.setSpeechRate(newRate) }
@@ -230,31 +332,38 @@ class ReaderTtsManager(
     fun stopAndClose() {
         activeUtteranceToken = ""
         pendingAutoPlayIndex = null
+        sleepFadeVolume = 1.0f
         runCatching { tts?.stop() }
         abandonAudioFocus()
         _state.value = _state.value.copy(
             isActive = false,
             isInitializing = false,
             isPlaying = false,
+            sleepFadeVolume = 1.0f,
             errorMessage = null
         )
+        syncMediaNotification()
     }
 
     fun release() {
         isReleased = true
         activeUtteranceToken = ""
         pendingAutoPlayIndex = null
+        sleepFadeVolume = 1.0f
         runCatching {
             tts?.stop()
             tts?.shutdown()
         }
         tts = null
         abandonAudioFocus()
+        ReaderTtsMediaService.unregisterController(this)
         _state.value = ReaderTtsState(
             speechRate = _state.value.speechRate,
             pitch = _state.value.pitch,
-            voiceName = _state.value.voiceName
+            voiceName = _state.value.voiceName,
+            stopAtChapterEnd = _state.value.stopAtChapterEnd
         )
+        syncMediaNotification()
     }
 
     private fun playAtIndex(index: Int) {
@@ -288,7 +397,7 @@ class ReaderTtsManager(
         val token = "tts_${safeIdx}_${UUID.randomUUID()}"
         activeUtteranceToken = token
         val params = Bundle().apply {
-            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, sleepFadeVolume.coerceIn(0.08f, 1.0f))
         }
 
         val result = runCatching {
@@ -307,6 +416,7 @@ class ReaderTtsManager(
                 currentEndOffset = segment.endOffset,
                 errorMessage = null
             )
+            syncMediaNotification()
         } else {
             activeUtteranceToken = ""
             abandonAudioFocus()
@@ -314,6 +424,7 @@ class ReaderTtsManager(
                 isPlaying = false,
                 errorMessage = "Ошибка синтеза речи"
             )
+            syncMediaNotification()
         }
     }
 
@@ -405,6 +516,7 @@ class ReaderTtsManager(
                         currentCharOffset = seg.startOffset,
                         currentEndOffset = seg.endOffset
                     )
+                    syncMediaNotification()
                     onOffsetChanged(seg.startOffset)
                 }
             }
@@ -416,14 +528,43 @@ class ReaderTtsManager(
                     if (isReleased || utteranceId != activeUtteranceToken) return@post
                     val nextIdx = idx + 1
                     if (nextIdx < segments.size) {
-                        playAtIndex(nextIdx)
+                        val currentSeg = segments.getOrNull(idx)
+                        val nextSeg = segments.getOrNull(nextIdx)
+                        val crossedChapter = _state.value.stopAtChapterEnd &&
+                            currentSeg != null &&
+                            nextSeg != null &&
+                            chapterEndOffsets.size > 1 &&
+                            findChapterBucketForOffset(currentSeg.startOffset) != findChapterBucketForOffset(nextSeg.startOffset)
+                        if (crossedChapter && nextSeg != null) {
+                            activeUtteranceToken = ""
+                            sleepFadeVolume = 1.0f
+                            abandonAudioFocus()
+                            _state.value = _state.value.copy(
+                                isPlaying = false,
+                                currentSegmentIndex = nextIdx,
+                                currentSnippet = nextSeg.text,
+                                currentCharOffset = nextSeg.startOffset,
+                                currentEndOffset = nextSeg.endOffset,
+                                sleepFadeVolume = 1.0f
+                            )
+                            syncMediaNotification()
+                            onChapterEndStopped()
+                        } else {
+                            playAtIndex(nextIdx)
+                        }
                     } else {
                         activeUtteranceToken = ""
+                        sleepFadeVolume = 1.0f
                         abandonAudioFocus()
                         _state.value = _state.value.copy(
                             isPlaying = false,
-                            currentSegmentIndex = (segments.size - 1).coerceAtLeast(0)
+                            currentSegmentIndex = (segments.size - 1).coerceAtLeast(0),
+                            sleepFadeVolume = 1.0f
                         )
+                        syncMediaNotification()
+                        if (_state.value.stopAtChapterEnd) {
+                            onChapterEndStopped()
+                        }
                     }
                 }
             }
@@ -447,6 +588,7 @@ class ReaderTtsManager(
                         isPlaying = false,
                         errorMessage = "Не удалось воспроизвести фрагмент"
                     )
+                    syncMediaNotification()
                 }
             }
         })

@@ -55,6 +55,12 @@ object SettingsManager {
     const val KEY_TTS_HIGHLIGHT_COLOR = "tts_highlight_color"
     const val KEY_TEXT_ALIGNMENT = "saved_font_alignment"
     const val KEY_SIDE_MARGINS_DP = "side_margins_dp"
+    const val KEY_AUTO_SCROLL_ENABLED = "auto_scroll_enabled"
+    const val KEY_AUTO_SCROLL_SECONDS_PER_PAGE = "auto_scroll_seconds_per_page"
+    const val KEY_STATUS_BAR_SHOW_TIME_LEFT = "status_bar_show_time_left"
+    const val KEY_READING_CHARS_PER_MINUTE = "reading_chars_per_minute"
+    const val KEY_TTS_SLEEP_FADE_OUT_ENABLED = "tts_sleep_fade_out_enabled"
+    const val KEY_TTS_STOP_AT_CHAPTER_END = "tts_stop_at_chapter_end"
 
     const val SORT_TITLE_ASC = "TITLE_ASC"
     const val SORT_TITLE_DESC = "TITLE_DESC"
@@ -70,6 +76,9 @@ object SettingsManager {
 
     private val _ttsSettingsChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val ttsSettingsChanged: SharedFlow<Unit> = _ttsSettingsChanged.asSharedFlow()
+
+    private val _autoScrollSettingsChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val autoScrollSettingsChanged: SharedFlow<Unit> = _autoScrollSettingsChanged.asSharedFlow()
     
     private var prefs: SharedPreferences? = null
     
@@ -113,6 +122,12 @@ object SettingsManager {
     private var cachedTtsHighlightColor: String? = null
     private var cachedTextAlignment: String? = null
     private var cachedSideMarginsDp: Int? = null
+    private var cachedStatusBarShowTimeLeft: Boolean? = null
+    private var cachedReadingCharsPerMinute: Int? = null
+    private var cachedTtsSleepFadeOutEnabled: Boolean? = null
+    private var cachedTtsStopAtChapterEnd: Boolean? = null
+    private var cachedAutoScrollEnabled: Boolean? = null
+    private var cachedAutoScrollSeconds: Int? = null
 
     private fun getPrefs(context: Context): SharedPreferences {
         if (prefs == null) {
@@ -128,6 +143,10 @@ object SettingsManager {
 
     fun notifyTtsChanged() {
         _ttsSettingsChanged.tryEmit(Unit)
+    }
+
+    fun notifyAutoScrollChanged() {
+        _autoScrollSettingsChanged.tryEmit(Unit)
     }
 
     fun isAppAutoThemeEnabled(context: Context): Boolean {
@@ -821,6 +840,99 @@ object SettingsManager {
         cachedSideMarginsDp = clamped
         getPrefs(context).edit().putInt(KEY_SIDE_MARGINS_DP, clamped).apply()
         notifyChanged()
+    }
+
+    fun isAutoScrollEnabled(context: Context): Boolean {
+        if (cachedAutoScrollEnabled == null) {
+            cachedAutoScrollEnabled = getPrefs(context).getBoolean(KEY_AUTO_SCROLL_ENABLED, false)
+        }
+        return cachedAutoScrollEnabled!!
+    }
+
+    fun setAutoScrollEnabled(context: Context, enabled: Boolean) {
+        if (cachedAutoScrollEnabled == enabled) return
+        cachedAutoScrollEnabled = enabled
+        getPrefs(context).edit().putBoolean(KEY_AUTO_SCROLL_ENABLED, enabled).apply()
+        notifyAutoScrollChanged()
+    }
+
+    fun getAutoScrollSecondsPerPage(context: Context): Int {
+        if (cachedAutoScrollSeconds == null) {
+            cachedAutoScrollSeconds = getPrefs(context).getInt(KEY_AUTO_SCROLL_SECONDS_PER_PAGE, 18).coerceIn(5, 90)
+        }
+        return cachedAutoScrollSeconds!!
+    }
+
+    fun setAutoScrollSecondsPerPage(context: Context, seconds: Int) {
+        val clamped = seconds.coerceIn(5, 90)
+        if (cachedAutoScrollSeconds == clamped) return
+        cachedAutoScrollSeconds = clamped
+        getPrefs(context).edit().putInt(KEY_AUTO_SCROLL_SECONDS_PER_PAGE, clamped).apply()
+        notifyAutoScrollChanged()
+    }
+
+    fun isStatusBarShowTimeLeftEnabled(context: Context): Boolean {
+        if (cachedStatusBarShowTimeLeft == null) {
+            cachedStatusBarShowTimeLeft = getPrefs(context).getBoolean(KEY_STATUS_BAR_SHOW_TIME_LEFT, true)
+        }
+        return cachedStatusBarShowTimeLeft!!
+    }
+
+    fun setStatusBarShowTimeLeftEnabled(context: Context, enabled: Boolean) {
+        if (cachedStatusBarShowTimeLeft == enabled) return
+        cachedStatusBarShowTimeLeft = enabled
+        getPrefs(context).edit().putBoolean(KEY_STATUS_BAR_SHOW_TIME_LEFT, enabled).apply()
+        notifyChanged()
+    }
+
+    fun getReadingCharsPerMinute(context: Context): Int {
+        if (cachedReadingCharsPerMinute == null) {
+            cachedReadingCharsPerMinute = getPrefs(context)
+                .getInt(KEY_READING_CHARS_PER_MINUTE, ReadingTimeEstimator.DEFAULT_CHARS_PER_MINUTE)
+                .coerceIn(ReadingTimeEstimator.MIN_CHARS_PER_MINUTE, ReadingTimeEstimator.MAX_CHARS_PER_MINUTE)
+        }
+        return cachedReadingCharsPerMinute!!
+    }
+
+    fun setReadingCharsPerMinute(context: Context, cpm: Int) {
+        val clamped = cpm.coerceIn(ReadingTimeEstimator.MIN_CHARS_PER_MINUTE, ReadingTimeEstimator.MAX_CHARS_PER_MINUTE)
+        if (cachedReadingCharsPerMinute == clamped) return
+        cachedReadingCharsPerMinute = clamped
+        getPrefs(context).edit().putInt(KEY_READING_CHARS_PER_MINUTE, clamped).apply()
+    }
+
+    fun resetReadingCharsPerMinute(context: Context) {
+        cachedReadingCharsPerMinute = ReadingTimeEstimator.DEFAULT_CHARS_PER_MINUTE
+        getPrefs(context).edit().putInt(KEY_READING_CHARS_PER_MINUTE, ReadingTimeEstimator.DEFAULT_CHARS_PER_MINUTE).apply()
+        notifyChanged()
+    }
+
+    fun isTtsSleepFadeOutEnabled(context: Context): Boolean {
+        if (cachedTtsSleepFadeOutEnabled == null) {
+            cachedTtsSleepFadeOutEnabled = getPrefs(context).getBoolean(KEY_TTS_SLEEP_FADE_OUT_ENABLED, true)
+        }
+        return cachedTtsSleepFadeOutEnabled!!
+    }
+
+    fun setTtsSleepFadeOutEnabled(context: Context, enabled: Boolean) {
+        if (cachedTtsSleepFadeOutEnabled == enabled) return
+        cachedTtsSleepFadeOutEnabled = enabled
+        getPrefs(context).edit().putBoolean(KEY_TTS_SLEEP_FADE_OUT_ENABLED, enabled).apply()
+        notifyTtsChanged()
+    }
+
+    fun isTtsStopAtChapterEndEnabled(context: Context): Boolean {
+        if (cachedTtsStopAtChapterEnd == null) {
+            cachedTtsStopAtChapterEnd = getPrefs(context).getBoolean(KEY_TTS_STOP_AT_CHAPTER_END, false)
+        }
+        return cachedTtsStopAtChapterEnd!!
+    }
+
+    fun setTtsStopAtChapterEndEnabled(context: Context, enabled: Boolean) {
+        if (cachedTtsStopAtChapterEnd == enabled) return
+        cachedTtsStopAtChapterEnd = enabled
+        getPrefs(context).edit().putBoolean(KEY_TTS_STOP_AT_CHAPTER_END, enabled).apply()
+        notifyTtsChanged()
     }
 
     fun applyLocale(context: Context): Context {

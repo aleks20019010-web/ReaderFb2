@@ -106,9 +106,81 @@ object YandexDiskManager {
         .add(KotlinJsonAdapterFactory())
         .build()
 
+    @Volatile
+    private var appContextRef: Context? = null
+
+    private data class CachedDnsEntry(
+        val addresses: List<java.net.InetAddress>,
+        val resolvedAtMs: Long
+    )
+
+    private val dnsCache = java.util.concurrent.ConcurrentHashMap<String, CachedDnsEntry>()
+    private const val DNS_CACHE_TTL_MS = 60L * 60L * 1000L
+
+    private val resilientDns = object : okhttp3.Dns {
+        override fun lookup(hostname: String): List<java.net.InetAddress> {
+            val now = System.currentTimeMillis()
+            // 1. Standard system DNS lookup
+            try {
+                val resolved = okhttp3.Dns.SYSTEM.lookup(hostname)
+                if (resolved.isNotEmpty()) {
+                    dnsCache[hostname] = CachedDnsEntry(resolved, now)
+                    return resolved
+                }
+            } catch (firstErr: java.net.UnknownHostException) {
+                Log.w(TAG, "Primary DNS lookup failed for $hostname: ${firstErr.message}")
+            }
+
+            // 2. Brief retry after Doze/VPN radio wakeup
+            try {
+                Thread.sleep(400L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            try {
+                val retried = okhttp3.Dns.SYSTEM.lookup(hostname)
+                if (retried.isNotEmpty()) {
+                    dnsCache[hostname] = CachedDnsEntry(retried, now)
+                    return retried
+                }
+            } catch (retryErr: java.net.UnknownHostException) {
+                Log.w(TAG, "Retry DNS lookup failed for $hostname: ${retryErr.message}")
+            }
+
+            // 3. Explicit lookup via ConnectivityManager active network (helps on VPN/Android 12+ standby)
+            val ctx = appContextRef
+            if (ctx != null) {
+                try {
+                    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                    val activeNet = cm?.activeNetwork
+                    if (activeNet != null) {
+                        val viaActive = activeNet.getAllByName(hostname).toList()
+                        if (viaActive.isNotEmpty()) {
+                            dnsCache[hostname] = CachedDnsEntry(viaActive, now)
+                            Log.d(TAG, "DNS resolved $hostname via activeNetwork fallback")
+                            return viaActive
+                        }
+                    }
+                } catch (netErr: Exception) {
+                    Log.w(TAG, "Active network DNS lookup failed for $hostname: ${netErr.message}")
+                }
+            }
+
+            // 4. Last-known good cached address (up to 60 min) to survive temporary DNS stalls
+            val cached = dnsCache[hostname]
+            if (cached != null && cached.addresses.isNotEmpty() && (now - cached.resolvedAtMs) <= DNS_CACHE_TTL_MS) {
+                Log.w(TAG, "Using cached DNS entry for $hostname (age=${(now - cached.resolvedAtMs) / 1000}s)")
+                return cached.addresses
+            }
+
+            throw java.net.UnknownHostException("Unable to resolve host \"$hostname\"")
+        }
+    }
+
     private val okHttpClient = OkHttpClient.Builder()
         .connectionPool(okhttp3.ConnectionPool(8, 30, TimeUnit.SECONDS))
         .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
+        .dns(resilientDns)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(25, TimeUnit.SECONDS)
@@ -165,6 +237,7 @@ object YandexDiskManager {
      * Gets the stored OAuth Token
      */
     fun getToken(context: Context): String? {
+        appContextRef = context.applicationContext
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getString(KEY_TOKEN, null)
     }
@@ -173,6 +246,7 @@ object YandexDiskManager {
      * Saves the Yandex Disk OAuth Token
      */
     fun saveToken(context: Context, token: String) {
+        appContextRef = context.applicationContext
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_TOKEN, token).apply()
         Log.d(TAG, "Yandex Disk OAuth Token saved successfully.")

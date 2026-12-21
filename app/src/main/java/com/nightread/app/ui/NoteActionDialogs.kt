@@ -7,6 +7,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.nightread.app.R
 import com.nightread.app.data.CloudProgressSyncHelper
+import com.nightread.app.data.NoteColorHelper
 import com.nightread.app.data.NoteEntity
 import com.nightread.app.data.NoteManager
 import com.nightread.app.data.SyncBackendFactory
@@ -40,6 +41,26 @@ object NoteActionDialogs {
             container.addView(tvQuote)
         }
 
+        var selectedColor = NoteColorHelper.normalizeColor(note.color)
+        val colorLabel = TextView(context).apply {
+            text = "Цвет метки"
+            setTextColor(GlassDialogHelper.TEXT_SECONDARY)
+            textSize = 12f
+            setPadding(0, 0, 0, (4 * density).toInt())
+        }
+        container.addView(colorLabel)
+
+        val colorRow = NoteColorHelper.buildColorPickerRow(
+            context = context,
+            initialColor = selectedColor,
+            swatchSizeDp = 26
+        ) { chosen ->
+            selectedColor = chosen
+        }.apply {
+            setPadding(0, 0, 0, (12 * density).toInt())
+        }
+        container.addView(colorRow)
+
         val input = GlassDialogHelper.makeInput(
             context = context,
             initialText = note.noteText,
@@ -65,7 +86,7 @@ object NoteActionDialogs {
                     return@showDialog
                 }
                 scope.launch(Dispatchers.IO) {
-                    NoteManager(context).updateNoteText(note.id, updatedText)
+                    NoteManager(context).updateNote(note.id, updatedText, selectedColor)
                     syncNotesSilently(context)
                     withContext(Dispatchers.Main) {
                         CustomToast.show(context, "Заметка обновлена")

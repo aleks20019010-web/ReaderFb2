@@ -375,6 +375,11 @@ object AutoSyncScheduler {
             .setConstraints(constraints)
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setInputData(workDataOf(SyncWorker.KEY_SYNC_PROVIDER to providerMode))
+            .setBackoffCriteria(
+                BackoffPolicy.EXPONENTIAL,
+                WorkRequest.MIN_BACKOFF_MILLIS,
+                TimeUnit.MILLISECONDS
+            )
             .addTag(workName)
             .build()
 

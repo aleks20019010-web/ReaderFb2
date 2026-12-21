@@ -26,6 +26,8 @@ import com.google.android.material.tabs.TabLayout
 import com.nightread.app.R
 import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.BookEntity
+import com.nightread.app.data.NoteEntity
+import com.nightread.app.data.NoteExportHelper
 import com.nightread.app.data.NoteManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
@@ -67,7 +69,9 @@ class BookDetailActivity : BaseActivity() {
     private lateinit var layoutNotesContainer: LinearLayout
     private lateinit var rvNotes: RecyclerView
     private lateinit var tvNoNotes: TextView
+    private var btnExportBookNotes: View? = null
     private lateinit var noteAdapter: BookNoteAdapter
+    private var currentBookNotes: List<NoteEntity> = emptyList()
 
     private var bookSha1: String? = null
     private var currentBook: BookEntity? = null
@@ -208,8 +212,22 @@ class BookDetailActivity : BaseActivity() {
             override fun onTabReselected(tab: TabLayout.Tab?) {}
         })
 
+        btnExportBookNotes = findViewById(R.id.btnExportBookNotes)
+        btnExportBookNotes?.setOnClickListener {
+            val title = currentBook?.title?.takeIf { it.isNotBlank() } ?: "Книга"
+            NoteExportHelper.showExportDialog(
+                context = this,
+                scope = lifecycleScope,
+                title = title,
+                fileNameBase = title,
+                notes = currentBookNotes,
+                includeBookTitlePerNote = false
+            )
+        }
+
         lifecycleScope.launch {
             NoteManager(this@BookDetailActivity).getNotesForBook(sha1).collectLatest { notes ->
+                currentBookNotes = notes
                 noteAdapter.submitList(notes)
                 val notesTab = tabLayoutDetail.getTabAt(1)
                 notesTab?.text = if (notes.isNotEmpty()) {
@@ -219,9 +237,11 @@ class BookDetailActivity : BaseActivity() {
                 }
                 if (notes.isEmpty()) {
                     rvNotes.visibility = View.GONE
+                    btnExportBookNotes?.visibility = View.GONE
                     tvNoNotes.visibility = View.VISIBLE
                 } else {
                     rvNotes.visibility = View.VISIBLE
+                    btnExportBookNotes?.visibility = View.VISIBLE
                     tvNoNotes.visibility = View.GONE
                 }
             }

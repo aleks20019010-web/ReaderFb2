@@ -260,4 +260,43 @@
     <string name="storage_permission_message">Чтобы найти и добавить ваши книги (.fb2, .epub, .mobi, .txt, .zip), приложению необходим доступ к файлам на накопителе.</string>
     <string name="storage_permission_grant">Предоставить доступ</string>
     <string name="storage_permission_denied">Без разрешения на доступ к файлам поиск книг невозможен</string>
+
+    <!-- Quotes & Notes Screen -->
+    <string name="drawer_quotes">Цитаты и заметки</string>
+    <string name="quotes_search_hint">Поиск по цитатам, заметкам, книгам…</string>
+    <string name="quotes_export">Экспорт цитат</string>
+    <string name="quotes_filter_all_books">Все книги</string>
+    <string name="quotes_filter_all_colors">Все цвета</string>
+    <string name="quotes_empty">Пока нет сохранённых цитат и заметок</string>
+    <string name="quotes_no_matches">По выбранным фильтрам ничего не найдено</string>
+
+    <!-- Home Screen Widget & Shortcut -->
+    <string name="widget_continue_reading_label">ПРОДОЛЖИТЬ ЧТЕНИЕ</string>
+    <string name="widget_continue_reading_empty_title">Нет открытой книги</string>
+    <string name="widget_continue_reading_empty_author">Откройте книгу в NightRead</string>
+    <string name="widget_continue_reading_desc">Быстрый возврат к последней читаемой книге</string>
+    <string name="shortcut_continue_reading_short">Продолжить</string>
+
+    <!-- Background TTS Media Controls -->
+    <string name="tts_notification_channel_name">Озвучка книг</string>
+    <string name="tts_notification_channel_desc">Управление воспроизведением TTS на экране блокировки и в шторке</string>
+    <string name="tts_action_prev">Назад</string>
+    <string name="tts_action_play">Воспроизвести</string>
+    <string name="tts_action_pause">Пауза</string>
+    <string name="tts_action_next">Вперёд</string>
+    <string name="tts_action_stop">Закрыть</string>
+
+    <!-- Reading Time & Smart TTS Cards -->
+    <string name="card_reading_info_title">Время чтения и строка</string>
+    <string name="card_reading_info_desc">Адаптивный прогноз до конца главы и книги</string>
+    <string name="status_bar_time_left_title">Осталось до конца главы и книги</string>
+    <string name="status_bar_time_left_desc">Показывать прогноз в статус-баре и панели</string>
+    <string name="reading_pace_format">Темп: ~%1$d сл/мин</string>
+    <string name="reading_pace_reset">Сбросить</string>
+    <string name="reading_pace_reset_done">Темп чтения сброшен к значению по умолчанию</string>
+    <string name="card_tts_sleep_title">Умный сон и автостоп TTS</string>
+    <string name="tts_fade_out_title">Плавное затухание звука</string>
+    <string name="tts_fade_out_desc">Снижает громкость за 60 с до таймера сна</string>
+    <string name="tts_stop_chapter_end_title">Стоп по концу главы</string>
+    <string name="tts_stop_chapter_end_desc">Пауза озвучки на границе следующей главы</string>
 </resources>

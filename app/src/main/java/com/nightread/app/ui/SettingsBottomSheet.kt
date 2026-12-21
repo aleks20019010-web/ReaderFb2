@@ -23,6 +23,7 @@ import androidx.appcompat.widget.SwitchCompat
 import androidx.fragment.app.DialogFragment
 import com.nightread.app.R
 import com.nightread.app.data.ReaderTtsManager
+import com.nightread.app.data.ReadingTimeEstimator
 import com.nightread.app.data.SettingsManager
 import com.nightread.app.data.TtsVoiceOption
 
@@ -469,6 +470,54 @@ class SettingsBottomSheet : DialogFragment() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
+        // 7e_3b. Letter Spacing SeekBar Hookup (-0.05..0.25 em, step 0.01)
+        val tvLetterSpacingValue = view.findViewById<TextView>(R.id.tvLetterSpacingValue)
+        val seekBarLetterSpacing = view.findViewById<SeekBar>(R.id.seekBarLetterSpacing)
+        val currentLetterSpacing = SettingsManager.getLetterSpacing(context).coerceIn(-0.05f, 0.25f)
+        tvLetterSpacingValue?.text = String.format(java.util.Locale.US, "%.2f em", currentLetterSpacing)
+        seekBarLetterSpacing?.progress = kotlin.math.round((currentLetterSpacing + 0.05f) * 100f).toInt().coerceIn(0, 30)
+        var lastLetterSpacingProgress = seekBarLetterSpacing?.progress ?: 5
+        seekBarLetterSpacing?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val emVal = ((-0.05f + progress * 0.01f)).coerceIn(-0.05f, 0.25f)
+                val rounded = kotlin.math.round(emVal * 100f) / 100f
+                tvLetterSpacingValue?.text = String.format(java.util.Locale.US, "%.2f em", rounded)
+                if (fromUser) {
+                    SettingsManager.setLetterSpacing(context, rounded)
+                    if (progress != lastLetterSpacingProgress) {
+                        seekBar?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        lastLetterSpacingProgress = progress
+                    }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        // 7e_3c. Word Spacing SeekBar Hookup (-0.10..0.60 em, step 0.02)
+        val tvWordSpacingValue = view.findViewById<TextView>(R.id.tvWordSpacingValue)
+        val seekBarWordSpacing = view.findViewById<SeekBar>(R.id.seekBarWordSpacing)
+        val currentWordSpacing = SettingsManager.getWordSpacing(context).coerceIn(-0.10f, 0.60f)
+        tvWordSpacingValue?.text = String.format(java.util.Locale.US, "%.2f em", currentWordSpacing)
+        seekBarWordSpacing?.progress = kotlin.math.round((currentWordSpacing + 0.10f) / 0.02f).toInt().coerceIn(0, 35)
+        var lastWordSpacingProgress = seekBarWordSpacing?.progress ?: 5
+        seekBarWordSpacing?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val emVal = (-0.10f + progress * 0.02f).coerceIn(-0.10f, 0.60f)
+                val rounded = kotlin.math.round(emVal * 100f) / 100f
+                tvWordSpacingValue?.text = String.format(java.util.Locale.US, "%.2f em", rounded)
+                if (fromUser) {
+                    SettingsManager.setWordSpacing(context, rounded)
+                    if (progress != lastWordSpacingProgress) {
+                        seekBar?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        lastWordSpacingProgress = progress
+                    }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
         // 7e_4. Hyphenation Switch Hookup
         val switchHyphenation = view.findViewById<SwitchCompat>(R.id.switchHyphenation)
         switchHyphenation?.isChecked = SettingsManager.isHyphenationEnabled(context)
@@ -477,6 +526,44 @@ class SettingsBottomSheet : DialogFragment() {
                 SettingsManager.setHyphenationEnabled(context, isChecked)
             }
         }
+
+        // 7e_5. Smooth Auto-Scroll Switch & Speed SeekBar Hookup (5..90 sec/page)
+        val switchAutoScroll = view.findViewById<SwitchCompat>(R.id.switchAutoScroll)
+        val layoutAutoScrollSpeed = view.findViewById<LinearLayout>(R.id.layoutAutoScrollSpeed)
+        val tvAutoScrollSpeedValue = view.findViewById<TextView>(R.id.tvAutoScrollSpeedValue)
+        val seekBarAutoScrollSpeed = view.findViewById<SeekBar>(R.id.seekBarAutoScrollSpeed)
+
+        val initialAutoScroll = SettingsManager.isAutoScrollEnabled(context)
+        switchAutoScroll?.isChecked = initialAutoScroll
+        layoutAutoScrollSpeed?.visibility = if (initialAutoScroll) View.VISIBLE else View.GONE
+
+        val initialAutoScrollSec = SettingsManager.getAutoScrollSecondsPerPage(context).coerceIn(5, 90)
+        tvAutoScrollSpeedValue?.text = "$initialAutoScrollSec с"
+        seekBarAutoScrollSpeed?.progress = (initialAutoScrollSec - 5).coerceIn(0, 85)
+        var lastAutoScrollProgress = seekBarAutoScrollSpeed?.progress ?: 13
+
+        switchAutoScroll?.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isAutoScrollEnabled(context)) {
+                SettingsManager.setAutoScrollEnabled(context, isChecked)
+                layoutAutoScrollSpeed?.visibility = if (isChecked) View.VISIBLE else View.GONE
+            }
+        }
+
+        seekBarAutoScrollSpeed?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val sec = (progress + 5).coerceIn(5, 90)
+                tvAutoScrollSpeedValue?.text = "$sec с"
+                if (fromUser) {
+                    SettingsManager.setAutoScrollSecondsPerPage(context, sec)
+                    if (progress != lastAutoScrollProgress) {
+                        seekBar?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        lastAutoScrollProgress = progress
+                    }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
 
         // 8. Color Scheme Circle Buttons Hookup
         val btnThemeLight = view.findViewById<FrameLayout>(R.id.btnThemeLight)
@@ -573,14 +660,52 @@ class SettingsBottomSheet : DialogFragment() {
             }
         }
 
-        // 7g. Silent Mode control
-        
+        // 7g. Silent Mode & Status Bar controls (including quick-access Reading Info card)
         val switchStatusBar = view.findViewById<SwitchCompat>(R.id.switchStatusBar)
-        switchStatusBar?.isChecked = SettingsManager.isStatusBarEnabled(context)
-        switchStatusBar?.setOnCheckedChangeListener { _, isChecked ->
-            if (isChecked != SettingsManager.isStatusBarEnabled(context)) {
-                SettingsManager.setStatusBarEnabled(context, isChecked)
+        val switchStatusBarQuick = view.findViewById<SwitchCompat>(R.id.switchStatusBarQuick)
+        val switchStatusBarTimeLeft = view.findViewById<SwitchCompat>(R.id.switchStatusBarTimeLeft)
+        val tvReadingPaceValue = view.findViewById<TextView>(R.id.tvReadingPaceValue)
+        val btnResetReadingPace = view.findViewById<TextView>(R.id.btnResetReadingPace)
+
+        fun updateReadingPaceLabel() {
+            val wpm = ReadingTimeEstimator.charsPerMinuteToWpm(SettingsManager.getReadingCharsPerMinute(context))
+            tvReadingPaceValue?.text = context.getString(R.string.reading_pace_format, wpm)
+        }
+        updateReadingPaceLabel()
+
+        val initialStatusBar = SettingsManager.isStatusBarEnabled(context)
+        var isSyncingStatusBar = false
+        switchStatusBar?.isChecked = initialStatusBar
+        switchStatusBarQuick?.isChecked = initialStatusBar
+        switchStatusBarTimeLeft?.isChecked = SettingsManager.isStatusBarShowTimeLeftEnabled(context)
+
+        fun applyStatusBarToggle(enabled: Boolean) {
+            if (isSyncingStatusBar) return
+            isSyncingStatusBar = true
+            switchStatusBar?.isChecked = enabled
+            switchStatusBarQuick?.isChecked = enabled
+            isSyncingStatusBar = false
+            if (enabled != SettingsManager.isStatusBarEnabled(context)) {
+                SettingsManager.setStatusBarEnabled(context, enabled)
             }
+        }
+
+        switchStatusBar?.setOnCheckedChangeListener { _, isChecked ->
+            applyStatusBarToggle(isChecked)
+        }
+        switchStatusBarQuick?.setOnCheckedChangeListener { _, isChecked ->
+            applyStatusBarToggle(isChecked)
+        }
+        switchStatusBarTimeLeft?.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isStatusBarShowTimeLeftEnabled(context)) {
+                SettingsManager.setStatusBarShowTimeLeftEnabled(context, isChecked)
+            }
+        }
+        btnResetReadingPace?.setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            SettingsManager.resetReadingCharsPerMinute(context)
+            updateReadingPaceLabel()
+            CustomToast.show(context, context.getString(R.string.reading_pace_reset_done), Toast.LENGTH_SHORT)
         }
         val switchSilentMode = view.findViewById<SwitchCompat>(R.id.switchSilentMode)
         switchSilentMode.isChecked = SettingsManager.isSilentModeEnabled(context)
@@ -707,6 +832,23 @@ class SettingsBottomSheet : DialogFragment() {
             }
         }
 
+        // 11b. Smart TTS Sleep Fade-Out & Stop at Chapter End Quick-Access Card
+        val switchTtsFadeOut = view.findViewById<SwitchCompat>(R.id.switchTtsFadeOut)
+        switchTtsFadeOut?.isChecked = SettingsManager.isTtsSleepFadeOutEnabled(context)
+        switchTtsFadeOut?.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isTtsSleepFadeOutEnabled(context)) {
+                SettingsManager.setTtsSleepFadeOutEnabled(context, isChecked)
+            }
+        }
+
+        val switchTtsStopChapterEnd = view.findViewById<SwitchCompat>(R.id.switchTtsStopChapterEnd)
+        switchTtsStopChapterEnd?.isChecked = SettingsManager.isTtsStopAtChapterEndEnabled(context)
+        switchTtsStopChapterEnd?.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isTtsStopAtChapterEndEnabled(context)) {
+                SettingsManager.setTtsStopAtChapterEndEnabled(context, isChecked)
+            }
+        }
+
         // Apply initial colors based on current theme
         applyThemeColors(currentTheme, view)
     }
@@ -744,9 +886,20 @@ class SettingsBottomSheet : DialogFragment() {
             cardRoot.addView(waveBg, 0)
         }
 
-        // Bedtime mode card background morphing
+        // Quick-access cards background morphing
         val cardBedtime = rootView.findViewById<androidx.cardview.widget.CardView>(R.id.cardBedtimeMode)
         cardBedtime?.setCardBackgroundColor(itemBgColor)
+        rootView.findViewById<androidx.cardview.widget.CardView>(R.id.cardReadingInfo)?.setCardBackgroundColor(itemBgColor)
+        rootView.findViewById<androidx.cardview.widget.CardView>(R.id.cardTtsSleepControls)?.setCardBackgroundColor(itemBgColor)
+        rootView.findViewById<TextView>(R.id.btnResetReadingPace)?.apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 14f
+                setColor(cardBgColor)
+                setStroke(1, dividerColor)
+            }
+            setTextColor(accentColor)
+        }
 
         // 2. Primary Titles and Text Values
         rootView.findViewById<TextView>(R.id.tvSettingsTitle)?.setTextColor(textPrimaryColor)
@@ -765,10 +918,21 @@ class SettingsBottomSheet : DialogFragment() {
         rootView.findViewById<TextView>(R.id.tvLineSpacingValue)?.setTextColor(textPrimaryColor)
         rootView.findViewById<TextView>(R.id.tvSideMarginsValue)?.setTextColor(textPrimaryColor)
         rootView.findViewById<TextView>(R.id.tvParagraphIndentValue)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvLetterSpacingValue)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvWordSpacingValue)?.setTextColor(textPrimaryColor)
         rootView.findViewById<TextView>(R.id.tvHyphenationTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvAutoScrollTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvAutoScrollSpeedValue)?.setTextColor(textPrimaryColor)
         rootView.findViewById<TextView>(R.id.tvTtsSpeedValue)?.setTextColor(textPrimaryColor)
         rootView.findViewById<TextView>(R.id.tvTtsPitchValue)?.setTextColor(textPrimaryColor)
         rootView.findViewById<TextView>(R.id.tvTtsHighlightTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvCardReadingInfoTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvReadingPaceValue)?.setTextColor(accentColor)
+        rootView.findViewById<TextView>(R.id.tvStatusBarQuickTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvStatusBarTimeLeftTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvCardTtsSleepTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvTtsFadeOutTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvTtsStopChapterEndTitle)?.setTextColor(textPrimaryColor)
 
         // 3. Secondary Labels and Descriptions
         rootView.findViewById<TextView>(R.id.tvColorSchemeLabel)?.setTextColor(textSecondaryColor)
@@ -784,7 +948,11 @@ class SettingsBottomSheet : DialogFragment() {
         rootView.findViewById<TextView>(R.id.tvLineSpacingLabel)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvSideMarginsLabel)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvParagraphIndentLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvLetterSpacingLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvWordSpacingLabel)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvHyphenationDesc)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvAutoScrollDesc)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvAutoScrollSpeedLabel)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvSleepTimerDesc)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvSleepTimerDurationLabel)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvShakeToExtendDesc)?.setTextColor(textSecondaryColor)
@@ -792,17 +960,22 @@ class SettingsBottomSheet : DialogFragment() {
         rootView.findViewById<TextView>(R.id.tvHapticFeedbackDesc)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvSilentModeDesc)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvStatusBarDesc)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvStatusBarTimeLeftDesc)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvTtsSectionLabel)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvTtsVoiceLabel)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvTtsSpeedLabel)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvTtsPitchLabel)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvTtsHighlightDesc)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvTtsHighlightColorLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvTtsFadeOutDesc)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvTtsStopChapterEndDesc)?.setTextColor(textSecondaryColor)
 
         // 4. Content Dividers
         rootView.findViewById<View>(R.id.dividerTop)?.setBackgroundColor(dividerColor)
         rootView.findViewById<View>(R.id.dividerMiddle)?.setBackgroundColor(dividerColor)
         rootView.findViewById<View>(R.id.dividerTts)?.setBackgroundColor(dividerColor)
+        rootView.findViewById<View>(R.id.dividerReadingInfoCard)?.setBackgroundColor(dividerColor)
+        rootView.findViewById<View>(R.id.dividerTtsSleepCard)?.setBackgroundColor(dividerColor)
 
         // 5. Navigation/Close image button tinting
         val btnClose = rootView.findViewById<ImageButton>(R.id.btnClose)
@@ -832,6 +1005,18 @@ class SettingsBottomSheet : DialogFragment() {
             progressTintList = ColorStateList.valueOf(accentColor)
             thumbTintList = ColorStateList.valueOf(accentColor)
         }
+        rootView.findViewById<SeekBar>(R.id.seekBarLetterSpacing)?.apply {
+            progressTintList = ColorStateList.valueOf(accentColor)
+            thumbTintList = ColorStateList.valueOf(accentColor)
+        }
+        rootView.findViewById<SeekBar>(R.id.seekBarWordSpacing)?.apply {
+            progressTintList = ColorStateList.valueOf(accentColor)
+            thumbTintList = ColorStateList.valueOf(accentColor)
+        }
+        rootView.findViewById<SeekBar>(R.id.seekBarAutoScrollSpeed)?.apply {
+            progressTintList = ColorStateList.valueOf(accentColor)
+            thumbTintList = ColorStateList.valueOf(accentColor)
+        }
         rootView.findViewById<SeekBar>(R.id.seekBarTtsSpeed)?.apply {
             progressTintList = ColorStateList.valueOf(accentColor)
             thumbTintList = ColorStateList.valueOf(accentColor)
@@ -852,14 +1037,19 @@ class SettingsBottomSheet : DialogFragment() {
         )
         listOf(
             R.id.switchHyphenation,
+            R.id.switchAutoScroll,
             R.id.switchAutoBrightness,
             R.id.switchExtraDim,
             R.id.switchSleepTimer,
             R.id.switchShakeToExtend,
             R.id.switchHapticFeedback,
             R.id.switchStatusBar,
+            R.id.switchStatusBarQuick,
+            R.id.switchStatusBarTimeLeft,
             R.id.switchSilentMode,
-            R.id.switchTtsHighlight
+            R.id.switchTtsHighlight,
+            R.id.switchTtsFadeOut,
+            R.id.switchTtsStopChapterEnd
         ).forEach { id ->
             rootView.findViewById<SwitchCompat>(id)?.apply {
                 trackTintList = switchTrackStates

@@ -27,6 +27,11 @@
             android:title="@string/drawer_want_to_read" />
 
         <item
+            android:id="@+id/nav_quotes"
+            android:icon="@drawable/ic_note"
+            android:title="@string/drawer_quotes" />
+
+        <item
             android:id="@+id/nav_stats"
             android:icon="@drawable/ic_stats"
             android:title="@string/drawer_stats" />

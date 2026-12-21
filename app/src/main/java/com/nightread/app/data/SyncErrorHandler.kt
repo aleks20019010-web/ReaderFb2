@@ -40,6 +40,18 @@ object SyncErrorHandler {
         }
     }
 
+    fun isTransientNetworkError(e: Throwable): Boolean {
+        val root = unwrapCause(e)
+        return root is java.net.UnknownHostException ||
+            root is java.net.SocketTimeoutException ||
+            root is java.net.ConnectException ||
+            root is java.io.EOFException ||
+            root is java.net.ProtocolException ||
+            (root is retrofit2.HttpException && root.code() in listOf(408, 429, 500, 502, 503, 504)) ||
+            root.message?.contains("unexpected end of stream", ignoreCase = true) == true ||
+            root.message?.contains("unable to resolve host", ignoreCase = true) == true
+    }
+
     private fun unwrapCause(e: Throwable): Throwable {
         var cur: Throwable = e
         var depth = 0

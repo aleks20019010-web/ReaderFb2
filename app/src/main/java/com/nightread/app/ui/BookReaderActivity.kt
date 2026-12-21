@@ -59,6 +59,7 @@ class BookReaderActivity : FragmentActivity() {
         openedBookSha1 = sha1
         if (sha1.isNotEmpty()) {
             com.nightread.app.data.SyncSettingsManager.recordLastReadBook(this, sha1)
+            com.nightread.app.util.LauncherShortcutHelper.refresh(applicationContext)
         }
 
         setContent {
@@ -286,7 +287,11 @@ class BookReaderActivity : FragmentActivity() {
         )
     }
 
-    fun saveNoteForBook(word: String, note: String) {
+    fun saveNoteForBook(
+        word: String,
+        note: String,
+        color: Int = com.nightread.app.data.NoteColorHelper.DEFAULT_COLOR
+    ) {
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 NoteManager(this@BookReaderActivity).addNote(
@@ -294,7 +299,8 @@ class BookReaderActivity : FragmentActivity() {
                     bookTitle = openedBookTitle.ifEmpty { "Книга" },
                     selectedText = word,
                     noteText = note,
-                    charOffset = currentCharOffset.coerceAtLeast(0)
+                    charOffset = currentCharOffset.coerceAtLeast(0),
+                    color = color
                 )
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@BookReaderActivity, "Заметка сохранена", Toast.LENGTH_SHORT).show()
@@ -484,6 +490,7 @@ class BookReaderActivity : FragmentActivity() {
                 }
 
                 com.nightread.app.data.SyncSettingsManager.recordLastReadBook(this, openedBookSha1)
+                com.nightread.app.util.LauncherShortcutHelper.refresh(applicationContext)
                 com.nightread.app.service.ProgressSyncWorker.scheduleProgressSync(
                     context = applicationContext,
                     sha1 = openedBookSha1,

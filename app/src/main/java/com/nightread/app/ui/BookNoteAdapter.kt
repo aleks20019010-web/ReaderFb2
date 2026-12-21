@@ -17,6 +17,7 @@ import java.util.Locale
 
 class BookNoteAdapter(
     private val themeKey: String = "dark",
+    private val showBookTitle: Boolean = false,
     private val onNoteClicked: (NoteEntity) -> Unit,
     private val onNoteEditClicked: (NoteEntity) -> Unit,
     private val onNoteDeleteClicked: (NoteEntity) -> Unit,
@@ -57,7 +58,12 @@ class BookNoteAdapter(
         fun bind(note: NoteEntity) {
             val quote = note.selectedText.trim()
             tvSelectedText.text = if (quote.isNotEmpty()) "«$quote»" else "Заметка"
-            tvNoteTimestamp.text = dateFormat.format(Date(note.timestamp))
+            val dateLabel = dateFormat.format(Date(note.timestamp))
+            tvNoteTimestamp.text = if (showBookTitle && note.bookTitle.isNotBlank()) {
+                "${note.bookTitle} • $dateLabel"
+            } else {
+                dateLabel
+            }
 
             val body = note.noteText.trim()
             if (body.isNotEmpty()) {

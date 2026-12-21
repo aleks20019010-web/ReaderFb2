@@ -66,13 +66,24 @@ class NoteManager(private val context: Context) {
     suspend fun updateNoteText(noteId: Int, newNoteText: String) {
         withContext(Dispatchers.IO) {
             val note = noteDao.getNoteById(noteId) ?: return@withContext
+            updateNote(noteId, newNoteText, note.color)
+        }
+    }
+
+    suspend fun updateNote(noteId: Int, newNoteText: String, newColor: Int) {
+        withContext(Dispatchers.IO) {
+            val note = noteDao.getNoteById(noteId) ?: return@withContext
             val oldKey = buildSyncKey(note.bookTitle, note.charOffset, note.selectedText, note.noteText)
             val newKey = buildSyncKey(note.bookTitle, note.charOffset, note.selectedText, newNoteText)
             if (oldKey != newKey) {
                 markDeletedKey(appContext, oldKey)
                 unmarkDeletedKey(appContext, newKey)
             }
-            val updated = note.copy(noteText = newNoteText, timestamp = System.currentTimeMillis())
+            val updated = note.copy(
+                noteText = newNoteText,
+                color = newColor,
+                timestamp = System.currentTimeMillis()
+            )
             noteDao.insertNote(updated)
         }
     }

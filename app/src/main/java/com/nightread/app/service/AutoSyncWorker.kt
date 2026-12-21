@@ -15,6 +15,7 @@ import com.nightread.app.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -59,10 +60,15 @@ class AutoSyncWorker(
         }
     }
 
+    companion object {
+        private const val MAX_TRANSIENT_RETRIES = 3
+        private const val IN_WORKER_RETRY_DELAY_MS = 4_000L
+    }
+
     override suspend fun doWork(): Result {
         val context = applicationContext
         val providerMode = inputData.getString(SyncWorker.KEY_SYNC_PROVIDER) ?: SyncWorker.PROVIDER_ALL
-        Log.d("AUTO_SYNC_WORKER", "AutoSyncWorker: Начало выполнения фоновой авто-синхронизации ($providerMode)")
+        Log.d("AUTO_SYNC_WORKER", "AutoSyncWorker: Начало выполнения фоновой авто-синхронизации ($providerMode, attempt=$runAttemptCount)")
 
         if (SyncSettingsManager.isSyncing(context) || YandexSyncState.state.value.isRunning) {
             val manualRunning = runCatching {
@@ -90,12 +96,34 @@ class AutoSyncWorker(
             return Result.success()
         }
 
-        val reachableBackends = backends.filter { it.hasNetworkConnection(context) }
+        // Promote to foreground dataSync service (matching manual SyncWorker) so Doze/VPN/battery saver
+        // does not restrict DNS resolution or kill background network requests.
+        createNotificationChannel(context)
+        try {
+            setForeground(getForegroundInfo())
+        } catch (e: Throwable) {
+            Log.w("AUTO_SYNC_WORKER", "Не удалось перевести AutoSyncWorker в foreground режим", e)
+        }
+
+        var reachableBackends = backends.filter { it.hasNetworkConnection(context) }
         if (reachableBackends.isEmpty()) {
-            Log.e("AUTO_SYNC_WORKER", "AutoSyncWorker: Нет сетевого подключения, авто-синхронизация перенесена")
+            // Brief wait in case radio/VPN is still waking up from Doze
+            delay(3_000L)
+            reachableBackends = backends.filter { it.hasNetworkConnection(context) }
+        }
+        if (reachableBackends.isEmpty()) {
+            val canRetry = runAttemptCount < MAX_TRANSIENT_RETRIES
+            Log.e("AUTO_SYNC_WORKER", "AutoSyncWorker: Нет сетевого подключения (canRetry=$canRetry)")
             for (backend in backends) {
-                val msg = if (backend.provider == SyncProvider.KARADAV) "нет Wi-Fi / LAN" else "нет сети"
+                val msg = if (backend.provider == SyncProvider.KARADAV) {
+                    if (canRetry) "ожидание Wi-Fi / LAN (повтор)" else "нет Wi-Fi / LAN"
+                } else {
+                    if (canRetry) "ожидание сети (повтор)" else "нет сети"
+                }
                 AutoSyncScheduler.recordAutoSyncOutcome(context, backend.provider, false, msg)
+            }
+            if (canRetry) {
+                return Result.retry()
             }
             AutoSyncScheduler.onAutoSyncFinished(context, providerMode, succeeded = false)
             return Result.success()
@@ -104,11 +132,11 @@ class AutoSyncWorker(
         val fileManager = SyncFileManager(context)
         val stateRepo = SyncStateRepository(context)
         var workerSucceeded = false
+        var willRetryWithWorkManager = false
 
         try {
             SyncCancellationManager.reset()
             stateRepo.updateState(true, "STARTED", 0)
-            createNotificationChannel(context)
 
             return withContext(Dispatchers.IO) {
                 var progressTracker: SyncProgressTracker? = null
@@ -150,11 +178,26 @@ class AutoSyncWorker(
                         )
 
                         try {
-                            val stats = orch.syncInternal(
-                                finalizeUiState = false,
-                                priorUploaded = totalUploaded,
-                                priorDownloaded = totalDownloaded
-                            )
+                            val stats = try {
+                                orch.syncInternal(
+                                    finalizeUiState = false,
+                                    priorUploaded = totalUploaded,
+                                    priorDownloaded = totalDownloaded
+                                )
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (firstErr: Exception) {
+                                if (!SyncErrorHandler.isTransientNetworkError(firstErr) || SyncCancellationManager.isCancelled()) {
+                                    throw firstErr
+                                }
+                                Log.w("AUTO_SYNC_WORKER", "Transient network/DNS error for ${backend.displayName}, retrying in ${IN_WORKER_RETRY_DELAY_MS}ms: ${firstErr.message}")
+                                delay(IN_WORKER_RETRY_DELAY_MS)
+                                orch.syncInternal(
+                                    finalizeUiState = false,
+                                    priorUploaded = totalUploaded,
+                                    priorDownloaded = totalDownloaded
+                                )
+                            }
                             val deltaUp = (stats.uploadedCount - totalUploaded).coerceAtLeast(0)
                             val deltaDown = (stats.downloadedCount - totalDownloaded).coerceAtLeast(0)
                             totalUploaded = stats.uploadedCount
@@ -169,9 +212,16 @@ class AutoSyncWorker(
                         } catch (ce: CancellationException) {
                             throw ce
                         } catch (e: Exception) {
+                            val isTransient = SyncErrorHandler.isTransientNetworkError(e)
+                            val willRetry = isTransient && runAttemptCount < MAX_TRANSIENT_RETRIES
                             val friendly = SyncErrorHandler.getUserFriendlyMessage(e)
-                            Log.w("AUTO_SYNC_WORKER", "Auto-sync skipped/failed for ${backend.displayName}: $friendly")
-                            AutoSyncScheduler.recordAutoSyncOutcome(context, backend.provider, false, friendly)
+                            Log.w("AUTO_SYNC_WORKER", "Auto-sync skipped/failed for ${backend.displayName} (transient=$isTransient, retry=$willRetry): $friendly")
+                            val statusMsg = if (willRetry) {
+                                "Ожидание сети/DNS — повтор (${runAttemptCount + 1}/$MAX_TRANSIENT_RETRIES)"
+                            } else {
+                                friendly
+                            }
+                            AutoSyncScheduler.recordAutoSyncOutcome(context, backend.provider, false, statusMsg)
                             lastError = e
                         }
                     }
@@ -207,21 +257,31 @@ class AutoSyncWorker(
                     stateRepo.updateState(false, "CANCELLED", 0)
                     Result.failure()
                 } catch (e: Throwable) {
-                    SyncErrorHandler.logError("AutoSyncWorker", e, false)
-                    val friendly = SyncErrorHandler.getUserFriendlyMessage(e)
-                    stateRepo.updateState(false, "ERROR", 0, friendly)
-                    postQuietResultNotification(
-                        context = context,
-                        title = "Ошибка авто-синхронизации",
-                        text = friendly
-                    )
-                    Result.failure()
+                    val isTransient = SyncErrorHandler.isTransientNetworkError(e)
+                    if (isTransient && runAttemptCount < MAX_TRANSIENT_RETRIES) {
+                        willRetryWithWorkManager = true
+                        Log.w("AUTO_SYNC_WORKER", "Transient error in AutoSyncWorker, scheduling WorkManager retry #${runAttemptCount + 1}", e)
+                        stateRepo.updateState(false, "RETRY", 0, "Повтор после ошибки сети/DNS")
+                        Result.retry()
+                    } else {
+                        SyncErrorHandler.logError("AutoSyncWorker", e, false)
+                        val friendly = SyncErrorHandler.getUserFriendlyMessage(e)
+                        stateRepo.updateState(false, "ERROR", 0, friendly)
+                        postQuietResultNotification(
+                            context = context,
+                            title = "Ошибка авто-синхронизации",
+                            text = friendly
+                        )
+                        Result.failure()
+                    }
                 } finally {
                     progressTracker?.stop()
                     SyncSettingsManager.setSyncing(context, false)
                     SyncCancellationManager.reset()
                     fileManager.cleanup()
-                    AutoSyncScheduler.onAutoSyncFinished(context, providerMode, succeeded = workerSucceeded)
+                    if (!willRetryWithWorkManager) {
+                        AutoSyncScheduler.onAutoSyncFinished(context, providerMode, succeeded = workerSucceeded)
+                    }
                 }
             }
         } catch (e: CancellationException) {

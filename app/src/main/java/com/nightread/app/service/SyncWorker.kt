@@ -202,9 +202,19 @@ class SyncWorker(
                                     priorDownloaded = totalDownloaded
                                 )
                                 terminalUiFinalized = true
+                                val deltaUp = (stats.uploadedCount - totalUploaded).coerceAtLeast(0)
+                                val deltaDown = (stats.downloadedCount - totalDownloaded).coerceAtLeast(0)
                                 totalUploaded = stats.uploadedCount
                                 totalDownloaded = stats.downloadedCount
                                 succeededProviders.add(backend.displayName)
+                                if (AutoSyncScheduler.isProviderEnabledAndConfigured(context, backend.provider)) {
+                                    val msg = if (deltaUp > 0 || deltaDown > 0) {
+                                        "вручную: скачано $deltaDown, загружено $deltaUp"
+                                    } else {
+                                        "вручную: всё актуально"
+                                    }
+                                    AutoSyncScheduler.recordAutoSyncOutcome(context, backend.provider, true, msg)
+                                }
                             } catch (ce: CancellationException) {
                                 terminalUiFinalized = true
                                 throw ce
@@ -219,9 +229,19 @@ class SyncWorker(
                                     priorUploaded = totalUploaded,
                                     priorDownloaded = totalDownloaded
                                 )
+                                val deltaUp = (stats.uploadedCount - totalUploaded).coerceAtLeast(0)
+                                val deltaDown = (stats.downloadedCount - totalDownloaded).coerceAtLeast(0)
                                 totalUploaded = stats.uploadedCount
                                 totalDownloaded = stats.downloadedCount
                                 succeededProviders.add(backend.displayName)
+                                if (AutoSyncScheduler.isProviderEnabledAndConfigured(context, backend.provider)) {
+                                    val msg = if (deltaUp > 0 || deltaDown > 0) {
+                                        "вручную: скачано $deltaDown, загружено $deltaUp"
+                                    } else {
+                                        "вручную: всё актуально"
+                                    }
+                                    AutoSyncScheduler.recordAutoSyncOutcome(context, backend.provider, true, msg)
+                                }
                             } catch (ce: CancellationException) {
                                 throw ce
                             } catch (e: Exception) {

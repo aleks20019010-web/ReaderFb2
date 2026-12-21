@@ -24,13 +24,15 @@ object ReaderWebViewPaginator {
         initialTargetOffset: Int = 0,
         ttsHighlightColor: String = "gold",
         textAlignment: String = "justify",
-        paragraphIndentDp: Int = 12
+        paragraphIndentDp: Int = 12,
+        letterSpacingEm: Float = 0.0f,
+        wordSpacingEm: Float = 0.0f
     ): String {
         Log.d(
             TAG,
             "Sanitizing and wrapping HTML: length=${rawText.length}, font=$fontFamily, size=$fontSize, " +
                 "w=$viewportWidth, h=$viewportHeight, anim=$pageAnimation, hyphens=$isHyphenationEnabled, " +
-                "align=$textAlignment, indent=$paragraphIndentDp, " +
+                "align=$textAlignment, indent=$paragraphIndentDp, ls=$letterSpacingEm, ws=$wordSpacingEm, " +
                 "targetOffset=$initialTargetOffset, paddingDp=t:$topPaddingDp, b:$bottomPaddingDp, l:$leftPaddingDp, r:$rightPaddingDp"
         )
 
@@ -43,6 +45,8 @@ object ReaderWebViewPaginator {
             else -> "justify"
         }
         val safeIndentPx = if (safeTextAlign == "center") 0 else paragraphIndentDp.coerceIn(0, 48)
+        val safeLetterSpacing = letterSpacingEm.coerceIn(-0.05f, 0.25f)
+        val safeWordSpacing = wordSpacingEm.coerceIn(-0.10f, 0.60f)
 
         val processedHtml = processBookMarkupToHtml(rawText)
         val resolvedFontStack = resolveCssFontStack(fontFamily)
@@ -105,6 +109,13 @@ object ReaderWebViewPaginator {
                         box-decoration-break: clone;
                         -webkit-box-decoration-break: clone;
                     }
+                    mark.nr-note-hl {
+                        color: inherit !important;
+                        border-radius: 3px;
+                        padding: 0 1px;
+                        box-decoration-break: clone;
+                        -webkit-box-decoration-break: clone;
+                    }
                     #page-viewport {
                         position: fixed;
                         top: ${safeTopPadding}px;
@@ -140,6 +151,8 @@ object ReaderWebViewPaginator {
                         text-indent: ${safeIndentPx}px;
                         text-align: $safeTextAlign;
                         text-justify: inter-word;
+                        letter-spacing: ${String.format(java.util.Locale.US, "%.3f", safeLetterSpacing)}em;
+                        word-spacing: ${String.format(java.util.Locale.US, "%.3f", safeWordSpacing)}em;
                         hyphens: ${if (isHyphenationEnabled) "auto" else "none"};
                         -webkit-hyphens: ${if (isHyphenationEnabled) "auto" else "none"};
                         -moz-hyphens: ${if (isHyphenationEnabled) "auto" else "none"};
@@ -868,7 +881,7 @@ object ReaderWebViewPaginator {
                         }
                     }
 
-                    window.updateStyles = function(fontFamily, fontSize, fontWeight, lineHeight, textColor, bgColor, isHyphenation, topPaddingDp, bottomPaddingDp, leftPaddingDp, rightPaddingDp, textAlignment, paragraphIndentDp) {
+                    window.updateStyles = function(fontFamily, fontSize, fontWeight, lineHeight, textColor, bgColor, isHyphenation, topPaddingDp, bottomPaddingDp, leftPaddingDp, rightPaddingDp, textAlignment, paragraphIndentDp, letterSpacingEm, wordSpacingEm) {
                         var anchor = captureReadingAnchor();
 
                         var styleEl = document.getElementById('dynamic-reader-styles');
@@ -882,6 +895,8 @@ object ReaderWebViewPaginator {
                         var safeAlign = (textAlignment === 'left' || textAlignment === 'center' || textAlignment === 'right') ? textAlignment : 'justify';
                         var rawIndent = (typeof paragraphIndentDp === 'number' && isFinite(paragraphIndentDp)) ? Math.max(0, Math.min(48, paragraphIndentDp)) : 12;
                         var safeIndent = (safeAlign === 'center') ? 0 : rawIndent;
+                        var safeLs = (typeof letterSpacingEm === 'number' && isFinite(letterSpacingEm)) ? Math.max(-0.05, Math.min(0.25, letterSpacingEm)) : 0;
+                        var safeWs = (typeof wordSpacingEm === 'number' && isFinite(wordSpacingEm)) ? Math.max(-0.10, Math.min(0.60, wordSpacingEm)) : 0;
                         var isDarkNow = isDarkHexJs(bgColor);
                         var ttsBgNow = window.__nrTtsBg || (isDarkNow ? 'rgba(229, 192, 123, 0.28)' : 'rgba(229, 192, 123, 0.42)');
                         var ttsOutlineNow = window.__nrTtsOutline || (isDarkNow ? 'rgba(229, 192, 123, 0.22)' : 'rgba(184, 134, 45, 0.26)');
@@ -889,7 +904,7 @@ object ReaderWebViewPaginator {
                             'html { background-color: ' + bgColor + ' !important; color: ' + textColor + ' !important; } ' +
                             'body { font-family: ' + fontStack + ' !important; font-size: ' + fontSize + 'px !important; ' + weightCss + ' line-height: ' + lineHeight + ' !important; background-color: ' + bgColor + ' !important; color: ' + textColor + ' !important; } ' +
                             '#page-viewport { top: ' + topPaddingDp + 'px !important; height: calc(100vh - ' + topPaddingDp + 'px - ' + bottomPaddingDp + 'px) !important; } ' +
-                            'p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, div { padding-left: ' + leftPaddingDp + 'px !important; padding-right: ' + rightPaddingDp + 'px !important; hyphens: ' + (isHyphenation ? 'auto' : 'none') + ' !important; -webkit-hyphens: ' + (isHyphenation ? 'auto' : 'none') + ' !important; } ' +
+                            'p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, div { padding-left: ' + leftPaddingDp + 'px !important; padding-right: ' + rightPaddingDp + 'px !important; letter-spacing: ' + safeLs.toFixed(3) + 'em !important; word-spacing: ' + safeWs.toFixed(3) + 'em !important; hyphens: ' + (isHyphenation ? 'auto' : 'none') + ' !important; -webkit-hyphens: ' + (isHyphenation ? 'auto' : 'none') + ' !important; } ' +
                             'p, blockquote, ul, ol, li { text-align: ' + safeAlign + ' !important; text-indent: ' + safeIndent + 'px !important; } ' +
                             '#page-viewport, #content-container { padding-left: 0 !important; padding-right: 0 !important; text-indent: 0 !important; } ' +
                             'p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, li, div, span { color: ' + textColor + ' !important; } ' +
@@ -1272,8 +1287,10 @@ object ReaderWebViewPaginator {
                         return null;
                     }
 
-                    function wrapMapSpanWithMark(map, startIdx, endIdx) {
+                    function wrapMapSpanWithMark(map, startIdx, endIdx, options) {
                         if (!map || endIdx <= startIdx) return null;
+                        var opts = options || {};
+                        var clsName = opts.className || 'nr-tts-active';
                         var slices = [];
                         var curNode = null;
                         var curStart = 0;
@@ -1316,13 +1333,140 @@ object ReaderWebViewPaginator {
                                 targetNode = targetNode.splitText(safeStart);
                             }
                             var mark = document.createElement('mark');
-                            mark.className = 'nr-tts-active';
+                            mark.className = clsName;
+                            if (opts.noteId !== undefined && opts.noteId !== null) {
+                                mark.setAttribute('data-note-id', String(opts.noteId));
+                            }
+                            if (opts.bgColor) {
+                                mark.style.backgroundColor = opts.bgColor;
+                            }
+                            if (opts.borderColor) {
+                                mark.style.borderBottom = '1.5px solid ' + opts.borderColor;
+                            }
                             targetNode.parentNode.insertBefore(mark, targetNode);
                             mark.appendChild(targetNode);
                             firstMark = mark;
                         }
                         return firstMark;
                     }
+
+                    window._lastNoteHighlightsJson = '[]';
+
+                    window.clearNoteHighlights = function() {
+                        try {
+                            var existing = document.querySelectorAll('mark.nr-note-hl');
+                            if (!existing || !existing.length) return;
+                            var parents = [];
+                            for (var i = 0; i < existing.length; i++) {
+                                var mark = existing[i];
+                                var parent = mark.parentNode;
+                                if (!parent) continue;
+                                while (mark.firstChild) {
+                                    parent.insertBefore(mark.firstChild, mark);
+                                }
+                                parent.removeChild(mark);
+                                if (parents.indexOf(parent) === -1) parents.push(parent);
+                            }
+                            for (var p = 0; p < parents.length; p++) {
+                                if (parents[p].normalize) parents[p].normalize();
+                            }
+                        } catch (e) {}
+                    };
+
+                    window.applyNoteHighlights = function(notesJson) {
+                        try {
+                            if (typeof notesJson === 'string') {
+                                window._lastNoteHighlightsJson = notesJson;
+                            }
+                            window.clearNoteHighlights();
+                            var raw = typeof notesJson === 'string' ? JSON.parse(notesJson) : (notesJson || []);
+                            if (!raw || !raw.length) return 0;
+
+                            var blocks = document.querySelectorAll('#content-container p, #content-container h1, #content-container h2, #content-container h3, #content-container h4, #content-container h5, #content-container h6, #content-container blockquote, #content-container li');
+                            if (!blocks || !blocks.length) return 0;
+
+                            var blockOffsets = [];
+                            for (var b = 0; b < blocks.length; b++) {
+                                var offAttr = blocks[b].getAttribute('data-offset');
+                                blockOffsets.push(offAttr !== null ? (parseInt(offAttr, 10) || 0) : null);
+                            }
+
+                            var applied = 0;
+                            var limit = Math.min(raw.length, 200);
+                            for (var n = 0; n < limit; n++) {
+                                var item = raw[n];
+                                if (!item || !item.text) continue;
+                                var needle = normalizeForTtsMatch(String(item.text));
+                                if (!needle || needle.length < 2) continue;
+
+                                var targetOffset = Number(item.offset) || 0;
+                                var bestIdx = 0;
+                                var minDiff = Infinity;
+                                for (var i = 0; i < blocks.length; i++) {
+                                    if (blockOffsets[i] !== null) {
+                                        var diff = Math.abs(blockOffsets[i] - targetOffset);
+                                        if (diff < minDiff) {
+                                            minDiff = diff;
+                                            bestIdx = i;
+                                        }
+                                    }
+                                }
+
+                                var ordered = [];
+                                ordered.push(bestIdx);
+                                var maxR = Math.min(blocks.length, 30);
+                                for (var r = 1; r <= maxR; r++) {
+                                    if (bestIdx + r < blocks.length) ordered.push(bestIdx + r);
+                                    if (bestIdx - r >= 0) ordered.push(bestIdx - r);
+                                }
+
+                                var wrapped = null;
+                                for (var k = 0; k < ordered.length; k++) {
+                                    var el = blocks[ordered[k]];
+                                    var map = collectNormalizedTextMap(el);
+                                    if (!map.text) continue;
+                                    var span = findSnippetSpanInMap(map, needle);
+                                    if (span) {
+                                        wrapped = wrapMapSpanWithMark(map, span.start, span.end, {
+                                            className: 'nr-note-hl',
+                                            noteId: item.id,
+                                            bgColor: item.bg || 'rgba(229,192,123,0.24)',
+                                            borderColor: item.border || 'rgba(229,192,123,0.72)'
+                                        });
+                                        if (wrapped) break;
+                                    }
+                                }
+                                if (wrapped) applied++;
+                            }
+                            return applied;
+                        } catch (e) {
+                            return 0;
+                        }
+                    };
+
+                    window.findNoteHighlightAtPoint = function(xNorm, yNorm) {
+                        try {
+                            var x = Math.round((Number(xNorm) || 0) * window.innerWidth);
+                            var y = Math.round((Number(yNorm) || 0) * window.innerHeight);
+                            var marks = document.querySelectorAll('mark.nr-note-hl');
+                            for (var i = 0; i < marks.length; i++) {
+                                var mark = marks[i];
+                                var rects = mark.getClientRects ? mark.getClientRects() : null;
+                                if (!rects || !rects.length) continue;
+                                for (var j = 0; j < rects.length; j++) {
+                                    var rc = rects[j];
+                                    if (x >= rc.left - 3 && x <= rc.right + 3 && y >= rc.top - 4 && y <= rc.bottom + 4) {
+                                        var idStr = mark.getAttribute('data-note-id');
+                                        var idNum = parseInt(idStr, 10);
+                                        if (!isNaN(idNum) && idNum > 0) return idNum;
+                                    }
+                                }
+                            }
+                            return -1;
+                        } catch (e) {
+                            return -1;
+                        }
+                    };
 
                     window.highlightTtsSegment = function(snippet, approxOffset) {
                         try {
