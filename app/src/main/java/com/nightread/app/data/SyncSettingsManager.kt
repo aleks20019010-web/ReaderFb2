@@ -6,7 +6,29 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+
+enum class AutoSyncStatus(val id: String) {
+    IDLE("idle"),
+    PENDING("pending"),
+    SYNCING("syncing"),
+    SUCCESS("success"),
+    DEFERRED("deferred"),
+    DISABLED("disabled");
+
+    companion object {
+        fun fromId(raw: String?): AutoSyncStatus =
+            values().firstOrNull { it.id == raw } ?: IDLE
+    }
+}
+
+data class AutoSyncStatusEvent(
+    val status: AutoSyncStatus,
+    val timestampMs: Long
+)
 
 object SyncSettingsManager {
     private const val PREFS_NAME = "sync_settings_prefs"
@@ -19,6 +41,33 @@ object SyncSettingsManager {
     private const val KEY_LAST_READ_BOOK_SHA1 = "last_read_book_sha1"
     private const val KEY_LAST_PUSHED_OFFSET_PREFIX = "last_pushed_offset_"
     private const val KEY_LAST_PUSHED_TS_PREFIX = "last_pushed_ts_"
+    private const val KEY_AUTO_SYNC_STATUS = "auto_sync_last_status"
+    private const val KEY_AUTO_SYNC_STATUS_TS = "auto_sync_last_status_ts"
+
+    private val _autoSyncStatusFlow = MutableStateFlow(AutoSyncStatusEvent(AutoSyncStatus.IDLE, 0L))
+    val autoSyncStatusFlow: StateFlow<AutoSyncStatusEvent> = _autoSyncStatusFlow.asStateFlow()
+
+    fun getAutoSyncStatusEvent(context: Context): AutoSyncStatusEvent {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val status = if (!isAutoProgressPushEnabled(context)) {
+            AutoSyncStatus.DISABLED
+        } else {
+            AutoSyncStatus.fromId(prefs.getString(KEY_AUTO_SYNC_STATUS, AutoSyncStatus.IDLE.id))
+        }
+        val ts = prefs.getLong(KEY_AUTO_SYNC_STATUS_TS, 0L)
+        val event = AutoSyncStatusEvent(status, ts)
+        _autoSyncStatusFlow.value = event
+        return event
+    }
+
+    fun setAutoSyncStatus(context: Context, status: AutoSyncStatus, timestampMs: Long = System.currentTimeMillis()) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_AUTO_SYNC_STATUS, status.id)
+            .putLong(KEY_AUTO_SYNC_STATUS_TS, timestampMs)
+            .apply()
+        _autoSyncStatusFlow.value = AutoSyncStatusEvent(status, timestampMs)
+    }
 
     fun isSyncProgressAndNotesOnly(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -38,6 +87,7 @@ object SyncSettingsManager {
     fun setAutoProgressPushEnabled(context: Context, enabled: Boolean) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_AUTO_PROGRESS_PUSH, enabled).apply()
+        setAutoSyncStatus(context, if (enabled) AutoSyncStatus.IDLE else AutoSyncStatus.DISABLED)
     }
 
     fun recordLastReadBook(context: Context, sha1: String) {

@@ -146,14 +146,19 @@ class CleanupDialogFragment : DialogFragment() {
             return
         }
 
-        androidx.appcompat.app.AlertDialog.Builder(requireContext())
-            .setTitle("Подтверждение удаления")
-            .setMessage("Вы уверены, что хотите удалить выбранные файлы (${filesToDelete.size} шт.)? Это действие необратимо.")
-            .setPositiveButton("Удалить") { _, _ ->
+        GlassDialogHelper.showDialog(
+            context = requireContext(),
+            title = "Подтверждение удаления",
+            message = "Вы уверены, что хотите удалить выбранные файлы (${filesToDelete.size} шт.)? Это действие необратимо.",
+            iconRes = R.drawable.ic_action_delete,
+            iconTint = GlassDialogHelper.DANGER,
+            positiveText = "Удалить",
+            positiveDestructive = true,
+            onPositive = {
                 executeDeletion(filesToDelete)
-            }
-            .setNegativeButton("Отмена", null)
-            .show()
+            },
+            negativeText = "Отмена"
+        )
     }
 
     private fun executeDeletion(filesToDelete: List<DuplicateFile>) {
@@ -198,13 +203,7 @@ class CleanupDialogFragment : DialogFragment() {
 
     override fun onStart() {
         super.onStart()
-        dialog?.applyStarryBackground()
-        dialog?.window?.apply {
-            setLayout(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
+        dialog?.let { GlassDialogHelper.applyGlassWindow(it) }
     }
 
     // RecyclerView items mapping

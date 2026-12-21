@@ -22,7 +22,9 @@ import android.widget.Toast
 import androidx.appcompat.widget.SwitchCompat
 import androidx.fragment.app.DialogFragment
 import com.nightread.app.R
+import com.nightread.app.data.ReaderTtsManager
 import com.nightread.app.data.SettingsManager
+import com.nightread.app.data.TtsVoiceOption
 
 class SettingsBottomSheet : DialogFragment() {
 
@@ -278,37 +280,34 @@ class SettingsBottomSheet : DialogFragment() {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
 
-        /*
         // 5c. Text Alignment Selection (Spinner)
-        val alignKeys = listOf("left", "center", "right", "justify")
+        val alignKeys = listOf("justify", "left", "center", "right")
         val alignNames = mapOf(
+            "justify" to "По ширине",
             "left" to "По левому краю",
             "center" to "По центру",
-            "right" to "По правому краю",
-            "justify" to "По ширине"
+            "right" to "По правому краю"
         )
         val alignDisplayNames = alignKeys.map { alignNames[it] ?: it }
         val spinnerAlignment = view.findViewById<Spinner>(R.id.spinnerAlignment)
         val alignAdapter = SettingsSpinnerAdapter(context, alignDisplayNames).apply {
             setDropDownViewResource(R.layout.spinner_dropdown_item)
+            spinnerRef = spinnerAlignment
         }
         spinnerAlignment.adapter = alignAdapter
 
-        val readerPrefs = context.getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
-        val currentAlign = readerPrefs.getString("saved_font_alignment", "justify") ?: "justify"
+        val currentAlign = SettingsManager.getTextAlignment(context)
         val alignIdx = alignKeys.indexOf(currentAlign).coerceAtLeast(0)
         spinnerAlignment.setSelection(alignIdx)
         spinnerAlignment.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+            override fun onItemSelected(parent: AdapterView<*>?, itemView: View?, position: Int, id: Long) {
                 val selectedKey = alignKeys[position]
-                if (selectedKey != readerPrefs.getString("saved_font_alignment", "justify")) {
-                    readerPrefs.edit().putString("saved_font_alignment", selectedKey).apply()
-                    SettingsManager.notifyChanged()
+                if (selectedKey != SettingsManager.getTextAlignment(context)) {
+                    SettingsManager.setTextAlignment(context, selectedKey)
                 }
             }
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
-        */
 
 
 
@@ -423,6 +422,61 @@ class SettingsBottomSheet : DialogFragment() {
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
+
+        // 7e_2. Side Margins SeekBar Hookup (4..40 dp)
+        val tvSideMarginsValue = view.findViewById<TextView>(R.id.tvSideMarginsValue)
+        val seekBarSideMargins = view.findViewById<SeekBar>(R.id.seekBarSideMargins)
+        val currentMargins = SettingsManager.getSideMarginsDp(context)
+        tvSideMarginsValue?.text = "$currentMargins dp"
+        seekBarSideMargins?.progress = (currentMargins - 4).coerceIn(0, 36)
+        var lastMarginsProgress = seekBarSideMargins?.progress ?: 8
+        seekBarSideMargins?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val dpVal = (progress + 4).coerceIn(4, 40)
+                tvSideMarginsValue?.text = "$dpVal dp"
+                if (fromUser) {
+                    SettingsManager.setSideMarginsDp(context, dpVal)
+                    if (progress != lastMarginsProgress) {
+                        seekBar?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        lastMarginsProgress = progress
+                    }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        // 7e_3. Paragraph Indent SeekBar Hookup (0..32 dp)
+        val tvParagraphIndentValue = view.findViewById<TextView>(R.id.tvParagraphIndentValue)
+        val seekBarParagraphIndent = view.findViewById<SeekBar>(R.id.seekBarParagraphIndent)
+        val currentIndent = SettingsManager.getParagraphIndent(context).coerceIn(0, 32)
+        tvParagraphIndentValue?.text = if (currentIndent == 0) "Нет" else "$currentIndent dp"
+        seekBarParagraphIndent?.progress = currentIndent
+        var lastIndentProgress = currentIndent
+        seekBarParagraphIndent?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val indentDp = progress.coerceIn(0, 32)
+                tvParagraphIndentValue?.text = if (indentDp == 0) "Нет" else "$indentDp dp"
+                if (fromUser) {
+                    SettingsManager.setParagraphIndent(context, indentDp)
+                    if (indentDp != lastIndentProgress) {
+                        seekBar?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        lastIndentProgress = indentDp
+                    }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        // 7e_4. Hyphenation Switch Hookup
+        val switchHyphenation = view.findViewById<SwitchCompat>(R.id.switchHyphenation)
+        switchHyphenation?.isChecked = SettingsManager.isHyphenationEnabled(context)
+        switchHyphenation?.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isHyphenationEnabled(context)) {
+                SettingsManager.setHyphenationEnabled(context, isChecked)
+            }
+        }
 
         // 8. Color Scheme Circle Buttons Hookup
         val btnThemeLight = view.findViewById<FrameLayout>(R.id.btnThemeLight)
@@ -541,6 +595,118 @@ class SettingsBottomSheet : DialogFragment() {
 
 
 
+        // 11. TTS Settings (Voice, Speed, Pitch, Highlight Toggle & Color)
+        val spinnerTtsVoice = view.findViewById<Spinner>(R.id.spinnerTtsVoice)
+        val voiceNamesList = mutableListOf("")
+        val voiceLabelsList = mutableListOf("По умолчанию")
+        var isUpdatingVoiceSpinner = true
+        val voiceAdapter = SettingsSpinnerAdapter(context, voiceLabelsList).apply {
+            setDropDownViewResource(R.layout.spinner_dropdown_item)
+            spinnerRef = spinnerTtsVoice
+        }
+        spinnerTtsVoice?.adapter = voiceAdapter
+        spinnerTtsVoice?.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, itemView: View?, position: Int, id: Long) {
+                if (isUpdatingVoiceSpinner) return
+                val chosenName = voiceNamesList.getOrNull(position) ?: ""
+                if (chosenName != SettingsManager.getTtsVoiceName(context)) {
+                    SettingsManager.setTtsVoiceName(context, chosenName)
+                }
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        ReaderTtsManager.loadAvailableVoices(context) { voices: List<TtsVoiceOption> ->
+            if (!isAdded || this@SettingsBottomSheet.view == null) return@loadAvailableVoices
+            isUpdatingVoiceSpinner = true
+            voiceNamesList.clear()
+            voiceLabelsList.clear()
+            voiceNamesList.add("")
+            voiceLabelsList.add("По умолчанию")
+            voices.forEach { option ->
+                voiceNamesList.add(option.name)
+                voiceLabelsList.add(option.label)
+            }
+            voiceAdapter.notifyDataSetChanged()
+            val savedVoice = SettingsManager.getTtsVoiceName(context)
+            val savedIdx = voiceNamesList.indexOf(savedVoice).coerceAtLeast(0)
+            spinnerTtsVoice?.setSelection(savedIdx, false)
+            spinnerTtsVoice?.post { isUpdatingVoiceSpinner = false }
+                ?: run { isUpdatingVoiceSpinner = false }
+        }
+
+        val tvTtsSpeedValue = view.findViewById<TextView>(R.id.tvTtsSpeedValue)
+        val seekBarTtsSpeed = view.findViewById<SeekBar>(R.id.seekBarTtsSpeed)
+        val initialTtsSpeed = SettingsManager.getTtsSpeechRate(context)
+        tvTtsSpeedValue?.text = ReaderTtsManager.formatSpeedLabel(initialTtsSpeed)
+        seekBarTtsSpeed?.progress = kotlin.math.round((initialTtsSpeed - 0.75f) / 0.05f).toInt().coerceIn(0, 25)
+        var lastTtsSpeedProgress = seekBarTtsSpeed?.progress ?: 5
+        seekBarTtsSpeed?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val rate = (0.75f + progress * 0.05f).coerceIn(0.75f, 2.0f)
+                tvTtsSpeedValue?.text = ReaderTtsManager.formatSpeedLabel(rate)
+                if (fromUser) {
+                    SettingsManager.setTtsSpeechRate(context, rate)
+                    if (progress != lastTtsSpeedProgress) {
+                        seekBar?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        lastTtsSpeedProgress = progress
+                    }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        val tvTtsPitchValue = view.findViewById<TextView>(R.id.tvTtsPitchValue)
+        val seekBarTtsPitch = view.findViewById<SeekBar>(R.id.seekBarTtsPitch)
+        val initialTtsPitch = SettingsManager.getTtsPitch(context)
+        tvTtsPitchValue?.text = ReaderTtsManager.formatPitchLabel(initialTtsPitch)
+        seekBarTtsPitch?.progress = kotlin.math.round((initialTtsPitch - 0.7f) / 0.05f).toInt().coerceIn(0, 14)
+        var lastTtsPitchProgress = seekBarTtsPitch?.progress ?: 6
+        seekBarTtsPitch?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val pitch = (0.7f + progress * 0.05f).coerceIn(0.7f, 1.4f)
+                tvTtsPitchValue?.text = ReaderTtsManager.formatPitchLabel(pitch)
+                if (fromUser) {
+                    SettingsManager.setTtsPitch(context, pitch)
+                    if (progress != lastTtsPitchProgress) {
+                        seekBar?.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        lastTtsPitchProgress = progress
+                    }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        val switchTtsHighlight = view.findViewById<SwitchCompat>(R.id.switchTtsHighlight)
+        val layoutTtsHighlightColors = view.findViewById<LinearLayout>(R.id.layoutTtsHighlightColors)
+        val initialTtsHighlightEnabled = SettingsManager.isTtsHighlightEnabled(context)
+        switchTtsHighlight?.isChecked = initialTtsHighlightEnabled
+        layoutTtsHighlightColors?.visibility = if (initialTtsHighlightEnabled) View.VISIBLE else View.GONE
+        switchTtsHighlight?.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isTtsHighlightEnabled(context)) {
+                SettingsManager.setTtsHighlightEnabled(context, isChecked)
+                layoutTtsHighlightColors?.visibility = if (isChecked) View.VISIBLE else View.GONE
+            }
+        }
+
+        val ttsColorButtons = listOf(
+            "gold" to Triple(R.id.btnTtsColorGold, R.id.ringTtsColorGold, "#E5C07B"),
+            "blue" to Triple(R.id.btnTtsColorBlue, R.id.ringTtsColorBlue, "#64B5F6"),
+            "green" to Triple(R.id.btnTtsColorGreen, R.id.ringTtsColorGreen, "#81C784"),
+            "purple" to Triple(R.id.btnTtsColorPurple, R.id.ringTtsColorPurple, "#B388FF")
+        )
+        ttsColorButtons.forEach { (colorKey, triple) ->
+            view.findViewById<FrameLayout>(triple.first)?.setOnClickListener {
+                it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                if (SettingsManager.getTtsHighlightColor(context) != colorKey) {
+                    SettingsManager.setTtsHighlightColor(context, colorKey)
+                    applyThemeColors(SettingsManager.getReadingTheme(context), view)
+                }
+            }
+        }
+
         // Apply initial colors based on current theme
         applyThemeColors(currentTheme, view)
     }
@@ -597,6 +763,12 @@ class SettingsBottomSheet : DialogFragment() {
         rootView.findViewById<TextView>(R.id.tvExtraDimTitle)?.setTextColor(textPrimaryColor)
         rootView.findViewById<TextView>(R.id.tvExtraDimIntensityValue)?.setTextColor(textPrimaryColor)
         rootView.findViewById<TextView>(R.id.tvLineSpacingValue)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvSideMarginsValue)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvParagraphIndentValue)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvHyphenationTitle)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvTtsSpeedValue)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvTtsPitchValue)?.setTextColor(textPrimaryColor)
+        rootView.findViewById<TextView>(R.id.tvTtsHighlightTitle)?.setTextColor(textPrimaryColor)
 
         // 3. Secondary Labels and Descriptions
         rootView.findViewById<TextView>(R.id.tvColorSchemeLabel)?.setTextColor(textSecondaryColor)
@@ -610,6 +782,9 @@ class SettingsBottomSheet : DialogFragment() {
         rootView.findViewById<TextView>(R.id.tvExtraDimDesc)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvExtraDimIntensityLabel)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvLineSpacingLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvSideMarginsLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvParagraphIndentLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvHyphenationDesc)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvSleepTimerDesc)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvSleepTimerDurationLabel)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvShakeToExtendDesc)?.setTextColor(textSecondaryColor)
@@ -617,10 +792,17 @@ class SettingsBottomSheet : DialogFragment() {
         rootView.findViewById<TextView>(R.id.tvHapticFeedbackDesc)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvSilentModeDesc)?.setTextColor(textSecondaryColor)
         rootView.findViewById<TextView>(R.id.tvStatusBarDesc)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvTtsSectionLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvTtsVoiceLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvTtsSpeedLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvTtsPitchLabel)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvTtsHighlightDesc)?.setTextColor(textSecondaryColor)
+        rootView.findViewById<TextView>(R.id.tvTtsHighlightColorLabel)?.setTextColor(textSecondaryColor)
 
         // 4. Content Dividers
         rootView.findViewById<View>(R.id.dividerTop)?.setBackgroundColor(dividerColor)
         rootView.findViewById<View>(R.id.dividerMiddle)?.setBackgroundColor(dividerColor)
+        rootView.findViewById<View>(R.id.dividerTts)?.setBackgroundColor(dividerColor)
 
         // 5. Navigation/Close image button tinting
         val btnClose = rootView.findViewById<ImageButton>(R.id.btnClose)
@@ -642,6 +824,22 @@ class SettingsBottomSheet : DialogFragment() {
         seekBarSleepTimer?.thumbTintList = ColorStateList.valueOf(accentColor)
         seekBarLineSpacing?.progressTintList = ColorStateList.valueOf(accentColor)
         seekBarLineSpacing?.thumbTintList = ColorStateList.valueOf(accentColor)
+        rootView.findViewById<SeekBar>(R.id.seekBarSideMargins)?.apply {
+            progressTintList = ColorStateList.valueOf(accentColor)
+            thumbTintList = ColorStateList.valueOf(accentColor)
+        }
+        rootView.findViewById<SeekBar>(R.id.seekBarParagraphIndent)?.apply {
+            progressTintList = ColorStateList.valueOf(accentColor)
+            thumbTintList = ColorStateList.valueOf(accentColor)
+        }
+        rootView.findViewById<SeekBar>(R.id.seekBarTtsSpeed)?.apply {
+            progressTintList = ColorStateList.valueOf(accentColor)
+            thumbTintList = ColorStateList.valueOf(accentColor)
+        }
+        rootView.findViewById<SeekBar>(R.id.seekBarTtsPitch)?.apply {
+            progressTintList = ColorStateList.valueOf(accentColor)
+            thumbTintList = ColorStateList.valueOf(accentColor)
+        }
 
         // 7. SwitchCompat coloring (gold when ON, dark slate when OFF)
         val switchTrackStates = ColorStateList(
@@ -653,13 +851,15 @@ class SettingsBottomSheet : DialogFragment() {
             intArrayOf(Color.parseColor("#12141A"), Color.parseColor("#CBD2DF"))
         )
         listOf(
+            R.id.switchHyphenation,
             R.id.switchAutoBrightness,
             R.id.switchExtraDim,
             R.id.switchSleepTimer,
             R.id.switchShakeToExtend,
             R.id.switchHapticFeedback,
             R.id.switchStatusBar,
-            R.id.switchSilentMode
+            R.id.switchSilentMode,
+            R.id.switchTtsHighlight
         ).forEach { id ->
             rootView.findViewById<SwitchCompat>(id)?.apply {
                 trackTintList = switchTrackStates
@@ -693,7 +893,7 @@ class SettingsBottomSheet : DialogFragment() {
             setColor(itemBgColor)
             setStroke(2, dividerColor)
         }
-        listOf(R.id.spinnerFont, R.id.spinnerTheme, R.id.spinnerAnimation).forEach { id ->
+        listOf(R.id.spinnerFont, R.id.spinnerTheme, R.id.spinnerAnimation, R.id.spinnerAlignment, R.id.spinnerTtsVoice).forEach { id ->
             rootView.findViewById<Spinner>(id)?.apply {
                 backgroundTintList = null
                 androidx.core.view.ViewCompat.setBackgroundTintList(this, null)
@@ -701,7 +901,6 @@ class SettingsBottomSheet : DialogFragment() {
                 setPopupBackgroundDrawable(createSpinnerBg())
             }
         }
-        // rootView.findViewById<Spinner>(R.id.spinnerAlignment)?.background = spinnerBg
 
         // 9b. Update Spinner Adapters colors
         val fontAdapter = rootView.findViewById<Spinner>(R.id.spinnerFont)?.adapter as? SettingsSpinnerAdapter<*>
@@ -718,11 +917,39 @@ class SettingsBottomSheet : DialogFragment() {
         animAdapter?.textColor = textPrimaryColor
         animAdapter?.itemBgColor = itemBgColor
         animAdapter?.notifyDataSetChanged()
-        
-        // val alignAdapter = rootView.findViewById<Spinner>(R.id.spinnerAlignment)?.adapter as? SettingsSpinnerAdapter<*>
-        // alignAdapter?.textColor = textPrimaryColor
-        // alignAdapter?.itemBgColor = itemBgColor
-        // alignAdapter?.notifyDataSetChanged()
+
+        val alignAdapter = rootView.findViewById<Spinner>(R.id.spinnerAlignment)?.adapter as? SettingsSpinnerAdapter<*>
+        alignAdapter?.textColor = textPrimaryColor
+        alignAdapter?.itemBgColor = itemBgColor
+        alignAdapter?.notifyDataSetChanged()
+
+        val ttsVoiceAdapter = rootView.findViewById<Spinner>(R.id.spinnerTtsVoice)?.adapter as? SettingsSpinnerAdapter<*>
+        ttsVoiceAdapter?.textColor = textPrimaryColor
+        ttsVoiceAdapter?.itemBgColor = itemBgColor
+        ttsVoiceAdapter?.notifyDataSetChanged()
+
+        // 9c. TTS Highlight Color Swatches
+        val activeTtsColor = SettingsManager.getTtsHighlightColor(context)
+        val density = resources.displayMetrics.density
+        val swatchStrokePx = (1.2f * density).toInt().coerceAtLeast(1)
+        listOf(
+            Triple("gold", R.id.ringTtsColorGold to R.id.dotTtsColorGold, "#E5C07B"),
+            Triple("blue", R.id.ringTtsColorBlue to R.id.dotTtsColorBlue, "#64B5F6"),
+            Triple("green", R.id.ringTtsColorGreen to R.id.dotTtsColorGreen, "#81C784"),
+            Triple("purple", R.id.ringTtsColorPurple to R.id.dotTtsColorPurple, "#B388FF")
+        ).forEach { (key, viewIds, hex) ->
+            val colorInt = Color.parseColor(hex)
+            val isSelected = activeTtsColor == key
+            rootView.findViewById<View>(viewIds.first)?.apply {
+                visibility = if (isSelected) View.VISIBLE else View.INVISIBLE
+                backgroundTintList = ColorStateList.valueOf(colorInt)
+            }
+            rootView.findViewById<View>(viewIds.second)?.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(colorInt)
+                setStroke(swatchStrokePx, Color.parseColor("#55FFFFFF"))
+            }
+        }
 
 
         // 10. Programmatic background and text colors for quick font switching buttons

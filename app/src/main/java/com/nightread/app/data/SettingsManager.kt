@@ -48,6 +48,13 @@ object SettingsManager {
     const val KEY_KARADAV_AUTO_SYNC = "karadav_auto_sync"
     const val KEY_KARADAV_AUTO_SYNC_INTERVAL_DAYS = "karadav_auto_sync_interval_days"
     const val KEY_KARADAV_AUTO_SYNC_START_TIME = "karadav_auto_sync_start_time"
+    const val KEY_TTS_SPEECH_RATE = "tts_speech_rate"
+    const val KEY_TTS_PITCH = "tts_pitch"
+    const val KEY_TTS_VOICE_NAME = "tts_voice_name"
+    const val KEY_TTS_HIGHLIGHT_ENABLED = "tts_highlight_enabled"
+    const val KEY_TTS_HIGHLIGHT_COLOR = "tts_highlight_color"
+    const val KEY_TEXT_ALIGNMENT = "saved_font_alignment"
+    const val KEY_SIDE_MARGINS_DP = "side_margins_dp"
 
     const val SORT_TITLE_ASC = "TITLE_ASC"
     const val SORT_TITLE_DESC = "TITLE_DESC"
@@ -60,6 +67,9 @@ object SettingsManager {
 
     private val _settingsChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val settingsChanged: SharedFlow<Unit> = _settingsChanged.asSharedFlow()
+
+    private val _ttsSettingsChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val ttsSettingsChanged: SharedFlow<Unit> = _ttsSettingsChanged.asSharedFlow()
     
     private var prefs: SharedPreferences? = null
     
@@ -96,6 +106,13 @@ object SettingsManager {
     private var cachedParagraphIndent: Int? = null
     private var cachedSilentModeEnabled: Boolean? = null
     private var cachedStatusBarEnabled: Boolean? = null
+    private var cachedTtsSpeechRate: Float? = null
+    private var cachedTtsPitch: Float? = null
+    private var cachedTtsVoiceName: String? = null
+    private var cachedTtsHighlightEnabled: Boolean? = null
+    private var cachedTtsHighlightColor: String? = null
+    private var cachedTextAlignment: String? = null
+    private var cachedSideMarginsDp: Int? = null
 
     private fun getPrefs(context: Context): SharedPreferences {
         if (prefs == null) {
@@ -107,6 +124,10 @@ object SettingsManager {
 
     fun notifyChanged() {
         _settingsChanged.tryEmit(Unit)
+    }
+
+    fun notifyTtsChanged() {
+        _ttsSettingsChanged.tryEmit(Unit)
     }
 
     fun isAppAutoThemeEnabled(context: Context): Boolean {
@@ -687,6 +708,118 @@ object SettingsManager {
 
     fun setSortOption(context: Context, option: String) {
         getPrefs(context).edit().putString(KEY_SORT_OPTION, option).apply()
+        notifyChanged()
+    }
+
+    fun getTtsSpeechRate(context: Context): Float {
+        if (cachedTtsSpeechRate == null) {
+            cachedTtsSpeechRate = getPrefs(context).getFloat(KEY_TTS_SPEECH_RATE, 1.0f).coerceIn(0.75f, 2.0f)
+        }
+        return cachedTtsSpeechRate!!
+    }
+
+    fun setTtsSpeechRate(context: Context, rate: Float) {
+        val clamped = rate.coerceIn(0.75f, 2.0f)
+        val current = cachedTtsSpeechRate
+        if (current != null && kotlin.math.abs(current - clamped) < 0.005f) return
+        cachedTtsSpeechRate = clamped
+        getPrefs(context).edit().putFloat(KEY_TTS_SPEECH_RATE, clamped).apply()
+        notifyTtsChanged()
+    }
+
+    fun getTtsPitch(context: Context): Float {
+        if (cachedTtsPitch == null) {
+            cachedTtsPitch = getPrefs(context).getFloat(KEY_TTS_PITCH, 1.0f).coerceIn(0.7f, 1.4f)
+        }
+        return cachedTtsPitch!!
+    }
+
+    fun setTtsPitch(context: Context, pitch: Float) {
+        val clamped = pitch.coerceIn(0.7f, 1.4f)
+        val current = cachedTtsPitch
+        if (current != null && kotlin.math.abs(current - clamped) < 0.005f) return
+        cachedTtsPitch = clamped
+        getPrefs(context).edit().putFloat(KEY_TTS_PITCH, clamped).apply()
+        notifyTtsChanged()
+    }
+
+    fun getTtsVoiceName(context: Context): String {
+        if (cachedTtsVoiceName == null) {
+            cachedTtsVoiceName = getPrefs(context).getString(KEY_TTS_VOICE_NAME, "") ?: ""
+        }
+        return cachedTtsVoiceName!!
+    }
+
+    fun setTtsVoiceName(context: Context, voiceName: String) {
+        val normalized = voiceName.trim()
+        if (cachedTtsVoiceName == normalized) return
+        cachedTtsVoiceName = normalized
+        getPrefs(context).edit().putString(KEY_TTS_VOICE_NAME, normalized).apply()
+        notifyTtsChanged()
+    }
+
+    fun isTtsHighlightEnabled(context: Context): Boolean {
+        if (cachedTtsHighlightEnabled == null) {
+            cachedTtsHighlightEnabled = getPrefs(context).getBoolean(KEY_TTS_HIGHLIGHT_ENABLED, true)
+        }
+        return cachedTtsHighlightEnabled!!
+    }
+
+    fun setTtsHighlightEnabled(context: Context, enabled: Boolean) {
+        if (cachedTtsHighlightEnabled == enabled) return
+        cachedTtsHighlightEnabled = enabled
+        getPrefs(context).edit().putBoolean(KEY_TTS_HIGHLIGHT_ENABLED, enabled).apply()
+        notifyTtsChanged()
+    }
+
+    fun getTtsHighlightColor(context: Context): String {
+        if (cachedTtsHighlightColor == null) {
+            cachedTtsHighlightColor = getPrefs(context).getString(KEY_TTS_HIGHLIGHT_COLOR, "gold") ?: "gold"
+        }
+        return cachedTtsHighlightColor!!
+    }
+
+    fun setTtsHighlightColor(context: Context, colorKey: String) {
+        val valid = when (colorKey) {
+            "blue", "green", "purple" -> colorKey
+            else -> "gold"
+        }
+        if (cachedTtsHighlightColor == valid) return
+        cachedTtsHighlightColor = valid
+        getPrefs(context).edit().putString(KEY_TTS_HIGHLIGHT_COLOR, valid).apply()
+        notifyTtsChanged()
+    }
+
+    fun getTextAlignment(context: Context): String {
+        if (cachedTextAlignment == null) {
+            cachedTextAlignment = getPrefs(context).getString(KEY_TEXT_ALIGNMENT, "justify") ?: "justify"
+        }
+        return cachedTextAlignment!!
+    }
+
+    fun setTextAlignment(context: Context, alignment: String) {
+        val valid = when (alignment) {
+            "left", "center", "right" -> alignment
+            else -> "justify"
+        }
+        if (cachedTextAlignment == valid) return
+        cachedTextAlignment = valid
+        getPrefs(context).edit().putString(KEY_TEXT_ALIGNMENT, valid).apply()
+        notifyChanged()
+    }
+
+    fun getSideMarginsDp(context: Context): Int {
+        if (cachedSideMarginsDp == null) {
+            cachedSideMarginsDp = getPrefs(context).getInt(KEY_SIDE_MARGINS_DP, 12).coerceIn(4, 40)
+        }
+        return cachedSideMarginsDp!!
+    }
+
+    fun setSideMarginsDp(context: Context, marginsDp: Int) {
+        val clamped = marginsDp.coerceIn(4, 40)
+        if (cachedSideMarginsDp == clamped) return
+        cachedSideMarginsDp = clamped
+        getPrefs(context).edit().putInt(KEY_SIDE_MARGINS_DP, clamped).apply()
         notifyChanged()
     }
 

@@ -30,6 +30,8 @@
     <string name="bedtime_mode_activated">Режим сна активирован! Приятного чтения 🌙</string>
     
     <!-- Stats & Achievements strings -->
+    <string name="stats_title">Статистика и достижения</string>
+    <string name="stats_achievements_title">Ночные достижения</string>
     <string name="stats_rank_title">Ваш ночной ранг</string>
     <string name="stats_points">Очков опыта: %1$d</string>
     <string name="stats_next_rank">До следующего ранга: %1$d XP</string>
@@ -53,6 +55,7 @@
     <string name="drawer_new_books">Новые книги</string>
     <string name="drawer_want_to_read">Хочу прочитать</string>
     <string name="drawer_sync">Синхронизация</string>
+    <string name="drawer_stats_achievements">Статистика и достижения</string>
     <string name="drawer_settings">Настройки</string>
 
     <!-- Sync Service Strings -->
@@ -123,6 +126,14 @@
     <string name="settings_toast_background_error">Ошибка сохранения фона</string>
     <string name="settings_app_version">Версия: %1$s</string>
 
+    <!-- Reading Stats Screen -->
+    <string name="drawer_stats">Статистика</string>
+    <string name="stats_overview_title">Прогресс библиотеки</string>
+    <string name="stats_goal_title">Дневная цель и серия</string>
+    <string name="stats_week_title">Активность за 7 дней</string>
+    <string name="stats_authors_title">Топ авторов (прочитано / всего)</string>
+    <string name="stats_series_title">Топ серий (прочитано / всего)</string>
+
     <!-- Sync Screen -->
     <string name="sync_yandex_disk">Яндекс Диск</string>
     <string name="sync_karadav_title">KaraDAV (Домашний ПК)</string>
@@ -132,6 +143,12 @@
     <string name="sync_progress_only_desc">Синхронизировать позицию чтения и заметки без загрузки и выгрузки файлов книг (рекомендуется по умолчанию)</string>
     <string name="sync_auto_push_title">Автоотправка прогресса</string>
     <string name="sync_auto_push_desc">Тихая отправка позиции чтения при сворачивании приложения или закрытии книги (только при наличии сети)</string>
+    <string name="sync_auto_status_idle">Готово к фоновой отправке</string>
+    <string name="sync_auto_status_pending">В очереди (ожидает сеть)</string>
+    <string name="sync_auto_status_syncing">Тихая отправка прогресса...</string>
+    <string name="sync_auto_status_success">Отправлено в %1$s</string>
+    <string name="sync_auto_status_deferred">Отложено до следующей попытки</string>
+    <string name="sync_auto_status_disabled">Автоотправка выключена</string>
     <string name="sync_status_label">Статус:</string>
     <string name="sync_status_connected">Подключено</string>
     <string name="sync_status_not_authorized">Не авторизован</string>
@@ -218,6 +235,7 @@
 
     <!-- Item Achievement -->
     <string name="achievement_default_title">Название</string>
+    <string name="achievement_default_desc">Описание достижения...</string>
     <string name="achievement_unlocked">Получено 🌟</string>
     <string name="settings_download_dict">Скачать словарь</string>
     <string name="settings_update_dict">Обновить словарь</string>

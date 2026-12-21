@@ -235,9 +235,15 @@ fun ReaderComposeScreen(
     val layoutDirection = LocalLayoutDirection.current
 
     var settingsVersion by remember { mutableStateOf(0) }
+    var ttsSettingsVersion by remember { mutableStateOf(0) }
     LaunchedEffect(Unit) {
         SettingsManager.settingsChanged.collect {
             settingsVersion++
+        }
+    }
+    LaunchedEffect(Unit) {
+        SettingsManager.ttsSettingsChanged.collect {
+            ttsSettingsVersion++
         }
     }
 
@@ -254,11 +260,16 @@ fun ReaderComposeScreen(
     val isStatusBarEnabled = remember(settingsVersion, context) { SettingsManager.isStatusBarEnabled(context) }
     var activeFootnoteText by remember { mutableStateOf<String?>(null) }
     val isHyphenationEnabled = remember(settingsVersion, context) { SettingsManager.isHyphenationEnabled(context) }
+    val textAlignment = remember(settingsVersion, context) { SettingsManager.getTextAlignment(context) }
+    val sideMarginsDp = remember(settingsVersion, context) { SettingsManager.getSideMarginsDp(context) }
+    val paragraphIndentDp = remember(settingsVersion, context) { SettingsManager.getParagraphIndent(context) }
     val isSleepTimerEnabled = remember(settingsVersion, context) { SettingsManager.isSleepTimerEnabled(context) }
     val sleepTimerDuration = remember(settingsVersion, context) { SettingsManager.getSleepTimerDuration(context) }
     val isShakeToExtendEnabled = remember(settingsVersion, context) { SettingsManager.isShakeToExtendEnabled(context) }
     val pageAnimation = remember(settingsVersion, context) { SettingsManager.getPageAnimation(context) }
     val isDistractionFreeSaved = remember(settingsVersion, context) { SettingsManager.isDistractionFreeEnabled(context) }
+    val isTtsHighlightEnabled = remember(ttsSettingsVersion, context) { SettingsManager.isTtsHighlightEnabled(context) }
+    val ttsHighlightColor = remember(ttsSettingsVersion, context) { SettingsManager.getTtsHighlightColor(context) }
     var sleepTimerRemaining by remember { mutableLongStateOf(0L) }
 
     var isDistractionFreeMode by remember { mutableStateOf(isDistractionFreeSaved) }
@@ -289,13 +300,19 @@ fun ReaderComposeScreen(
 
     val ttsManager = remember(context) {
         ReaderTtsManager(context) { newOffset ->
-            pendingTargetOffset = newOffset
+            if (newOffset >= 0) {
+                (context as? BookReaderActivity)?.currentCharOffset = newOffset
+            }
         }
     }
     val ttsState by ttsManager.state.collectAsState()
 
     LaunchedEffect(mainText) {
         ttsManager.prepareBook(mainText)
+    }
+
+    LaunchedEffect(ttsSettingsVersion, ttsManager) {
+        ttsManager.syncSettingsFromPrefs()
     }
 
     DisposableEffect(ttsManager) {
@@ -520,6 +537,52 @@ fun ReaderComposeScreen(
             view.isSoundEffectsEnabled = !isSilentModeEnabled
             webViewRef?.isSoundEffectsEnabled = !isSilentModeEnabled
         } catch (_: Exception) {
+        }
+    }
+
+    LaunchedEffect(webViewRef, isProgressLoaded, ttsHighlightColor, readingThemeStr) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!isProgressLoaded) return@LaunchedEffect
+        val isDarkNow = SettingsManager.isNightTheme(readingThemeStr.lowercase())
+        val (bgRgba, outlineRgba) = com.nightread.app.ui.customlayout.ReaderWebViewPaginator
+            .resolveTtsHighlightColors(ttsHighlightColor, isDarkNow)
+        val escapedBg = org.json.JSONObject.quote(bgRgba)
+        val escapedOutline = org.json.JSONObject.quote(outlineRgba)
+        wv.evaluateJavascript(
+            "window.setTtsHighlightStyle && window.setTtsHighlightStyle($escapedBg, $escapedOutline);",
+            null
+        )
+    }
+
+    LaunchedEffect(
+        webViewRef,
+        isProgressLoaded,
+        isTtsHighlightEnabled,
+        ttsState.isActive,
+        ttsState.currentSegmentIndex,
+        ttsState.currentCharOffset,
+        ttsState.currentSnippet
+    ) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!isProgressLoaded) return@LaunchedEffect
+        if (ttsState.isActive && isTtsHighlightEnabled && ttsState.currentSnippet.isNotBlank()) {
+            val escapedSnippet = org.json.JSONObject.quote(ttsState.currentSnippet)
+            val targetOffset = ttsState.currentCharOffset
+            wv.evaluateJavascript(
+                "window.highlightTtsSegment ? window.highlightTtsSegment($escapedSnippet, $targetOffset) : false;"
+            ) { result ->
+                if (result == "false" || result == "null") {
+                    pendingTargetOffset = targetOffset
+                }
+            }
+        } else {
+            wv.evaluateJavascript("window.clearTtsHighlight && window.clearTtsHighlight();", null)
+        }
+    }
+
+    DisposableEffect(webViewRef) {
+        onDispose {
+            webViewRef?.evaluateJavascript("window.clearTtsHighlight && window.clearTtsHighlight();", null)
         }
     }
 
@@ -934,8 +997,8 @@ fun ReaderComposeScreen(
 
                             val cutoutLeftDp = cutoutInsets.calculateLeftPadding(layoutDirection).value.toInt()
                             val cutoutRightDp = cutoutInsets.calculateRightPadding(layoutDirection).value.toInt()
-                            val leftPaddingDpVal = maxOf(10, cutoutLeftDp + 6)
-                            val rightPaddingDpVal = maxOf(10, cutoutRightDp + 6)
+                            val leftPaddingDpVal = maxOf(sideMarginsDp, cutoutLeftDp + 6)
+                            val rightPaddingDpVal = maxOf(sideMarginsDp, cutoutRightDp + 6)
 
                             val currentTargetOffsetForHtml = savedTextOffset
 
@@ -954,7 +1017,9 @@ fun ReaderComposeScreen(
                                 textColorHex,
                                 bgColorHex,
                                 pageAnimation,
-                                isHyphenationEnabled
+                                isHyphenationEnabled,
+                                textAlignment,
+                                paragraphIndentDp
                             ) {
                                 com.nightread.app.ui.customlayout.ReaderWebViewEngine.prepareHtmlForBook(
                                     context = context,
@@ -974,7 +1039,9 @@ fun ReaderComposeScreen(
                                     leftPaddingDp = leftPaddingDpVal,
                                     rightPaddingDp = rightPaddingDpVal,
                                     isHyphenationEnabled = isHyphenationEnabled,
-                                    initialTargetOffset = currentTargetOffsetForHtml
+                                    initialTargetOffset = currentTargetOffsetForHtml,
+                                    textAlignment = textAlignment,
+                                    paragraphIndentDp = paragraphIndentDp
                                 )
                             }
 
@@ -994,6 +1061,8 @@ fun ReaderComposeScreen(
                                     textColorHex = textColorHex,
                                     bgColorHex = bgColorHex,
                                     isHyphenationEnabled = isHyphenationEnabled,
+                                    textAlignment = textAlignment,
+                                    paragraphIndentDp = paragraphIndentDp,
                                     pageAnimation = pageAnimation,
                                     topPaddingDp = topPaddingDpVal,
                                     bottomPaddingDp = bottomPaddingDpVal,

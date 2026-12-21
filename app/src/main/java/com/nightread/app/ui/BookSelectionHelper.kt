@@ -16,7 +16,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.widget.ImageViewCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.nightread.app.MainActivity
 import com.nightread.app.R
 import com.nightread.app.data.BookDeletionManager
@@ -178,34 +177,20 @@ class BookSelectionHelper(
 
     private fun showBatchDeleteDialog(selectedBooks: List<BookEntity>) {
         val density = context.resources.displayMetrics.density
-        val padH = (20 * density).toInt()
-        val padV = (8 * density).toInt()
-        val textPrimary = ContextCompat.getColor(context, R.color.text_primary)
-        val textSecondary = ContextCompat.getColor(context, R.color.text_secondary)
 
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(padH, padV, padH, 0)
         }
-
-        val tvMessage = TextView(context).apply {
-            text = "Книги будут удалены из библиотеки вместе с прогрессом чтения и обложками."
-            setTextColor(textSecondary)
-            textSize = 14f
-        }
-        container.addView(tvMessage)
 
         val cbDeleteDevice = CheckBox(context).apply {
             text = "Также удалить файлы с устройства"
             isChecked = false
-            setTextColor(textPrimary)
-            setPadding(0, (12 * density).toInt(), 0, 0)
-        }
+        }.also { GlassDialogHelper.styleCheckBox(it) }
         container.addView(cbDeleteDevice)
 
         val tvPermissionHint = TextView(context).apply {
             text = "Нет полного доступа ко всем файлам: для общих папок может потребоваться разрешение в настройках."
-            setTextColor(Color.parseColor("#FFF59E0B"))
+            setTextColor(GlassDialogHelper.WARNING)
             textSize = 12f
             visibility = View.GONE
             setPadding(0, (6 * density).toInt(), 0, 0)
@@ -217,11 +202,17 @@ class BookSelectionHelper(
             tvPermissionHint.visibility = if (isChecked && !hasPermission) View.VISIBLE else View.GONE
         }
 
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle("Удалить выбранные книги (${selectedBooks.size})?")
-            .setView(container)
-            .setNegativeButton("Отмена", null)
-            .setPositiveButton("Удалить") { _, _ ->
+        GlassDialogHelper.showDialog(
+            context = context,
+            title = "Удалить выбранные книги (${selectedBooks.size})?",
+            message = "Книги будут удалены из библиотеки вместе с прогрессом чтения и обложками.",
+            iconRes = R.drawable.ic_action_delete,
+            iconTint = GlassDialogHelper.DANGER,
+            contentView = container,
+            wrapContentInCard = true,
+            positiveText = "Удалить",
+            positiveDestructive = true,
+            onPositive = {
                 val deleteFromDevice = cbDeleteDevice.isChecked
                 lifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
@@ -247,10 +238,8 @@ class BookSelectionHelper(
                     }
                     CustomToast.show(context, msg)
                 }
-            }
-            .create()
-
-        dialog.applyStarryBackground()
-        dialog.show()
+            },
+            negativeText = "Отмена"
+        )
     }
 }

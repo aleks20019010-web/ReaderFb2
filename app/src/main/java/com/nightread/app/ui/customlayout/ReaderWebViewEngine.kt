@@ -24,9 +24,11 @@ object ReaderWebViewEngine {
         leftPaddingDp: Int = 8,
         rightPaddingDp: Int = 8,
         isHyphenationEnabled: Boolean = true,
-        initialTargetOffset: Int = 0
+        initialTargetOffset: Int = 0,
+        textAlignment: String = "justify",
+        paragraphIndentDp: Int = 12
     ): String {
-        Log.d(TAG, "Preparing HTML for book: id=$bookId, length=${mainText.length}, viewport=${viewportWidth}x$viewportHeight, anim=$pageAnimation, hyphens=$isHyphenationEnabled, targetOffset=$initialTargetOffset")
+        Log.d(TAG, "Preparing HTML for book: id=$bookId, length=${mainText.length}, viewport=${viewportWidth}x$viewportHeight, anim=$pageAnimation, hyphens=$isHyphenationEnabled, align=$textAlignment, indent=$paragraphIndentDp, targetOffset=$initialTargetOffset")
         return ReaderWebViewPaginator.sanitizeAndWrapHtml(
             rawText = mainText,
             fontFamily = fontFamily,
@@ -43,7 +45,9 @@ object ReaderWebViewEngine {
             leftPaddingDp = leftPaddingDp,
             rightPaddingDp = rightPaddingDp,
             isHyphenationEnabled = isHyphenationEnabled,
-            initialTargetOffset = initialTargetOffset
+            initialTargetOffset = initialTargetOffset,
+            textAlignment = textAlignment,
+            paragraphIndentDp = paragraphIndentDp
         )
     }
 }

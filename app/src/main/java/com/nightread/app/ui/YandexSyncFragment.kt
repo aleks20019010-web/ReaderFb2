@@ -32,13 +32,13 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.nightread.app.MainActivity
 import com.nightread.app.R
 import com.nightread.app.data.CloudProgressSyncHelper
 import com.nightread.app.data.KaraDavConfig
 import com.nightread.app.data.KaraDavManager
 import com.nightread.app.data.KaraDavSyncBackend
+import com.nightread.app.data.SettingsManager
 import com.nightread.app.data.SyncBackendFactory
 import com.nightread.app.data.SyncCancellationManager
 import com.nightread.app.data.SyncErrorHandler
@@ -101,6 +101,8 @@ class YandexSyncFragment : Fragment() {
     private lateinit var btnSelectFolder: Button
     private lateinit var switchProgressAndNotesOnly: SwitchCompat
     private lateinit var switchAutoProgressPush: SwitchCompat
+    private lateinit var viewAutoSyncDot: View
+    private lateinit var txtAutoSyncStatus: TextView
     private lateinit var btnSyncNow: Button
     private lateinit var btnSyncBoth: Button
 
@@ -205,6 +207,8 @@ class YandexSyncFragment : Fragment() {
         txtSyncParamsDesc = view.findViewById(R.id.txtSyncParamsDesc)
         switchProgressAndNotesOnly = view.findViewById(R.id.switchProgressAndNotesOnly)
         switchAutoProgressPush = view.findViewById(R.id.switchAutoProgressPush)
+        viewAutoSyncDot = view.findViewById(R.id.viewAutoSyncDot)
+        txtAutoSyncStatus = view.findViewById(R.id.txtAutoSyncStatus)
         btnSyncNow = view.findViewById(R.id.btnSyncNow)
         btnSyncBoth = view.findViewById(R.id.btnSyncBoth)
         txtSyncFolder = view.findViewById(R.id.txtSyncFolder)
@@ -247,6 +251,7 @@ class YandexSyncFragment : Fragment() {
         }
 
         switchAutoProgressPush.isChecked = SyncSettingsManager.isAutoProgressPushEnabled(requireContext())
+        updateAutoSyncStatusUi(SyncSettingsManager.getAutoSyncStatusEvent(requireContext()))
         switchAutoProgressPush.setOnCheckedChangeListener { _, isChecked ->
             SyncSettingsManager.setAutoProgressPushEnabled(requireContext(), isChecked)
         }
@@ -330,13 +335,19 @@ class YandexSyncFragment : Fragment() {
     private fun isAnySyncWorkerActive(workManager: androidx.work.WorkManager): Boolean {
         val manualInfos = workManager.getWorkInfosForUniqueWork("YandexSyncUniqueWork").get()
         val yandexAutoInfos = workManager.getWorkInfosForUniqueWork("YandexAutoSyncWork").get()
+        val yandexImmInfos = workManager.getWorkInfosForUniqueWork("YandexAutoSyncImmediateWork").get()
         val karaDavAutoInfos = workManager.getWorkInfosForUniqueWork("KaraDavAutoSyncWork").get()
+        val karaDavImmInfos = workManager.getWorkInfosForUniqueWork("KaraDavAutoSyncImmediateWork").get()
         return manualInfos.any {
             it.state == androidx.work.WorkInfo.State.RUNNING ||
                 it.state == androidx.work.WorkInfo.State.ENQUEUED
         } || yandexAutoInfos.any {
             it.state == androidx.work.WorkInfo.State.RUNNING
+        } || yandexImmInfos.any {
+            it.state == androidx.work.WorkInfo.State.RUNNING
         } || karaDavAutoInfos.any {
+            it.state == androidx.work.WorkInfo.State.RUNNING
+        } || karaDavImmInfos.any {
             it.state == androidx.work.WorkInfo.State.RUNNING
         }
     }
@@ -606,40 +617,35 @@ class YandexSyncFragment : Fragment() {
         val ctx = context ?: return
         val current = KaraDavManager.getConfig(ctx)
         val density = resources.displayMetrics.density
-        val pad = (16 * density).toInt()
         val smallGap = (10 * density).toInt()
 
-        val textPrimary = ContextCompat.getColor(ctx, R.color.text_primary)
-        val textSecondary = ContextCompat.getColor(ctx, R.color.text_secondary)
-        val goldColor = Color.parseColor("#E5C07B")
+        val textSecondary = GlassDialogHelper.TEXT_SECONDARY
+        val goldColor = GlassDialogHelper.GOLD
 
         val container = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, pad / 2)
         }
 
-        fun addFieldLabel(label: String): TextView {
+        fun addFieldLabel(label: String, topMargin: Int = smallGap): TextView {
             return TextView(ctx).apply {
                 text = label
                 textSize = 12f
                 setTextColor(textSecondary)
-                setPadding(0, smallGap, 0, (4 * density).toInt())
+                setPadding(0, topMargin, 0, (4 * density).toInt())
             }.also { container.addView(it) }
         }
 
         fun makeInput(initialValue: String, hintText: String, inputTypeFlags: Int = InputType.TYPE_CLASS_TEXT): EditText {
-            return EditText(ctx).apply {
-                setText(initialValue)
-                hint = hintText
-                inputType = inputTypeFlags
-                setTextColor(textPrimary)
-                setHintTextColor(textSecondary)
-                textSize = 15f
-                setSingleLine(true)
-            }.also { container.addView(it) }
+            return GlassDialogHelper.makeInput(
+                context = ctx,
+                initialText = initialValue,
+                hint = hintText,
+                inputTypeFlags = inputTypeFlags,
+                singleLine = true
+            ).also { container.addView(it) }
         }
 
-        addFieldLabel("Адрес сервера KaraDAV (URL)")
+        addFieldLabel("Адрес сервера KaraDAV (URL)", topMargin = 0)
         val etUrl = makeInput(
             initialValue = current.serverUrl,
             hintText = "http://192.168.1.100:8080",
@@ -649,6 +655,7 @@ class YandexSyncFragment : Fragment() {
             text = "Укажите IP и порт ПК в домашней сети Wi-Fi/LAN"
             textSize = 11f
             setTextColor(textSecondary)
+            setPadding(0, (4 * density).toInt(), 0, 0)
         }.also { container.addView(it) }
 
         addFieldLabel("Папка на сервере")
@@ -673,28 +680,37 @@ class YandexSyncFragment : Fragment() {
         val cbInsecureSsl = CheckBox(ctx).apply {
             text = "Разрешить самоподписанный HTTPS (SSL)"
             isChecked = current.allowInsecureSsl
-            setTextColor(textPrimary)
-            buttonTintList = ColorStateList.valueOf(goldColor)
             setPadding(0, smallGap, 0, 0)
-        }
+        }.also { GlassDialogHelper.styleCheckBox(it) }
         container.addView(cbInsecureSsl)
 
         val txtTestResult = TextView(ctx).apply {
             textSize = 13f
             visibility = View.GONE
-            setPadding(0, smallGap, 0, smallGap / 2)
+            setPadding(0, smallGap, 0, (4 * density).toInt())
         }
         container.addView(txtTestResult)
 
-        val btnTest = Button(ctx).apply {
+        val btnTest = MaterialButton(
+            ctx,
+            null,
+            com.google.android.material.R.attr.borderlessButtonStyle
+        ).apply {
             text = getString(R.string.sync_karadav_btn_test)
+            isAllCaps = false
             setTextColor(goldColor)
-            setBackgroundColor(Color.TRANSPARENT)
+            backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
         }
         container.addView(btnTest)
 
         val scrollView = NestedScrollView(ctx).apply {
             addView(container)
+        }
+        scrollView.post {
+            val maxH = (ctx.resources.displayMetrics.heightPixels * 0.56f).toInt()
+            if (scrollView.height > maxH) {
+                scrollView.layoutParams = scrollView.layoutParams.apply { height = maxH }
+            }
         }
 
         fun collectConfig(): KaraDavConfig {
@@ -719,39 +735,44 @@ class YandexSyncFragment : Fragment() {
                 btnTest.isEnabled = true
                 txtTestResult.text = res.message
                 txtTestResult.setTextColor(
-                    if (res.success) Color.parseColor("#81C784") else Color.parseColor("#EF5350")
+                    if (res.success) GlassDialogHelper.SUCCESS else GlassDialogHelper.DANGER
                 )
             }
         }
 
         activeDialog?.dismiss()
-        val dialog = MaterialAlertDialogBuilder(ctx)
-            .setTitle("Настройка KaraDAV (WebDAV)")
-            .setView(scrollView)
-            .setPositiveButton("Сохранить", null)
-            .setNegativeButton("Отмена", null)
-            .create()
-
-        dialog.setOnShowListener {
-            val saveBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-            saveBtn.setOnClickListener {
+        val dialog = GlassDialogHelper.showDialog(
+            context = ctx,
+            title = "Настройка KaraDAV (WebDAV)",
+            iconRes = R.drawable.ic_cloud_sync,
+            contentView = scrollView,
+            wrapContentInCard = true,
+            positiveText = "Сохранить",
+            positiveAutoDismiss = false,
+            onPositive = { dlg ->
                 val cfg = collectConfig()
                 val normalizedUrl = KaraDavManager.normalizeServerUrl(cfg.serverUrl)
                 if (normalizedUrl.isBlank()) {
                     txtTestResult.visibility = View.VISIBLE
-                    txtTestResult.setTextColor(Color.parseColor("#EF5350"))
+                    txtTestResult.setTextColor(GlassDialogHelper.DANGER)
                     txtTestResult.text = "Введите адрес сервера KaraDAV"
-                    return@setOnClickListener
+                    return@showDialog
                 }
                 KaraDavManager.saveConfig(ctx, cfg)
+                if (SettingsManager.isKaraDavAutoSyncEnabled(ctx)) {
+                    com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
+                        context = ctx,
+                        forceReplace = true,
+                        targetProvider = SyncProvider.KARADAV,
+                        resetFromUserChange = false
+                    )
+                }
                 CustomToast.show(ctx, "Настройки KaraDAV сохранены")
-                dialog.dismiss()
+                dlg.dismiss()
                 updateUi()
-            }
-        }
-
-        dialog.applyStarryBackground()
-        dialog.show()
+            },
+            negativeText = "Отмена"
+        )
         activeDialog = dialog
     }
 
@@ -932,9 +953,13 @@ class YandexSyncFragment : Fragment() {
 
         val wm = androidx.work.WorkManager.getInstance(ctx)
         wm.cancelUniqueWork("YandexSyncUniqueWork")
-        wm.cancelUniqueWork("YandexAutoSyncWork")
-        wm.cancelUniqueWork("KaraDavAutoSyncWork")
+        wm.cancelUniqueWork("YandexAutoSyncImmediateWork")
+        wm.cancelUniqueWork("KaraDavAutoSyncImmediateWork")
         wm.cancelAllWorkByTag("YandexSyncWork")
+        // Re-ensure future scheduled auto-sync jobs remain armed
+        if (SettingsManager.isAnyAutoSyncEnabled(ctx)) {
+            com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(ctx, forceReplace = false)
+        }
         CustomToast.show(ctx, "Запрос на отмену отправлен")
 
         // Detached IO scope so cleanup completes even if user navigates away immediately
@@ -966,7 +991,52 @@ class YandexSyncFragment : Fragment() {
         }
     }
 
+    private fun updateAutoSyncStatusUi(event: com.nightread.app.data.AutoSyncStatusEvent) {
+        if (!isAdded || !::txtAutoSyncStatus.isInitialized || !::viewAutoSyncDot.isInitialized) return
+        val dotColor: Int
+        val label: String
+        when (event.status) {
+            com.nightread.app.data.AutoSyncStatus.SYNCING -> {
+                dotColor = GlassDialogHelper.GOLD
+                label = getString(R.string.sync_auto_status_syncing)
+            }
+            com.nightread.app.data.AutoSyncStatus.PENDING -> {
+                dotColor = GlassDialogHelper.GOLD
+                label = getString(R.string.sync_auto_status_pending)
+            }
+            com.nightread.app.data.AutoSyncStatus.SUCCESS -> {
+                dotColor = GlassDialogHelper.SUCCESS
+                val fmt = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                val timeStr = if (event.timestampMs > 0L) fmt.format(java.util.Date(event.timestampMs)) else "--:--"
+                label = getString(R.string.sync_auto_status_success, timeStr)
+            }
+            com.nightread.app.data.AutoSyncStatus.DEFERRED -> {
+                dotColor = GlassDialogHelper.WARNING
+                label = getString(R.string.sync_auto_status_deferred)
+            }
+            com.nightread.app.data.AutoSyncStatus.DISABLED -> {
+                dotColor = Color.parseColor("#667085")
+                label = getString(R.string.sync_auto_status_disabled)
+            }
+            com.nightread.app.data.AutoSyncStatus.IDLE -> {
+                dotColor = Color.parseColor("#667085")
+                label = getString(R.string.sync_auto_status_idle)
+            }
+        }
+        viewAutoSyncDot.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(dotColor)
+        }
+        txtAutoSyncStatus.text = label
+    }
+
     private fun observeSyncState() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            SyncSettingsManager.autoSyncStatusFlow.collectLatest { event ->
+                if (!isAdded) return@collectLatest
+                updateAutoSyncStatusUi(event)
+            }
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             YandexSyncState.state.collectLatest { state ->
                 if (!isAdded) return@collectLatest
@@ -1094,24 +1164,28 @@ class YandexSyncFragment : Fragment() {
 
         val container = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            val padding = (16 * resources.displayMetrics.density).toInt()
-            setPadding(padding, padding, padding, padding)
         }
 
         val scrollView = NestedScrollView(ctx).apply {
             addView(container)
         }
+        scrollView.post {
+            val maxH = (ctx.resources.displayMetrics.heightPixels * 0.45f).toInt()
+            if (scrollView.height > maxH) {
+                scrollView.layoutParams = scrollView.layoutParams.apply { height = maxH }
+            }
+        }
 
         val checkedPaths = mutableMapOf<String, CheckBox>()
 
-        for (group in groups) {
+        for ((idx, group) in groups.withIndex()) {
             val groupHeader = TextView(ctx).apply {
                 text = "Книга: ${group.title}"
-                textSize = 16f
+                textSize = 15f
                 setTypeface(null, android.graphics.Typeface.BOLD)
-                setTextColor(ContextCompat.getColor(ctx, R.color.accent))
-                val topMargin = (12 * resources.displayMetrics.density).toInt()
-                val bottomMargin = (4 * resources.displayMetrics.density).toInt()
+                setTextColor(GlassDialogHelper.GOLD)
+                val topMargin = if (idx == 0) 0 else (12 * resources.displayMetrics.density).toInt()
+                val bottomMargin = (2 * resources.displayMetrics.density).toInt()
                 setPadding(0, topMargin, 0, bottomMargin)
             }
             container.addView(groupHeader)
@@ -1119,7 +1193,7 @@ class YandexSyncFragment : Fragment() {
             val shaText = TextView(ctx).apply {
                 text = "SHA-1: ${group.sha1.take(10)}..."
                 textSize = 12f
-                setTextColor(ContextCompat.getColor(ctx, R.color.text_sync_secondary))
+                setTextColor(GlassDialogHelper.TEXT_SECONDARY)
                 setPadding(0, 0, 0, (4 * resources.displayMetrics.density).toInt())
             }
             container.addView(shaText)
@@ -1131,37 +1205,39 @@ class YandexSyncFragment : Fragment() {
                     val fileName = File(file.filePath).name
                     text = "$fileName ($sizeStr)$label"
                     isChecked = !file.isRecommended
-                    setTextColor(ContextCompat.getColor(ctx, R.color.text_sync_primary))
                     if (file.isRecommended) {
                         setTypeface(null, android.graphics.Typeface.ITALIC)
                     }
-                }
+                }.also { GlassDialogHelper.styleCheckBox(it) }
                 checkedPaths[file.filePath] = checkBox
                 container.addView(checkBox)
             }
         }
 
-        val d = MaterialAlertDialogBuilder(ctx)
-            .setTitle("Обнаружены дубликаты книг")
-            .setView(scrollView)
-            .setCancelable(false)
-            .setPositiveButton("Удалить выбранные") { _, _ ->
+        val d = GlassDialogHelper.showDialog(
+            context = ctx,
+            title = "Обнаружены дубликаты книг",
+            iconRes = R.drawable.ic_action_checklist,
+            contentView = scrollView,
+            wrapContentInCard = true,
+            cancelable = false,
+            positiveText = "Удалить выбранные",
+            positiveDestructive = true,
+            onPositive = {
                 val pathsToDelete = checkedPaths.filter { it.value.isChecked }.keys.toList()
                 YandexSyncState.duplicateResolution?.complete(pathsToDelete)
                 duplicatesDialogShowing = false
-            }
-            .setNegativeButton("Отмена") { dialog, _ ->
+            },
+            negativeText = "Отмена",
+            onNegative = {
                 YandexSyncState.duplicateResolution?.complete(emptyList())
                 duplicatesDialogShowing = false
-                dialog.dismiss()
-            }
-            .setOnCancelListener {
+            },
+            onCancel = {
                 YandexSyncState.duplicateResolution?.complete(emptyList())
                 duplicatesDialogShowing = false
             }
-            .create()
-        d.applyStarryBackground()
-        d.show()
+        )
         duplicatesDialog = d
     }
 
@@ -1246,12 +1322,7 @@ class YandexSyncFragment : Fragment() {
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
-            val pd = android.app.ProgressDialog(ctx).apply {
-                setMessage("Загрузка папок...")
-                setCancelable(false)
-                show()
-                applyStarryBackground()
-            }
+            val pd = GlassDialogHelper.showProgressDialog(ctx, "Загрузка папок...")
 
             var fetchError: Exception? = null
             val folders = try {
@@ -1284,17 +1355,17 @@ class YandexSyncFragment : Fragment() {
             folderNames.add(0, "/")
 
             activeDialog?.dismiss()
-            val d = MaterialAlertDialogBuilder(ctx)
-                .setTitle("Выберите папку на Яндекс Диске")
-                .setItems(folderNames.toTypedArray()) { _, which ->
+            val d = GlassDialogHelper.showItemsDialog(
+                context = ctx,
+                title = "Папка на Яндекс Диске",
+                items = folderNames,
+                iconRes = R.drawable.ic_cloud_sync,
+                onSelected = { which ->
                     val selectedPath = if (which == 0) "/" else folders[which - 1].path
                     YandexDiskManager.setSyncFolder(ctx, selectedPath)
                     updateUi()
                 }
-                .setNegativeButton("Отмена", null)
-                .create()
-            d.applyStarryBackground()
-            d.show()
+            )
             activeDialog = d
         }
     }
@@ -1307,12 +1378,7 @@ class YandexSyncFragment : Fragment() {
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
-            val pd = android.app.ProgressDialog(ctx).apply {
-                setMessage("Чтение папок KaraDAV...")
-                setCancelable(false)
-                show()
-                applyStarryBackground()
-            }
+            val pd = GlassDialogHelper.showProgressDialog(ctx, "Чтение папок KaraDAV...")
 
             var fetchError: Exception? = null
             val folders = try {
@@ -1341,54 +1407,47 @@ class YandexSyncFragment : Fragment() {
             val folderPaths = folders.map { it.path }.toMutableList()
             if (!folderPaths.contains("/")) folderPaths.add(0, "/")
 
-            val labels = folderPaths.toTypedArray()
-
             activeDialog?.dismiss()
-            val d = MaterialAlertDialogBuilder(ctx)
-                .setTitle("Папка на сервере KaraDAV")
-                .setItems(labels) { _, which ->
+            val d = GlassDialogHelper.showItemsDialog(
+                context = ctx,
+                title = "Папка на сервере KaraDAV",
+                items = folderPaths,
+                iconRes = R.drawable.ic_cloud_sync,
+                onSelected = { which ->
                     KaraDavManager.setSyncFolder(ctx, folderPaths[which])
                     updateUi()
-                }
-                .setNeutralButton("Указать путь вручную") { _, _ ->
+                },
+                neutralText = "Указать путь вручную",
+                onNeutral = {
                     showManualKaraDavFolderInputDialog()
                 }
-                .setNegativeButton("Отмена", null)
-                .create()
-            d.applyStarryBackground()
-            d.show()
+            )
             activeDialog = d
         }
     }
 
     private fun showManualKaraDavFolderInputDialog() {
         val ctx = requireContext()
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        val input = EditText(ctx).apply {
-            setText(KaraDavManager.getSyncFolder(ctx))
-            hint = "/Books"
-            setTextColor(ContextCompat.getColor(ctx, R.color.text_primary))
-            setHintTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
-            setSingleLine(true)
-        }
-        val wrapper = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, pad / 2)
-            addView(input)
-        }
+        val input = GlassDialogHelper.makeInput(
+            context = ctx,
+            initialText = KaraDavManager.getSyncFolder(ctx),
+            hint = "/Books",
+            singleLine = true
+        )
         activeDialog?.dismiss()
-        val d = MaterialAlertDialogBuilder(ctx)
-            .setTitle("Путь к папке на KaraDAV")
-            .setView(wrapper)
-            .setPositiveButton("Сохранить") { _, _ ->
+        val d = GlassDialogHelper.showDialog(
+            context = ctx,
+            title = "Путь к папке на KaraDAV",
+            iconRes = R.drawable.ic_cloud_sync,
+            contentView = input,
+            positiveText = "Сохранить",
+            onPositive = {
                 val raw = input.text.toString().trim().ifEmpty { "/Books" }
                 KaraDavManager.setSyncFolder(ctx, raw)
                 updateUi()
-            }
-            .setNegativeButton("Отмена", null)
-            .create()
-        d.applyStarryBackground()
-        d.show()
+            },
+            negativeText = "Отмена"
+        )
         activeDialog = d
     }
 

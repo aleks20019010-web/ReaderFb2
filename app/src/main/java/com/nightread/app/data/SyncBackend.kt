@@ -429,6 +429,89 @@ object CloudProgressSyncHelper {
         anySucceeded
     }
 
+    data class CloudBookProgressCheck(
+        val backendName: String,
+        val resolved: BookReadingStatus.ResolvedProgress,
+        val cloudPercent: Int,
+        val localPercent: Int
+    )
+
+    /**
+     * Lightweight single-book check against configured cloud backends (Yandex Disk / KaraDAV).
+     * Returns the freshest cloud progress candidate if it is meaningfully newer than local state.
+     */
+    suspend fun fetchFresherProgressForBook(
+        context: Context,
+        sha1: String
+    ): CloudBookProgressCheck? = withContext(Dispatchers.IO) {
+        if (sha1.isBlank() || SyncSettingsManager.isSyncing(context)) return@withContext null
+        val backends = SyncBackendFactory.getConfiguredBackends(context)
+        if (backends.isEmpty()) return@withContext null
+
+        val database = AppDatabase.getDatabase(context)
+        val localBook = database.bookDao().getBookBySha1(sha1) ?: return@withContext null
+        val fileName = localBook.filePath?.let { File(it).name } ?: "${localBook.title}.fb2"
+        val syncKey = SyncKeyHelper.getSyncKey(fileName, sha1)
+        val progressAdapter = YandexDiskManager.moshi.adapter(BookProgressPayload::class.java)
+
+        var bestBackendName: String? = null
+        var bestResolved: BookReadingStatus.ResolvedProgress? = null
+
+        for (backend in backends) {
+            currentCoroutineContext().ensureActive()
+            if (!backend.hasNetworkConnection(context)) continue
+            try {
+                val folder = backend.resolveSyncFolder(context)
+                val progressPath = backend.normalizePath("$folder/Progress/$syncKey.json")
+                val rawJson = backend.downloadText(context, progressPath)
+                if (rawJson.isNullOrBlank()) continue
+                val payload = progressAdapter.fromJson(rawJson) ?: continue
+                val resolved = BookReadingStatus.resolveIncomingCloudProgress(localBook, payload) ?: continue
+
+                if (bestResolved == null ||
+                    resolved.lastReadTime > bestResolved.lastReadTime ||
+                    (resolved.lastReadTime == bestResolved.lastReadTime && resolved.charOffset > bestResolved.charOffset)
+                ) {
+                    bestResolved = resolved
+                    bestBackendName = backend.displayName
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Quick progress check failed on ${backend.displayName}: ${e.message}")
+            }
+        }
+
+        val finalResolved = bestResolved ?: return@withContext null
+        val finalBackend = bestBackendName ?: return@withContext null
+
+        val localFinished = BookReadingStatus.isFinished(localBook)
+        val cloudFinished = finalResolved.totalChars > 0 &&
+            (finalResolved.charOffset.toFloat() * 100f / finalResolved.totalChars.toFloat()) >= BookReadingStatus.FINISHED_THRESHOLD_PERCENT
+        val offsetDiff = kotlin.math.abs(finalResolved.charOffset - localBook.currentProgressChar)
+        if (!cloudFinished || localFinished) {
+            if (offsetDiff < 200) return@withContext null
+        }
+
+        val localPercent = BookReadingStatus.displayProgressPercent(localBook)
+        val cloudPercent = if (cloudFinished) {
+            100
+        } else if (finalResolved.totalChars > 0 && finalResolved.charOffset > 0) {
+            ((finalResolved.charOffset.toDouble() * 100.0) / finalResolved.totalChars.toDouble())
+                .toInt()
+                .coerceIn(1, 99)
+        } else {
+            localPercent
+        }
+
+        CloudBookProgressCheck(
+            backendName = finalBackend,
+            resolved = finalResolved,
+            cloudPercent = cloudPercent,
+            localPercent = localPercent
+        )
+    }
+
     suspend fun downloadProgressFromBackend(
         context: Context,
         backend: SyncBackend

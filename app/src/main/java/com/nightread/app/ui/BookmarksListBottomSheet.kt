@@ -297,10 +297,15 @@ class BookmarksListBottomSheet : DialogFragment() {
 
     private fun confirmAndDeleteBookmark(bookmark: BookmarkEntity, onCancelled: () -> Unit = {}) {
         val context = requireContext()
-        androidx.appcompat.app.AlertDialog.Builder(context, R.style.SettingsDialogStyle)
-            .setTitle("Удалить закладку?")
-            .setMessage("Вы действительно хотите удалить эту закладку?")
-            .setPositiveButton("Удалить") { _, _ ->
+        GlassDialogHelper.showDialog(
+            context = context,
+            title = "Удалить закладку?",
+            message = "Вы действительно хотите удалить эту закладку?",
+            iconRes = R.drawable.ic_action_delete,
+            iconTint = GlassDialogHelper.DANGER,
+            positiveText = "Удалить",
+            positiveDestructive = true,
+            onPositive = {
                 lifecycleScope.launch(Dispatchers.IO) {
                     val db = BookmarkDatabase.getDatabase(context)
                     db.bookmarkDao().deleteBookmark(bookmark)
@@ -308,78 +313,46 @@ class BookmarksListBottomSheet : DialogFragment() {
                         CustomToast.show(context, "Закладка удалена")
                     }
                 }
-            }
-            .setNegativeButton("Отмена") { dialog, _ ->
-                dialog.dismiss()
-                onCancelled()
-            }
-            .setOnCancelListener {
-                onCancelled()
-            }
-            .show()
+            },
+            negativeText = "Отмена",
+            onNegative = { onCancelled() },
+            onCancel = { onCancelled() }
+        )
     }
 
     private fun showEditBookmarkDialog(bookmark: BookmarkEntity) {
-        val cardBgColor = Color.parseColor("#12141A")
-        val accentColor = Color.parseColor("#E5C07B")
-        val textPrimaryColor = Color.parseColor("#F4F5F7")
-        val textSecondaryColor = Color.parseColor("#9BA1AE")
+        val ctx = requireContext()
+        val input = GlassDialogHelper.makeInput(
+            context = ctx,
+            initialText = bookmark.snippet,
+            hint = "Текст закладки",
+            inputTypeFlags = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+            singleLine = false,
+            minLines = 2,
+            maxLines = 5
+        )
 
-        val builder = androidx.appcompat.app.AlertDialog.Builder(requireContext(), R.style.SettingsDialogStyle)
-        builder.setTitle("Редактировать закладку")
-
-        val input = android.widget.EditText(requireContext()).apply {
-            setText(bookmark.snippet)
-            setSelection(bookmark.snippet.length)
-            setTextColor(textPrimaryColor)
-            setHintTextColor(textSecondaryColor)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 8f
-                setColor(
-                    Color.parseColor(
-                        when (activeTheme) {
-                            "light", "beige" -> "#10000000"
-                            "sepia", "sepia_contrast" -> "#0A000000"
-                            "contrast" -> "#22ffffff"
-                            else -> "#15ffffff"
-                        }
-                    )
-                )
-            }
-            setPadding(32, 32, 32, 32)
-        }
-
-        val container = android.widget.FrameLayout(requireContext()).apply {
-            addView(input)
-            setPadding(32, 16, 32, 16)
-        }
-        builder.setView(container)
-
-        builder.setPositiveButton("Сохранить") { dialog, _ ->
-            val updatedText = input.text.toString()
-            lifecycleScope.launch(Dispatchers.IO) {
-                val db = BookmarkDatabase.getDatabase(requireContext())
-                val updatedBookmark = bookmark.copy(snippet = updatedText, timestamp = System.currentTimeMillis())
-                db.bookmarkDao().insertBookmark(updatedBookmark)
-                withContext(Dispatchers.Main) {
-                    CustomToast.show(requireContext(), "Закладка обновлена")
+        GlassDialogHelper.showDialog(
+            context = ctx,
+            title = "Редактировать закладку",
+            iconRes = R.drawable.ic_bookmark,
+            contentView = input,
+            positiveText = "Сохранить",
+            onPositive = {
+                val updatedText = input.text.toString()
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val db = BookmarkDatabase.getDatabase(ctx)
+                    val updatedBookmark = bookmark.copy(snippet = updatedText, timestamp = System.currentTimeMillis())
+                    db.bookmarkDao().insertBookmark(updatedBookmark)
+                    withContext(Dispatchers.Main) {
+                        CustomToast.show(ctx, "Закладка обновлена")
+                    }
                 }
-            }
-            dialog.dismiss()
-        }
-        builder.setNegativeButton("Отмена") { dialog, _ ->
-            dialog.dismiss()
-        }
-
-        val dialog = builder.create()
-        dialog.setOnShowListener {
-            dialog.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(cardBgColor))
-            dialog.applyStarryBackground()
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)?.setTextColor(accentColor)
-            dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE)?.setTextColor(textSecondaryColor)
-        }
-        dialog.show()
+            },
+            negativeText = "Отмена"
+        )
     }
 
     private fun shareBookmark(bookmark: BookmarkEntity) {

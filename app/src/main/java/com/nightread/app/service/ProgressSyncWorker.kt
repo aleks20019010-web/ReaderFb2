@@ -12,6 +12,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.nightread.app.data.AutoSyncStatus
 import com.nightread.app.data.CloudProgressSyncHelper
 import com.nightread.app.data.KaraDavManager
 import com.nightread.app.data.SyncBackendFactory
@@ -33,6 +34,7 @@ class ProgressSyncWorker(
         val ctx = applicationContext
         if (!SyncSettingsManager.isAutoProgressPushEnabled(ctx)) {
             Log.d(TAG, "Auto progress push disabled by user, skipping")
+            SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.DISABLED)
             return Result.success()
         }
 
@@ -43,11 +45,13 @@ class ProgressSyncWorker(
 
         if (SyncBackendFactory.getConfiguredBackends(ctx).isEmpty()) {
             Log.d(TAG, "No sync providers configured, skipping progress push")
+            SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.IDLE)
             return Result.success()
         }
 
         if (SyncSettingsManager.isSyncing(ctx)) {
             Log.d(TAG, "Full sync is currently active; retrying progress push later for SHA1=$sha1")
+            SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.DEFERRED)
             return Result.retry()
         }
 
@@ -62,6 +66,7 @@ class ProgressSyncWorker(
         }
 
         Log.d(TAG, "Starting background progress sync for book: SHA1=$sha1, offset=$charOffset")
+        SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.SYNCING)
         return try {
             val uploaded = CloudProgressSyncHelper.pushProgressToConfiguredBackends(
                 context = ctx,
@@ -71,16 +76,20 @@ class ProgressSyncWorker(
             )
             if (uploaded) {
                 SyncSettingsManager.markProgressPushed(ctx, sha1, charOffset, localTimestamp)
+                SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.SUCCESS)
                 Log.d(TAG, "Background progress sync completed for SHA1=$sha1 (offset=$charOffset)")
                 Result.success()
             } else {
                 Log.d(TAG, "Background progress sync deferred (no reachable backend) for SHA1=$sha1")
+                SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.DEFERRED)
                 if (runAttemptCount >= MAX_RETRIES) Result.success() else Result.retry()
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
+            SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.DEFERRED)
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error uploading progress in background for SHA1=$sha1 (attempt=$runAttemptCount)", e)
+            SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.DEFERRED)
             if (runAttemptCount >= MAX_RETRIES) Result.failure() else Result.retry()
         }
     }
@@ -145,6 +154,7 @@ class ProgressSyncWorker(
                 ExistingWorkPolicy.REPLACE,
                 workRequest
             )
+            SyncSettingsManager.setAutoSyncStatus(appCtx, AutoSyncStatus.PENDING)
             Log.d(TAG, "Enqueued background progress sync for SHA1=$sha1, offset=$charOffset, delay=${delaySeconds}s")
         }
 

@@ -394,48 +394,42 @@ class BookDetailActivity : BaseActivity() {
     }
 
     private fun showDeleteConfirmation() {
-        val padding = dpToPx(16)
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(padding, dpToPx(8), padding, 0)
         }
-        val messageView = TextView(this).apply {
-            text = "Удалить книгу «${currentBook?.title ?: "Без названия"}» из библиотеки?"
-            textSize = 14f
-            setTextColor(androidx.core.content.ContextCompat.getColor(this@BookDetailActivity, R.color.text_primary))
-        }
-        container.addView(messageView)
 
         val hasPerm = com.nightread.app.util.StoragePermissionHelper.hasStoragePermission(this)
         val cbDeleteFile = android.widget.CheckBox(this).apply {
             text = "Также удалить файл с устройства"
             isChecked = false
-            setTextColor(androidx.core.content.ContextCompat.getColor(this@BookDetailActivity, R.color.text_primary))
-            buttonTintList = ColorStateList.valueOf(Color.parseColor("#E5C07B"))
-            setPadding(0, dpToPx(10), 0, 0)
-        }
+        }.also { GlassDialogHelper.styleCheckBox(it) }
         container.addView(cbDeleteFile)
 
         if (!hasPerm) {
             val hintView = TextView(this).apply {
                 text = "Примечание: без разрешения на доступ к файлам на внешнем хранилище файл с устройства может не удалиться."
                 textSize = 12f
-                setTextColor(Color.parseColor("#FFB74D"))
-                setPadding(0, dpToPx(4), 0, 0)
+                setTextColor(GlassDialogHelper.WARNING)
+                setPadding(0, dpToPx(6), 0, 0)
             }
             container.addView(hintView)
         }
 
-        val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-            .setTitle("Удалить книгу?")
-            .setView(container)
-            .setPositiveButton("Удалить") { _, _ ->
+        GlassDialogHelper.showDialog(
+            context = this,
+            title = "Удалить книгу?",
+            message = "Удалить книгу «${currentBook?.title ?: "Без названия"}» из библиотеки?",
+            iconRes = R.drawable.ic_action_delete,
+            iconTint = GlassDialogHelper.DANGER,
+            contentView = container,
+            wrapContentInCard = true,
+            positiveText = "Удалить",
+            positiveDestructive = true,
+            onPositive = {
                 deleteBook(deleteFromDevice = cbDeleteFile.isChecked)
-            }
-            .setNegativeButton("Отмена", null)
-            .create()
-        dialog.applyStarryBackground()
-        dialog.show()
+            },
+            negativeText = "Отмена"
+        )
     }
 
     private fun deleteBook(deleteFromDevice: Boolean) {

@@ -44,16 +44,20 @@ object StoragePermissionHelper {
             return
         }
 
-        AlertDialog.Builder(activity)
-            .setTitle(R.string.storage_permission_title)
-            .setMessage(R.string.storage_permission_message)
-            .setPositiveButton(R.string.storage_permission_grant) { _, _ ->
+        com.nightread.app.ui.GlassDialogHelper.showDialog(
+            context = activity,
+            title = activity.getString(R.string.storage_permission_title),
+            message = activity.getString(R.string.storage_permission_message),
+            iconRes = R.drawable.ic_action_info,
+            positiveText = activity.getString(R.string.storage_permission_grant),
+            onPositive = {
                 requestPermissionDirectly(activity)
-            }
-            .setNegativeButton(android.R.string.cancel) { _, _ ->
+            },
+            negativeText = activity.getString(android.R.string.cancel),
+            onNegative = {
                 CustomToast.show(activity, activity.getString(R.string.storage_permission_denied))
             }
-            .show()
+        )
     }
 
     private fun requestPermissionDirectly(activity: Activity) {

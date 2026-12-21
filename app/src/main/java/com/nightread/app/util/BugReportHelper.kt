@@ -24,20 +24,29 @@ object BugReportHelper {
 
         val sysInfo = buildSystemDiagnostics(activity)
         tvDeviceInfo?.text = "Устройство: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})\nВерсия: ${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})"
+        tvDeviceInfo?.setTextColor(com.nightread.app.ui.GlassDialogHelper.TEXT_SECONDARY)
+        etDescription?.setTextColor(com.nightread.app.ui.GlassDialogHelper.TEXT_PRIMARY)
+        etDescription?.setHintTextColor(com.nightread.app.ui.GlassDialogHelper.TEXT_SECONDARY)
 
-        AlertDialog.Builder(activity)
-            .setTitle(R.string.bug_report_dialog_title)
-            .setView(dialogView)
-            .setPositiveButton(R.string.bug_report_send_btn) { _, _ ->
+        com.nightread.app.ui.GlassDialogHelper.showDialog(
+            context = activity,
+            title = activity.getString(R.string.bug_report_dialog_title),
+            iconRes = R.drawable.ic_nav_bug_report,
+            contentView = dialogView,
+            wrapContentInCard = true,
+            positiveText = activity.getString(R.string.bug_report_send_btn),
+            positiveAutoDismiss = false,
+            onPositive = { dlg ->
                 val userDescription = etDescription.text.toString().trim()
                 if (userDescription.isEmpty()) {
                     CustomToast.show(activity, activity.getString(R.string.bug_report_empty_desc_warning))
-                    return@setPositiveButton
+                    return@showDialog
                 }
+                dlg.dismiss()
                 sendBugReportEmail(activity, userDescription, sysInfo)
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            },
+            negativeText = activity.getString(android.R.string.cancel)
+        )
     }
 
     fun sendBugReportEmail(context: Context, userDescription: String, extraDiagnostics: String = "") {

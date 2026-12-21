@@ -17,6 +17,12 @@ data class WordGloss(
     val translation: String?
 )
 
+enum class DictionaryDirection {
+    EN_RU,
+    RU_EN,
+    UNKNOWN
+}
+
 data class DictionaryLookupResult(
     val query: String,
     val normalizedQuery: String,
@@ -24,7 +30,8 @@ data class DictionaryLookupResult(
     val translation: String?,
     val isPhrase: Boolean = false,
     val wordBreakdown: List<WordGloss> = emptyList(),
-    val dictionaryAvailable: Boolean = true
+    val dictionaryAvailable: Boolean = true,
+    val direction: DictionaryDirection = DictionaryDirection.UNKNOWN
 )
 
 object DictionaryDownloader {
@@ -659,6 +666,65 @@ object DictionaryDownloader {
         "сила" to "strength, power"
     )
 
+    private val PAREN_NOTE_REGEX = Regex("\\([^)]*\\)")
+    private val SPLIT_TRANSLATION_REGEX = Regex("[,;/]+")
+    private val CYRILLIC_WORD_REGEX = Regex("[\\p{IsCyrillic}]+")
+
+    private val INVERTED_EN_RU: Map<String, String> by lazy {
+        val grouped = LinkedHashMap<String, LinkedHashSet<String>>()
+        for ((en, ruRaw) in COMMON_EN_RU) {
+            if (ruRaw.contains("артикль", ignoreCase = true) || ruRaw.contains("родительный падеж", ignoreCase = true)) {
+                continue
+            }
+            val cleaned = ruRaw.replace(PAREN_NOTE_REGEX, " ")
+            for (part in cleaned.split(SPLIT_TRANSLATION_REGEX)) {
+                val ru = part.trim().lowercase(Locale.ROOT)
+                if (ru.length < 2) continue
+                if (!ru.any { isCyrillicChar(it) }) continue
+                grouped.getOrPut(ru) { LinkedHashSet() }.add(en)
+                val ruNoYo = ru.replace('ё', 'е')
+                if (ruNoYo != ru) {
+                    grouped.getOrPut(ruNoYo) { LinkedHashSet() }.add(en)
+                }
+            }
+        }
+        grouped.mapValues { (_, enSet) ->
+            enSet.take(4).joinToString(", ")
+        }
+    }
+
+    private fun isCyrillicChar(ch: Char): Boolean {
+        return ch in '\u0400'..'\u04FF' || ch in '\u0500'..'\u052F'
+    }
+
+    private fun isLatinChar(ch: Char): Boolean {
+        return ch in 'a'..'z' || ch in 'A'..'Z'
+    }
+
+    fun detectDirection(text: String): DictionaryDirection {
+        var cyrillic = 0
+        var latin = 0
+        for (ch in text) {
+            when {
+                isCyrillicChar(ch) -> cyrillic++
+                isLatinChar(ch) -> latin++
+            }
+        }
+        return when {
+            cyrillic > 0 && cyrillic >= latin -> DictionaryDirection.RU_EN
+            latin > 0 -> DictionaryDirection.EN_RU
+            else -> DictionaryDirection.UNKNOWN
+        }
+    }
+
+    fun directionLabel(direction: DictionaryDirection): String {
+        return when (direction) {
+            DictionaryDirection.EN_RU -> "EN → RU"
+            DictionaryDirection.RU_EN -> "RU → EN"
+            DictionaryDirection.UNKNOWN -> "EN ↔ RU"
+        }
+    }
+
     private val IRREGULAR_FORMS: Map<String, String> = mapOf(
         "am" to "be", "is" to "be", "are" to "be", "was" to "be", "were" to "be", "been" to "be", "being" to "be",
         "has" to "have", "had" to "have", "having" to "have",
@@ -785,13 +851,15 @@ object DictionaryDownloader {
     suspend fun lookupOffline(context: Context, rawText: String): DictionaryLookupResult = withContext(Dispatchers.IO) {
         val trimmed = rawText.trim()
         val cleaned = normalizeToken(trimmed)
+        val direction = detectDirection(trimmed)
         if (cleaned.isEmpty()) {
             return@withContext DictionaryLookupResult(
                 query = rawText,
                 normalizedQuery = "",
                 matchedLemma = null,
                 translation = null,
-                dictionaryAvailable = isDictionaryDownloaded(context)
+                dictionaryAvailable = isDictionaryDownloaded(context),
+                direction = direction
             )
         }
 
@@ -807,22 +875,34 @@ object DictionaryDownloader {
 
             val words = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
             if (words.size <= 1) {
-                val (lemma, translation) = lookupSingleWord(db, cleaned)
+                val (lemma, translation) = lookupSingleWord(db, cleaned, direction)
                 return@withContext DictionaryLookupResult(
                     query = rawText,
                     normalizedQuery = cleaned,
                     matchedLemma = lemma,
                     translation = translation,
                     isPhrase = false,
-                    dictionaryAvailable = dictFile.exists()
+                    dictionaryAvailable = dictFile.exists(),
+                    direction = direction
                 )
             }
 
             // First try full phrase / idiom match
             val normalizedPhrase = words.map { normalizeToken(it) }.filter { it.isNotEmpty() }.joinToString(" ")
-            val directPhrase = queryDbExact(db, normalizedPhrase)
-                ?: COMMON_EN_RU[normalizedPhrase]
-                ?: COMMON_RU_EN[normalizedPhrase]
+            val directPhrase = when (direction) {
+                DictionaryDirection.RU_EN -> {
+                    COMMON_RU_EN[normalizedPhrase]
+                        ?: COMMON_RU_EN[normalizedPhrase.replace('ё', 'е')]
+                        ?: queryDbExact(db, normalizedPhrase)
+                        ?: INVERTED_EN_RU[normalizedPhrase]
+                        ?: INVERTED_EN_RU[normalizedPhrase.replace('ё', 'е')]
+                }
+                else -> {
+                    queryDbExact(db, normalizedPhrase)
+                        ?: COMMON_EN_RU[normalizedPhrase]
+                        ?: COMMON_RU_EN[normalizedPhrase]
+                }
+            }
             if (!directPhrase.isNullOrBlank()) {
                 return@withContext DictionaryLookupResult(
                     query = rawText,
@@ -830,7 +910,8 @@ object DictionaryDownloader {
                     matchedLemma = normalizedPhrase,
                     translation = directPhrase,
                     isPhrase = true,
-                    dictionaryAvailable = dictFile.exists()
+                    dictionaryAvailable = dictFile.exists(),
+                    direction = direction
                 )
             }
 
@@ -843,7 +924,8 @@ object DictionaryDownloader {
             for (rawToken in limitedTokens) {
                 val norm = normalizeToken(rawToken)
                 if (norm.isEmpty()) continue
-                val (lemma, translation) = lookupSingleWord(db, norm)
+                val tokenDir = detectDirection(norm).let { if (it == DictionaryDirection.UNKNOWN) direction else it }
+                val (lemma, translation) = lookupSingleWord(db, norm, tokenDir)
                 if (!translation.isNullOrBlank()) {
                     matchedAny = true
                     val primaryMeaning = translation.substringBefore(',').substringBefore(';').trim()
@@ -868,7 +950,8 @@ object DictionaryDownloader {
                 translation = combinedTranslation,
                 isPhrase = true,
                 wordBreakdown = glosses,
-                dictionaryAvailable = dictFile.exists()
+                dictionaryAvailable = dictFile.exists(),
+                direction = direction
             )
         } finally {
             runCatching { db?.close() }
@@ -877,9 +960,14 @@ object DictionaryDownloader {
 
     fun formatLookupSummary(result: DictionaryLookupResult): String {
         val sb = StringBuilder()
+        if (result.direction != DictionaryDirection.UNKNOWN) {
+            sb.append("Направление: ").append(directionLabel(result.direction)).append("\n")
+        }
         if (!result.translation.isNullOrBlank()) {
             if (!result.matchedLemma.isNullOrBlank() && !result.matchedLemma.equals(result.normalizedQuery, ignoreCase = true)) {
                 sb.append("Базовая форма: ").append(result.matchedLemma).append("\n\n")
+            } else if (sb.isNotEmpty()) {
+                sb.append("\n")
             }
             if (result.isPhrase && result.wordBreakdown.isNotEmpty()) {
                 sb.append("Пословный перевод:\n").append(result.translation).append("\n\n")
@@ -898,6 +986,7 @@ object DictionaryDownloader {
                 sb.append(result.translation)
             }
         } else {
+            if (sb.isNotEmpty()) sb.append("\n")
             sb.append("Слово «").append(result.query.trim()).append("» не найдено в локальном словаре.")
         }
         return sb.toString().trim()
@@ -910,25 +999,54 @@ object DictionaryDownloader {
             .lowercase(Locale.ROOT)
     }
 
-    private fun lookupSingleWord(db: SQLiteDatabase?, word: String): Pair<String?, String?> {
-        val candidates = generateLemmaCandidates(word)
+    private fun lookupSingleWord(
+        db: SQLiteDatabase?,
+        word: String,
+        direction: DictionaryDirection = detectDirection(word)
+    ): Pair<String?, String?> {
+        if (direction == DictionaryDirection.RU_EN) {
+            val ruCandidates = generateRussianLemmaCandidates(word)
+            for (candidate in ruCandidates) {
+                COMMON_RU_EN[candidate]?.let { return candidate to it }
+                val noYo = candidate.replace('ё', 'е')
+                if (noYo != candidate) {
+                    COMMON_RU_EN[noYo]?.let { return candidate to it }
+                }
+            }
+            for (candidate in ruCandidates) {
+                queryDbExact(db, candidate)?.let { return candidate to it }
+                INVERTED_EN_RU[candidate]?.let { return candidate to it }
+                val noYo = candidate.replace('ё', 'е')
+                if (noYo != candidate) {
+                    queryDbExact(db, noYo)?.let { return noYo to it }
+                    INVERTED_EN_RU[noYo]?.let { return noYo to it }
+                }
+            }
+            if (db != null) {
+                queryDbReverseRussian(db, ruCandidates)?.let { return it }
+                // Prefix fallback for longer Russian inflected words in local SQLite
+                if (word.length >= 5) {
+                    val stem = word.substring(0, (word.length - 2).coerceAtLeast(4))
+                    queryDbPrefix(db, stem)?.let { (matchedWord, trans) ->
+                        if (matchedWord.any { isCyrillicChar(it) }) {
+                            return matchedWord to trans
+                        }
+                    }
+                    queryDbReverseRussianPrefix(db, stem)?.let { return it }
+                }
+            }
+            return null to null
+        }
+
+        val candidates = generateEnglishLemmaCandidates(word)
         for (candidate in candidates) {
             queryDbExact(db, candidate)?.let { return candidate to it }
             COMMON_EN_RU[candidate]?.let { return candidate to it }
-            COMMON_RU_EN[candidate]?.let { return candidate to it }
-        }
-
-        // Prefix fallback for longer Russian inflected words in local SQLite
-        if (db != null && word.length >= 5 && word.any { it in 'а'..'я' || it == 'ё' }) {
-            val stem = word.substring(0, (word.length - 2).coerceAtLeast(4))
-            queryDbPrefix(db, stem)?.let { (matchedWord, trans) ->
-                return matchedWord to trans
-            }
         }
         return null to null
     }
 
-    private fun generateLemmaCandidates(word: String): List<String> {
+    private fun generateEnglishLemmaCandidates(word: String): List<String> {
         val out = LinkedHashSet<String>()
         val w = word.lowercase(Locale.ROOT)
         out.add(w)
@@ -942,7 +1060,6 @@ object DictionaryDownloader {
         val baseList = out.toList()
         for (b in baseList) {
             if (b.length <= 2) continue
-            // English inflections
             if (b.endsWith("ies") && b.length > 4) out.add(b.dropLast(3) + "y")
             if (b.endsWith("ves") && b.length > 4) {
                 out.add(b.dropLast(3) + "f")
@@ -986,18 +1103,160 @@ object DictionaryDownloader {
             if (b.endsWith("ily") && b.length > 4) out.add(b.dropLast(3) + "y")
             if (b.endsWith("bly") && b.length > 4) out.add(b.dropLast(1) + "e")
             if (b.endsWith("ly") && b.length > 3) out.add(b.dropLast(2))
+        }
+        return out.toList()
+    }
 
-            // Russian basic case/verb endings
-            if (b.any { it in 'а'..'я' || it == 'ё' }) {
-                val ruSuffixes = listOf("ями", "ами", "ах", "ях", "ой", "ей", "ом", "ем", "ую", "юю", "ая", "яя", "ое", "ее", "ые", "ие", "а", "я", "у", "ю", "е", "о", "и", "ы", "ь")
-                for (suf in ruSuffixes) {
-                    if (b.endsWith(suf) && b.length - suf.length >= 3) {
-                        out.add(b.dropLast(suf.length))
+    private fun generateRussianLemmaCandidates(word: String): List<String> {
+        val out = LinkedHashSet<String>()
+        val w = word.lowercase(Locale.ROOT)
+        out.add(w)
+        val noYo = w.replace('ё', 'е')
+        if (noYo != w) out.add(noYo)
+
+        val ruSuffixes = listOf(
+            "оваться", "иваться", "ться", "тся",
+            "иями", "ями", "ами", "ого", "его", "ому", "ему", "ыми", "ими",
+            "иях", "ах", "ях", "ой", "ей", "ом", "ем", "ую", "юю",
+            "ая", "яя", "ое", "ее", "ые", "ие", "ый", "ий",
+            "ил", "ила", "или", "ило", "ал", "ала", "али", "ало",
+            "ешь", "ишь", "ет", "ит", "ут", "ют", "ат", "ят", "ем", "им",
+            "ов", "ев", "ам", "ям", "а", "я", "у", "ю", "е", "о", "и", "ы", "ь"
+        )
+
+        val baseList = out.toList()
+        for (b in baseList) {
+            if (b.length <= 2) continue
+            for (suf in ruSuffixes) {
+                if (b.endsWith(suf) && b.length - suf.length >= 2) {
+                    val stem = b.dropLast(suf.length)
+                    out.add(stem)
+                    if (stem.length >= 3) {
+                        out.add(stem + "а")
+                        out.add(stem + "я")
+                        out.add(stem + "ь")
+                        out.add(stem + "ть")
+                        out.add(stem + "ый")
+                        out.add(stem + "ий")
+                        out.add(stem + "о")
                     }
                 }
             }
         }
         return out.toList()
+    }
+
+    private fun queryDbReverseRussian(db: SQLiteDatabase, candidates: List<String>): Pair<String, String>? {
+        val searchCandidates = candidates
+            .filter { it.length >= 2 && it.any { ch -> isCyrillicChar(ch) } }
+            .take(8)
+        for (candidate in searchCandidates) {
+            val candLower = candidate.lowercase(Locale.ROOT)
+            val candNoYo = candLower.replace('ё', 'е')
+            val results = LinkedHashMap<String, Int>()
+            try {
+                val sql = if (candNoYo != candLower) {
+                    "SELECT word, translation FROM dict WHERE LOWER(translation) LIKE ? OR LOWER(translation) LIKE ? LIMIT 80"
+                } else {
+                    "SELECT word, translation FROM dict WHERE LOWER(translation) LIKE ? LIMIT 80"
+                }
+                val args = if (candNoYo != candLower) {
+                    arrayOf("%$candLower%", "%$candNoYo%")
+                } else {
+                    arrayOf("%$candLower%")
+                }
+                db.rawQuery(sql, args).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val enWord = cursor.getString(0)?.trim().orEmpty()
+                        val ruTrans = cursor.getString(1)?.trim().orEmpty()
+                        if (enWord.isEmpty() || ruTrans.isEmpty()) continue
+                        if (!enWord.any { isLatinChar(it) }) continue
+                        val score = scoreRussianReverseMatch(candLower, candNoYo, enWord, ruTrans)
+                        if (score > 0) {
+                            val existing = results[enWord]
+                            if (existing == null || score > existing) {
+                                results[enWord] = score
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                continue
+            }
+            if (results.isNotEmpty()) {
+                val topMatches = results.entries
+                    .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.length })
+                    .take(4)
+                    .map { it.key }
+                return candidate to topMatches.joinToString(", ")
+            }
+        }
+        return null
+    }
+
+    private fun queryDbReverseRussianPrefix(db: SQLiteDatabase, stem: String): Pair<String, String>? {
+        if (stem.length < 4) return null
+        val stemLower = stem.lowercase(Locale.ROOT)
+        val results = LinkedHashMap<String, Int>()
+        return try {
+            db.rawQuery(
+                "SELECT word, translation FROM dict WHERE LOWER(translation) LIKE ? LIMIT 40",
+                arrayOf("%$stemLower%")
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val enWord = cursor.getString(0)?.trim().orEmpty()
+                    val ruTrans = cursor.getString(1)?.trim().orEmpty()
+                    if (enWord.isEmpty() || ruTrans.isEmpty()) continue
+                    if (!enWord.any { isLatinChar(it) }) continue
+                    val tokens = CYRILLIC_WORD_REGEX.findAll(ruTrans.lowercase(Locale.ROOT)).map { it.value }.toList()
+                    val matchToken = tokens.firstOrNull { it.startsWith(stemLower) && it.length <= stemLower.length + 5 }
+                    if (matchToken != null) {
+                        val score = 30 - (matchToken.length - stemLower.length).coerceAtLeast(0) * 3 - (ruTrans.length / 18)
+                        val existing = results[enWord]
+                        if (existing == null || score > existing) {
+                            results[enWord] = score
+                        }
+                    }
+                }
+            }
+            if (results.isNotEmpty()) {
+                val top = results.entries
+                    .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key.length })
+                    .take(4)
+                    .map { it.key }
+                stem to top.joinToString(", ")
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun scoreRussianReverseMatch(
+        candidate: String,
+        candidateNoYo: String,
+        enWord: String,
+        rawTranslation: String
+    ): Int {
+        val cleaned = rawTranslation.replace(PAREN_NOTE_REGEX, " ").lowercase(Locale.ROOT).trim()
+        val cleanedNoYo = cleaned.replace('ё', 'е')
+        val parts = cleaned.split(SPLIT_TRANSLATION_REGEX).map { it.trim() }.filter { it.isNotEmpty() }
+        val tokens = CYRILLIC_WORD_REGEX.findAll(cleaned).map { it.value }.toList()
+        val tokensNoYo = tokens.map { it.replace('ё', 'е') }
+
+        var score = 0
+        when {
+            cleaned == candidate || cleanedNoYo == candidateNoYo -> score += 120
+            parts.any { it == candidate || it.replace('ё', 'е') == candidateNoYo } -> score += 80
+            tokens.contains(candidate) || tokensNoYo.contains(candidateNoYo) -> score += 35
+            else -> return 0
+        }
+
+        // Prefer single English words and concise dictionary entries
+        if (!enWord.contains(' ')) score += 12
+        score -= (rawTranslation.length / 20).coerceAtMost(20)
+        return score.coerceAtLeast(1)
     }
 
     private fun queryDbExact(db: SQLiteDatabase?, word: String): String? {

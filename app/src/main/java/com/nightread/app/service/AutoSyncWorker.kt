@@ -1,17 +1,17 @@
 package com.nightread.app.service
 
+import android.Manifest
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
+import android.content.pm.PackageManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.nightread.app.data.*
-import com.nightread.app.ui.CustomToast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -72,13 +72,14 @@ class AutoSyncWorker(
                     .any { it.state == WorkInfo.State.RUNNING }
             }.getOrDefault(false)
 
-            if (manualRunning || YandexSyncState.state.value.isRunning) {
+            if (manualRunning) {
                 Log.d("AUTO_SYNC_WORKER", "AutoSyncWorker: Ручная синхронизация уже выполняется, откладываем авто-синхронизацию")
                 AutoSyncScheduler.scheduleRetryWhenBusy(context, providerMode)
                 return Result.success()
             } else {
                 Log.w("AUTO_SYNC_WORKER", "AutoSyncWorker: Сброс зависшего флага isSyncing перед запуском авто-синхронизации")
                 SyncSettingsManager.setSyncing(context, false)
+                YandexSyncState.reset()
                 SyncCancellationManager.reset()
             }
         }
@@ -92,8 +93,12 @@ class AutoSyncWorker(
         val reachableBackends = backends.filter { it.hasNetworkConnection(context) }
         if (reachableBackends.isEmpty()) {
             Log.e("AUTO_SYNC_WORKER", "AutoSyncWorker: Нет сетевого подключения, авто-синхронизация перенесена")
+            for (backend in backends) {
+                val msg = if (backend.provider == SyncProvider.KARADAV) "нет Wi-Fi / LAN" else "нет сети"
+                AutoSyncScheduler.recordAutoSyncOutcome(context, backend.provider, false, msg)
+            }
             AutoSyncScheduler.onAutoSyncFinished(context, providerMode, succeeded = false)
-            return Result.failure()
+            return Result.success()
         }
 
         val fileManager = SyncFileManager(context)
@@ -150,13 +155,23 @@ class AutoSyncWorker(
                                 priorUploaded = totalUploaded,
                                 priorDownloaded = totalDownloaded
                             )
+                            val deltaUp = (stats.uploadedCount - totalUploaded).coerceAtLeast(0)
+                            val deltaDown = (stats.downloadedCount - totalDownloaded).coerceAtLeast(0)
                             totalUploaded = stats.uploadedCount
                             totalDownloaded = stats.downloadedCount
                             anySucceeded = true
+                            val okMsg = if (deltaUp > 0 || deltaDown > 0) {
+                                "скачано $deltaDown, загружено $deltaUp"
+                            } else {
+                                "всё актуально"
+                            }
+                            AutoSyncScheduler.recordAutoSyncOutcome(context, backend.provider, true, okMsg)
                         } catch (ce: CancellationException) {
                             throw ce
                         } catch (e: Exception) {
-                            Log.w("AUTO_SYNC_WORKER", "Auto-sync skipped/failed for ${backend.displayName}: ${e.message}")
+                            val friendly = SyncErrorHandler.getUserFriendlyMessage(e)
+                            Log.w("AUTO_SYNC_WORKER", "Auto-sync skipped/failed for ${backend.displayName}: $friendly")
+                            AutoSyncScheduler.recordAutoSyncOutcome(context, backend.provider, false, friendly)
                             lastError = e
                         }
                     }
@@ -173,18 +188,18 @@ class AutoSyncWorker(
                     stateRepo.updateState(false, "COMPLETED", 100)
 
                     val progressAndNotesOnly = SyncSettingsManager.isSyncProgressAndNotesOnly(context)
-                    val toastMsg = when {
+                    val summaryMsg = when {
                         totalUploaded > 0 || totalDownloaded > 0 ->
-                            "Автосинхронизация: скачано $totalDownloaded, загружено $totalUploaded"
+                            "Скачано: $totalDownloaded, загружено: $totalUploaded"
                         progressAndNotesOnly ->
-                            "Автосинхронизация: прогресс и заметки обновлены"
-                        else -> null
+                            "Прогресс и заметки обновлены"
+                        else -> "Книги актуальны"
                     }
-                    if (toastMsg != null) {
-                        Handler(Looper.getMainLooper()).post {
-                            runCatching { CustomToast.show(context, toastMsg) }
-                        }
-                    }
+                    postQuietResultNotification(
+                        context = context,
+                        title = "Авто-синхронизация завершена",
+                        text = summaryMsg
+                    )
 
                     Result.success()
                 } catch (e: CancellationException) {
@@ -193,7 +208,13 @@ class AutoSyncWorker(
                     Result.failure()
                 } catch (e: Throwable) {
                     SyncErrorHandler.logError("AutoSyncWorker", e, false)
-                    stateRepo.updateState(false, "ERROR", 0, SyncErrorHandler.getUserFriendlyMessage(e))
+                    val friendly = SyncErrorHandler.getUserFriendlyMessage(e)
+                    stateRepo.updateState(false, "ERROR", 0, friendly)
+                    postQuietResultNotification(
+                        context = context,
+                        title = "Ошибка авто-синхронизации",
+                        text = friendly
+                    )
                     Result.failure()
                 } finally {
                     progressTracker?.stop()
@@ -239,6 +260,29 @@ class AutoSyncWorker(
             ForegroundInfo(2003, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             ForegroundInfo(2003, notification)
+        }
+    }
+
+    private fun postQuietResultNotification(context: Context, title: String, text: String) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) return
+            }
+            val notification = NotificationCompat.Builder(context, "yandex_auto_sync_channel")
+                .setContentTitle(title)
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .build()
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+            nm?.notify(2004, notification)
+        } catch (e: Exception) {
+            Log.w("AUTO_SYNC_WORKER", "Could not post auto-sync result notification", e)
         }
     }
 }

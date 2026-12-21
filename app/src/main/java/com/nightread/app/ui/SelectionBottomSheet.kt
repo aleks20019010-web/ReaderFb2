@@ -18,6 +18,7 @@ import android.widget.TextView
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.nightread.app.R
+import com.nightread.app.data.DictionaryDirection
 import com.nightread.app.data.DictionaryDownloader
 import com.nightread.app.data.DictionaryLookupResult
 import com.nightread.app.data.SettingsManager
@@ -104,8 +105,12 @@ class SelectionBottomSheet : BottomSheetDialogFragment() {
         btnDict.setTextColor(textColor)
         btnTranslate.setTextColor(accentColor)
 
+        val initialDir = DictionaryDownloader.detectDirection(selectedText)
+        tvDictBadge.text = "ОФЛАЙН-СЛОВАРЬ • ${DictionaryDownloader.directionLabel(initialDir)}"
+
         fun renderResult(result: DictionaryLookupResult) {
             latestResult = result
+            tvDictBadge.text = "ОФЛАЙН-СЛОВАРЬ • ${DictionaryDownloader.directionLabel(result.direction)}"
             if (!result.translation.isNullOrBlank()) {
                 tvInstantTranslation.text = result.translation
                 if (!result.matchedLemma.isNullOrBlank() &&
@@ -207,9 +212,15 @@ class SelectionBottomSheet : BottomSheetDialogFragment() {
             } catch (_: Exception) {
                 try {
                     val encoded = URLEncoder.encode(selectedText, "UTF-8")
+                    val isRu = DictionaryDownloader.detectDirection(selectedText) == DictionaryDirection.RU_EN
+                    val translateUrl = if (isRu) {
+                        "https://translate.google.com/?sl=ru&tl=en&text=$encoded"
+                    } else {
+                        "https://translate.google.com/?sl=auto&tl=ru&text=$encoded"
+                    }
                     val browserIntent = Intent(
                         Intent.ACTION_VIEW,
-                        Uri.parse("https://translate.google.com/?sl=auto&tl=ru&text=$encoded")
+                        Uri.parse(translateUrl)
                     )
                     ctx.startActivity(browserIntent)
                 } catch (_: Exception) {

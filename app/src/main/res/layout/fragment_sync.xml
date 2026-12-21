@@ -495,6 +495,30 @@
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"
                                     android:layout_marginTop="2dp" />
+
+                                <LinearLayout
+                                    android:id="@+id/layoutAutoSyncStatus"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="6dp"
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
+
+                                    <View
+                                        android:id="@+id/viewAutoSyncDot"
+                                        android:layout_width="7dp"
+                                        android:layout_height="7dp"
+                                        android:layout_marginEnd="6dp"
+                                        android:background="@drawable/indicator_dot_inactive" />
+
+                                    <TextView
+                                        android:id="@+id/txtAutoSyncStatus"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:text="@string/sync_auto_status_idle"
+                                        android:textColor="@color/text_secondary"
+                                        android:textSize="11sp" />
+                                </LinearLayout>
                             </LinearLayout>
 
                             <androidx.appcompat.widget.SwitchCompat

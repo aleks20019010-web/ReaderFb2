@@ -6,6 +6,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.lifecycle.lifecycleScope
+import com.nightread.app.R
 import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.NoteManager
 import com.nightread.app.data.SettingsManager
@@ -23,6 +24,8 @@ class BookReaderActivity : FragmentActivity() {
     private var openedBookTitle: String = ""
     private var openedBookSha1: String = ""
     private var openedBookText: String = ""
+    private var cloudCheckDone: Boolean = false
+    private var readingSessionStartMs: Long = 0L
     var currentCharOffset: Int = 0
     var onNextPage: (() -> Unit)? = null
     var onPrevPage: (() -> Unit)? = null
@@ -119,6 +122,7 @@ class BookReaderActivity : FragmentActivity() {
                                     }
                                 }
                                 openedBookText = bookText
+                                checkCloudProgressOnOpen(sha1)
                             } else {
                                 bookTitle = "Книга не найдена"
                                 bookText = "Информация о книге отсутствует в базе данных"
@@ -163,21 +167,94 @@ class BookReaderActivity : FragmentActivity() {
         navigationEvents.tryEmit(offset)
     }
 
+    private fun checkCloudProgressOnOpen(sha1: String) {
+        if (cloudCheckDone || sha1.isBlank()) return
+        cloudCheckDone = true
+        lifecycleScope.launch {
+            val check = try {
+                kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                    com.nightread.app.data.CloudProgressSyncHelper.fetchFresherProgressForBook(
+                        applicationContext,
+                        sha1
+                    )
+                }
+            } catch (_: Exception) {
+                null
+            } ?: return@launch
+
+            if (isFinishing || isDestroyed) return@launch
+            val msg = "В облаке (${check.backendName}) сохранена более свежая позиция чтения: " +
+                "${check.cloudPercent}% (сейчас: ${check.localPercent}%). Перейти к ней?"
+
+            GlassDialogHelper.showDialog(
+                context = this@BookReaderActivity,
+                title = "Найден свежий прогресс",
+                message = msg,
+                iconRes = R.drawable.ic_cloud_sync,
+                positiveText = "Перейти",
+                onPositive = {
+                    val resolved = check.resolved
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val db = AppDatabase.getDatabase(applicationContext)
+                        db.bookDao().updateProgressAndPage(
+                            sha1 = sha1,
+                            charOffset = resolved.charOffset,
+                            pageIndex = resolved.pageIndex,
+                            totalChars = resolved.totalChars,
+                            timestamp = resolved.lastReadTime
+                        )
+                        getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE).edit()
+                            .putInt("book_page_$sha1", resolved.pageIndex)
+                            .putInt("book_char_offset_$sha1", resolved.charOffset)
+                            .putLong("book_last_timestamp_$sha1", resolved.lastReadTime)
+                            .apply()
+                        runCatching {
+                            com.nightread.app.data.SafeProgressManager.getInstance(applicationContext)
+                                .saveProgressWithTimestamp(
+                                    bookId = sha1,
+                                    pageIndex = resolved.pageIndex,
+                                    totalPages = 0,
+                                    textOffset = resolved.charOffset,
+                                    timestamp = resolved.lastReadTime
+                                )
+                        }
+                        com.nightread.app.data.SyncSettingsManager.markProgressPushed(
+                            applicationContext,
+                            sha1,
+                            resolved.charOffset,
+                            resolved.lastReadTime
+                        )
+                        withContext(Dispatchers.Main) {
+                            currentCharOffset = resolved.charOffset
+                            navigateToOffset(resolved.charOffset)
+                            CustomToast.show(this@BookReaderActivity, "Переход к позиции ${check.cloudPercent}%")
+                        }
+                    }
+                },
+                negativeText = "Остаться"
+            )
+        }
+    }
+
     fun fetchAndShowFreeDictionary(word: String) {
         if (word.isBlank()) return
         lifecycleScope.launch {
             val result = DictionaryDownloader.lookupOffline(this@BookReaderActivity, word)
             val message = DictionaryDownloader.formatLookupSummary(result)
-            val dialogBuilder = com.google.android.material.dialog.MaterialAlertDialogBuilder(this@BookReaderActivity)
-                .setTitle("Словарь: ${word.trim()}")
-                .setMessage(message)
-                .setPositiveButton("ОК", null)
-            if (!result.translation.isNullOrBlank()) {
-                dialogBuilder.setNeutralButton("В заметки") { _, _ ->
-                    saveNoteForBook(word.trim(), result.translation)
-                }
-            }
-            dialogBuilder.show()
+            val hasTranslation = !result.translation.isNullOrBlank()
+            GlassDialogHelper.showDialog(
+                context = this@BookReaderActivity,
+                title = "Словарь: ${word.trim()}",
+                message = message,
+                iconRes = R.drawable.ic_word_translate,
+                positiveText = "Понятно",
+                neutralText = if (hasTranslation) "Сохранить в заметки" else null,
+                onNeutral = if (hasTranslation) {
+                    {
+                        saveNoteForBook(word.trim(), result.translation!!)
+                    }
+                } else null
+            )
         }
     }
 
@@ -200,11 +277,13 @@ class BookReaderActivity : FragmentActivity() {
     fun performSmartSearch(query: String) {
         if (query.isBlank() || openedBookText.isBlank()) return
         val matches = openedBookText.windowed(query.length, 1).count { it.equals(query, ignoreCase = true) }
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-            .setTitle("Поиск: '$query'")
-            .setMessage(if (matches > 0) "Найдено совпадений: $matches" else "Совпадений не найдено")
-            .setPositiveButton("ОК", null)
-            .show()
+        GlassDialogHelper.showDialog(
+            context = this,
+            title = "Поиск: «$query»",
+            message = if (matches > 0) "Найдено совпадений: $matches" else "Совпадений не найдено",
+            iconRes = R.drawable.ic_action_search,
+            positiveText = "ОК"
+        )
     }
 
     fun saveNoteForBook(word: String, note: String) {
@@ -365,8 +444,18 @@ class BookReaderActivity : FragmentActivity() {
         return ""
     }
 
+    override fun onResume() {
+        super.onResume()
+        readingSessionStartMs = android.os.SystemClock.elapsedRealtime()
+    }
+
     override fun onPause() {
         super.onPause()
+        if (readingSessionStartMs > 0L) {
+            val elapsedMs = android.os.SystemClock.elapsedRealtime() - readingSessionStartMs
+            readingSessionStartMs = 0L
+            com.nightread.app.data.ReadingStatsManager.recordReadingSession(applicationContext, elapsedMs)
+        }
         if (openedBookSha1.isNotEmpty()) {
             val sp = getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
             val savedOffset = sp.getInt("book_char_offset_$openedBookSha1", -1)

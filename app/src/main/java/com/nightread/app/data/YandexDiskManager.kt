@@ -176,6 +176,16 @@ object YandexDiskManager {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_TOKEN, token).apply()
         Log.d(TAG, "Yandex Disk OAuth Token saved successfully.")
+        runCatching {
+            if (SettingsManager.isAutoSyncEnabled(context)) {
+                com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
+                    context = context,
+                    forceReplace = true,
+                    targetProvider = SyncProvider.YANDEX_DISK,
+                    resetFromUserChange = false
+                )
+            }
+        }
     }
 
     /**

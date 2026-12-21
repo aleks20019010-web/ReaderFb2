@@ -6,23 +6,19 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.WorkRequest
 import androidx.work.workDataOf
 import com.nightread.app.data.KaraDavManager
 import com.nightread.app.data.SettingsManager
 import com.nightread.app.data.SyncProvider
 import com.nightread.app.data.YandexDiskManager
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -33,11 +29,12 @@ object AutoSyncScheduler {
     private const val TAG = "AutoSyncScheduler"
     private const val SCHEDULE_PREFS = "auto_sync_schedule_prefs"
     private const val KEY_NEXT_RUN_PREFIX = "next_auto_sync_at_"
+    private const val KEY_LAST_RESULT_TS_PREFIX = "last_auto_sync_ts_"
+    private const val KEY_LAST_RESULT_OK_PREFIX = "last_auto_sync_ok_"
+    private const val KEY_LAST_RESULT_MSG_PREFIX = "last_auto_sync_msg_"
     private const val REQUEST_CODE_YANDEX = 4101
     private const val REQUEST_CODE_KARADAV = 4102
-    private const val MISSED_WINDOW_MAX_AGE_MS = 18L * 60L * 60L * 1000L
-
-    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private const val MISSED_WINDOW_MAX_AGE_MS = 24L * 60L * 60L * 1000L
 
     fun scheduleAutoSync(
         context: Context,
@@ -81,43 +78,23 @@ object AutoSyncScheduler {
 
     /**
      * Вызывается из BroadcastReceiver по сигналу AlarmManager в заданное пользователем время.
+     * Работает на отдельном имени работы (immediateWorkNameFor), чтобы не отменять и не конфликтовать
+     * с отложенным плановым заданием WorkManager.
      */
     fun triggerImmediateAutoSyncFromAlarm(context: Context, provider: SyncProvider) {
         val appCtx = context.applicationContext
         try {
-            val isEnabledAndConfigured = when (provider) {
-                SyncProvider.YANDEX_DISK ->
-                    SettingsManager.isAutoSyncEnabled(appCtx) && YandexDiskManager.isAuthorized(appCtx)
-                SyncProvider.KARADAV ->
-                    SettingsManager.isKaraDavAutoSyncEnabled(appCtx) && KaraDavManager.isConfigured(appCtx)
-            }
-            if (!isEnabledAndConfigured) {
+            if (!isProviderEnabledAndConfigured(appCtx, provider)) {
                 cancelProviderAlarmAndWork(appCtx, provider)
                 return
             }
 
-            val workName = workNameFor(provider)
+            val immediateName = immediateWorkNameFor(provider)
             val providerMode = providerModeFor(provider)
             val workManager = WorkManager.getInstance(appCtx)
 
-            val isAlreadyRunning = runCatching {
-                workManager.getWorkInfosForUniqueWork(workName).get().any {
-                    it.state == WorkInfo.State.RUNNING
-                }
-            }.getOrDefault(false)
-
-            if (isAlreadyRunning) {
-                Log.d(TAG, "$workName already RUNNING when alarm fired; skipping duplicate enqueue")
-                return
-            }
-
-            // Immediately arm the next scheduled alarm as safety net in case Worker doesn't complete
-            val (timeStr, intervalDays) = when (provider) {
-                SyncProvider.YANDEX_DISK ->
-                    SettingsManager.getAutoSyncStartTime(appCtx) to SettingsManager.getAutoSyncIntervalDays(appCtx)
-                SyncProvider.KARADAV ->
-                    SettingsManager.getKaraDavAutoSyncStartTime(appCtx) to SettingsManager.getKaraDavAutoSyncIntervalDays(appCtx)
-            }
+            // Immediately arm the next scheduled occurrence as safety net
+            val (timeStr, intervalDays) = getScheduleConfig(appCtx, provider)
             val nextScheduledAt = calculateNextScheduledOccurrence(
                 timeStr = timeStr,
                 intervalDays = intervalDays,
@@ -125,20 +102,25 @@ object AutoSyncScheduler {
             )
             saveNextScheduledAt(appCtx, provider, nextScheduledAt)
             armAlarm(appCtx, provider, nextScheduledAt)
+            enqueueScheduledFutureWork(
+                context = appCtx,
+                provider = provider,
+                triggerAtMs = nextScheduledAt,
+                forceReplace = true
+            )
 
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
+            val isImmediateActive = runCatching {
+                workManager.getWorkInfosForUniqueWork(immediateName).get().any {
+                    it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED
+                }
+            }.getOrDefault(false)
 
-            val workRequest = OneTimeWorkRequestBuilder<AutoSyncWorker>()
-                .setConstraints(constraints)
-                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .setInputData(workDataOf(SyncWorker.KEY_SYNC_PROVIDER to providerMode))
-                .addTag(workName)
-                .build()
+            if (isImmediateActive) {
+                Log.d(TAG, "$immediateName already active when alarm fired; skipping duplicate enqueue")
+                return
+            }
 
-            // Replace any old delayed backup worker with an immediate run
-            workManager.enqueueUniqueWork(workName, ExistingWorkPolicy.REPLACE, workRequest)
+            enqueueImmediateWork(appCtx, provider, providerMode)
             Log.d(TAG, "Immediate auto sync enqueued from alarm for ${provider.id}")
         } catch (e: Exception) {
             Log.e(TAG, "Failed triggering immediate auto sync from alarm for ${provider.id}", e)
@@ -146,8 +128,9 @@ object AutoSyncScheduler {
     }
 
     /**
-     * Вызывается из AutoSyncWorker.finally для безопасного перепланирования следующего цикла
-     * без отмены текущего завершающегося Worker'а.
+     * Вызывается синхронно из AutoSyncWorker для безопасного перепланирования следующего цикла.
+     * Использует отдельное имя для плановой будущей задачи (delay > 0), поэтому текущий завершающийся
+     * Worker не отменяет сам себя и расписание сохраняется в SQLite WorkManager до выхода из doWork().
      */
     fun onAutoSyncFinished(
         context: Context,
@@ -155,34 +138,16 @@ object AutoSyncScheduler {
         succeeded: Boolean
     ) {
         val appCtx = context.applicationContext
-        val providers = when (providerMode) {
-            SyncWorker.PROVIDER_YANDEX -> listOf(SyncProvider.YANDEX_DISK)
-            SyncWorker.PROVIDER_KARADAV -> listOf(SyncProvider.KARADAV)
-            else -> listOf(SyncProvider.YANDEX_DISK, SyncProvider.KARADAV)
-        }
-
+        val providers = resolveProviders(providerMode)
         val nowMs = System.currentTimeMillis()
+
         for (provider in providers) {
-            val enabled = when (provider) {
-                SyncProvider.YANDEX_DISK ->
-                    SettingsManager.isAutoSyncEnabled(appCtx) && YandexDiskManager.isAuthorized(appCtx)
-                SyncProvider.KARADAV ->
-                    SettingsManager.isKaraDavAutoSyncEnabled(appCtx) && KaraDavManager.isConfigured(appCtx)
-            }
-            if (!enabled) {
+            if (!isProviderEnabledAndConfigured(appCtx, provider)) {
                 cancelProviderAlarmAndWork(appCtx, provider)
                 continue
             }
 
-            val timeStr = when (provider) {
-                SyncProvider.YANDEX_DISK -> SettingsManager.getAutoSyncStartTime(appCtx)
-                SyncProvider.KARADAV -> SettingsManager.getKaraDavAutoSyncStartTime(appCtx)
-            }
-            val intervalDays = when (provider) {
-                SyncProvider.YANDEX_DISK -> SettingsManager.getAutoSyncIntervalDays(appCtx)
-                SyncProvider.KARADAV -> SettingsManager.getKaraDavAutoSyncIntervalDays(appCtx)
-            }
-
+            val (timeStr, intervalDays) = getScheduleConfig(appCtx, provider)
             val nextScheduledAt = calculateNextScheduledOccurrence(
                 timeStr = timeStr,
                 intervalDays = intervalDays,
@@ -190,47 +155,41 @@ object AutoSyncScheduler {
             )
 
             val triggerAt = if (succeeded) {
-                saveNextScheduledAt(appCtx, provider, nextScheduledAt)
                 nextScheduledAt
             } else {
-                // Keep nextScheduledAt for the next scheduled clock occurrence,
-                // or retry in 30 min if that's well before the next scheduled time.
                 val retryAt = nowMs + TimeUnit.MINUTES.toMillis(30)
                 if (retryAt + TimeUnit.MINUTES.toMillis(10) < nextScheduledAt) {
-                    saveNextScheduledAt(appCtx, provider, nextScheduledAt)
                     retryAt
                 } else {
-                    saveNextScheduledAt(appCtx, provider, nextScheduledAt)
                     nextScheduledAt
                 }
             }
 
-            // Arm AlarmManager immediately (does not cancel running WorkManager worker)
+            saveNextScheduledAt(appCtx, provider, triggerAt)
             armAlarm(appCtx, provider, triggerAt)
-
-            // Enqueue WorkManager backup strictly AFTER current worker leaves RUNNING state
-            scheduleBackupWorkerAfterCompletion(appCtx, provider, triggerAt)
+            enqueueScheduledFutureWork(
+                context = appCtx,
+                provider = provider,
+                triggerAtMs = triggerAt,
+                forceReplace = true
+            )
         }
     }
 
     fun scheduleRetryWhenBusy(context: Context, providerMode: String) {
         val appCtx = context.applicationContext
-        val providers = when (providerMode) {
-            SyncWorker.PROVIDER_YANDEX -> listOf(SyncProvider.YANDEX_DISK)
-            SyncWorker.PROVIDER_KARADAV -> listOf(SyncProvider.KARADAV)
-            else -> listOf(SyncProvider.YANDEX_DISK, SyncProvider.KARADAV)
-        }
+        val providers = resolveProviders(providerMode)
         val retryAt = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(15)
         for (provider in providers) {
-            val enabled = when (provider) {
-                SyncProvider.YANDEX_DISK ->
-                    SettingsManager.isAutoSyncEnabled(appCtx) && YandexDiskManager.isAuthorized(appCtx)
-                SyncProvider.KARADAV ->
-                    SettingsManager.isKaraDavAutoSyncEnabled(appCtx) && KaraDavManager.isConfigured(appCtx)
-            }
-            if (enabled) {
+            if (isProviderEnabledAndConfigured(appCtx, provider)) {
+                saveNextScheduledAt(appCtx, provider, retryAt)
                 armAlarm(appCtx, provider, retryAt)
-                scheduleBackupWorkerAfterCompletion(appCtx, provider, retryAt)
+                enqueueScheduledFutureWork(
+                    context = appCtx,
+                    provider = provider,
+                    triggerAtMs = retryAt,
+                    forceReplace = true
+                )
             }
         }
     }
@@ -247,20 +206,76 @@ object AutoSyncScheduler {
         onAutoSyncFinished(context, mode, succeeded = false)
     }
 
+    fun recordAutoSyncOutcome(
+        context: Context,
+        provider: SyncProvider,
+        succeeded: Boolean,
+        message: String,
+        timestampMs: Long = System.currentTimeMillis()
+    ) {
+        val prefs = context.getSharedPreferences(SCHEDULE_PREFS, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putLong("$KEY_LAST_RESULT_TS_PREFIX${provider.id}", timestampMs)
+            .putBoolean("$KEY_LAST_RESULT_OK_PREFIX${provider.id}", succeeded)
+            .putString("$KEY_LAST_RESULT_MSG_PREFIX${provider.id}", message.take(120))
+            .apply()
+    }
+
     fun formatNextSyncSummary(context: Context, provider: SyncProvider): String? {
         val appCtx = context.applicationContext
-        val enabled = when (provider) {
-            SyncProvider.YANDEX_DISK ->
-                SettingsManager.isAutoSyncEnabled(appCtx) && YandexDiskManager.isAuthorized(appCtx)
-            SyncProvider.KARADAV ->
-                SettingsManager.isKaraDavAutoSyncEnabled(appCtx) && KaraDavManager.isConfigured(appCtx)
-        }
-        if (!enabled) return null
+        if (!isProviderEnabledAndConfigured(appCtx, provider)) return null
 
         val nextAt = getNextScheduledAt(appCtx, provider)
         if (nextAt <= 0L) return null
         val sdf = SimpleDateFormat("dd.MM в HH:mm", Locale.getDefault())
         return sdf.format(Date(nextAt))
+    }
+
+    fun formatLastSyncSummary(context: Context, provider: SyncProvider): String? {
+        val prefs = context.getSharedPreferences(SCHEDULE_PREFS, Context.MODE_PRIVATE)
+        val ts = prefs.getLong("$KEY_LAST_RESULT_TS_PREFIX${provider.id}", 0L)
+        if (ts <= 0L) return null
+        val ok = prefs.getBoolean("$KEY_LAST_RESULT_OK_PREFIX${provider.id}", false)
+        val msg = prefs.getString("$KEY_LAST_RESULT_MSG_PREFIX${provider.id}", "").orEmpty()
+        val sdf = SimpleDateFormat("dd.MM в HH:mm", Locale.getDefault())
+        val timeText = sdf.format(Date(ts))
+        return if (ok) {
+            if (msg.isNotBlank()) "Последний: $timeText ($msg)" else "Последний: $timeText"
+        } else {
+            if (msg.isNotBlank()) "Ошибка ($timeText): $msg" else "Ошибка: $timeText"
+        }
+    }
+
+    fun isProviderEnabledAndConfigured(context: Context, provider: SyncProvider): Boolean {
+        return when (provider) {
+            SyncProvider.YANDEX_DISK ->
+                SettingsManager.isAutoSyncEnabled(context) && YandexDiskManager.isAuthorized(context)
+            SyncProvider.KARADAV ->
+                SettingsManager.isKaraDavAutoSyncEnabled(context) && KaraDavManager.isConfigured(context)
+        }
+    }
+
+    fun workNameFor(provider: SyncProvider): String = when (provider) {
+        SyncProvider.YANDEX_DISK -> "YandexAutoSyncWork"
+        SyncProvider.KARADAV -> "KaraDavAutoSyncWork"
+    }
+
+    fun immediateWorkNameFor(provider: SyncProvider): String = when (provider) {
+        SyncProvider.YANDEX_DISK -> "YandexAutoSyncImmediateWork"
+        SyncProvider.KARADAV -> "KaraDavAutoSyncImmediateWork"
+    }
+
+    private fun resolveProviders(providerMode: String): List<SyncProvider> = when (providerMode) {
+        SyncWorker.PROVIDER_YANDEX -> listOf(SyncProvider.YANDEX_DISK)
+        SyncWorker.PROVIDER_KARADAV -> listOf(SyncProvider.KARADAV)
+        else -> listOf(SyncProvider.YANDEX_DISK, SyncProvider.KARADAV)
+    }
+
+    private fun getScheduleConfig(context: Context, provider: SyncProvider): Pair<String, Int> = when (provider) {
+        SyncProvider.YANDEX_DISK ->
+            SettingsManager.getAutoSyncStartTime(context) to SettingsManager.getAutoSyncIntervalDays(context)
+        SyncProvider.KARADAV ->
+            SettingsManager.getKaraDavAutoSyncStartTime(context) to SettingsManager.getKaraDavAutoSyncIntervalDays(context)
     }
 
     private fun scheduleProvider(
@@ -291,94 +306,94 @@ object AutoSyncScheduler {
             afterRun = afterRun
         )
 
-        val persistedNext = if (targetTimeMs <= nowMs + 1000L) {
+        val runNow = targetTimeMs <= nowMs + 2_000L
+        val futureTriggerMs = if (runNow) {
             calculateNextScheduledOccurrence(timeStr, intervalDays, nowMs)
         } else {
             targetTimeMs
         }
-        saveNextScheduledAt(context, provider, persistedNext)
-        armAlarm(context, provider, targetTimeMs)
 
-        val workName = workNameFor(provider)
-        val workManager = WorkManager.getInstance(context)
-        val isRunningNow = runCatching {
-            workManager.getWorkInfosForUniqueWork(workName).get().any {
-                it.state == WorkInfo.State.RUNNING
-            }
-        }.getOrDefault(false)
-
-        if (isRunningNow) {
-            // Never cancel a running worker with REPLACE
-            scheduleBackupWorkerAfterCompletion(context, provider, targetTimeMs)
-            return
-        }
-
-        val delayMs = (targetTimeMs - nowMs).coerceAtLeast(0L)
-        enqueueBackupWork(context, provider, delayMs, forceReplace = forceReplace || delayMs == 0L)
-        Log.d(
-            TAG,
-            "Scheduled ${provider.id} auto sync in ${delayMs / 60_000}m (${Date(targetTimeMs)})"
+        saveNextScheduledAt(context, provider, futureTriggerMs)
+        // Always arm AlarmManager for the future scheduled occurrence (never now+5s, which raced with immediate work)
+        armAlarm(context, provider, futureTriggerMs)
+        enqueueScheduledFutureWork(
+            context = context,
+            provider = provider,
+            triggerAtMs = futureTriggerMs,
+            forceReplace = forceReplace
         )
-    }
 
-    private fun scheduleBackupWorkerAfterCompletion(
-        context: Context,
-        provider: SyncProvider,
-        triggerAtMs: Long
-    ) {
-        val workName = workNameFor(provider)
-        backgroundScope.launch {
-            val workManager = WorkManager.getInstance(context)
-            for (attempt in 0 until 15) {
-                val running = runCatching {
-                    workManager.getWorkInfosForUniqueWork(workName).get().any {
-                        it.state == WorkInfo.State.RUNNING
-                    }
-                }.getOrDefault(false)
-                if (!running) break
-                delay(400L)
-            }
-            val delayMs = (triggerAtMs - System.currentTimeMillis()).coerceAtLeast(0L)
-            enqueueBackupWork(context, provider, delayMs, forceReplace = true)
+        if (runNow) {
+            enqueueImmediateWork(context, provider, providerModeFor(provider))
+            Log.d(TAG, "Missed window detected for ${provider.id}; running immediate auto sync now, next=${Date(futureTriggerMs)}")
+        } else {
+            val delayMin = ((futureTriggerMs - nowMs).coerceAtLeast(0L)) / 60_000L
+            Log.d(TAG, "Scheduled ${provider.id} auto sync in ${delayMin}m (${Date(futureTriggerMs)})")
         }
     }
 
-    private fun enqueueBackupWork(
+    private fun enqueueImmediateWork(
         context: Context,
         provider: SyncProvider,
-        delayMs: Long,
-        forceReplace: Boolean
+        providerMode: String
     ) {
-        val workName = workNameFor(provider)
-        val providerMode = providerModeFor(provider)
+        val immediateName = immediateWorkNameFor(provider)
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
 
-        val builder = OneTimeWorkRequestBuilder<AutoSyncWorker>()
+        val request = OneTimeWorkRequestBuilder<AutoSyncWorker>()
+            .setConstraints(constraints)
+            .setInputData(workDataOf(SyncWorker.KEY_SYNC_PROVIDER to providerMode))
+            .setBackoffCriteria(
+                BackoffPolicy.EXPONENTIAL,
+                WorkRequest.MIN_BACKOFF_MILLIS,
+                TimeUnit.MILLISECONDS
+            )
+            .addTag(immediateName)
+            .build()
+
+        // KEEP ensures duplicate alarms or startup checks never cancel an active/queued immediate run
+        WorkManager.getInstance(context).enqueueUniqueWork(immediateName, ExistingWorkPolicy.KEEP, request)
+    }
+
+    private fun enqueueScheduledFutureWork(
+        context: Context,
+        provider: SyncProvider,
+        triggerAtMs: Long,
+        forceReplace: Boolean
+    ) {
+        val workName = workNameFor(provider)
+        val providerMode = providerModeFor(provider)
+        val delayMs = (triggerAtMs - System.currentTimeMillis()).coerceAtLeast(TimeUnit.MINUTES.toMillis(1))
+
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        val request = OneTimeWorkRequestBuilder<AutoSyncWorker>()
             .setConstraints(constraints)
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
             .setInputData(workDataOf(SyncWorker.KEY_SYNC_PROVIDER to providerMode))
             .addTag(workName)
-
-        if (delayMs == 0L) {
-            builder.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-        }
+            .build()
 
         val policy = if (forceReplace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
-        WorkManager.getInstance(context).enqueueUniqueWork(workName, policy, builder.build())
+        WorkManager.getInstance(context).enqueueUniqueWork(workName, policy, request)
     }
 
     private fun cancelProviderAlarmAndWork(context: Context, provider: SyncProvider) {
         clearNextScheduledAt(context, provider)
         cancelAlarm(context, provider)
-        WorkManager.getInstance(context).cancelUniqueWork(workNameFor(provider))
+        val wm = WorkManager.getInstance(context)
+        wm.cancelUniqueWork(workNameFor(provider))
+        wm.cancelUniqueWork(immediateWorkNameFor(provider))
     }
 
     private fun armAlarm(context: Context, provider: SyncProvider, triggerAtMs: Long) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pendingIntent = buildAlarmPendingIntent(context, provider)
-        val safeTrigger = triggerAtMs.coerceAtLeast(System.currentTimeMillis() + 5_000L)
+        val safeTrigger = triggerAtMs.coerceAtLeast(System.currentTimeMillis() + 15_000L)
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -449,8 +464,6 @@ object AutoSyncScheduler {
         }
 
         if (resetFromUserChange) {
-            // User explicitly toggled auto-sync or edited time/interval in Settings:
-            // schedule at the very next occurrence of HH:mm (today if still ahead, otherwise tomorrow).
             val target = todayTarget.clone() as Calendar
             if (target.timeInMillis <= nowMs + 2_000L) {
                 target.add(Calendar.DAY_OF_YEAR, 1)
@@ -462,7 +475,7 @@ object AutoSyncScheduler {
             return calculateNextScheduledOccurrence(timeStr, intervalDays, nowMs)
         }
 
-        // App startup / Boot / Time change: preserve valid future schedule
+        // Preserve valid future schedule
         if (savedNextAt > nowMs + 2_000L) {
             return savedNextAt
         }
@@ -497,8 +510,6 @@ object AutoSyncScheduler {
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
         }
-        // If today's target has passed OR is within the next 10 minutes (e.g. just finished running around HH:mm),
-        // advance by the configured intervalDays.
         if (target.timeInMillis <= nowMs + TimeUnit.MINUTES.toMillis(10)) {
             target.add(Calendar.DAY_OF_YEAR, safeInterval)
         }
@@ -513,11 +524,6 @@ object AutoSyncScheduler {
         val hour = (parts.getOrNull(0)?.toIntOrNull() ?: 3).coerceIn(0, 23)
         val minute = (parts.getOrNull(1)?.toIntOrNull() ?: 0).coerceIn(0, 59)
         return hour to minute
-    }
-
-    private fun workNameFor(provider: SyncProvider): String = when (provider) {
-        SyncProvider.YANDEX_DISK -> "YandexAutoSyncWork"
-        SyncProvider.KARADAV -> "KaraDavAutoSyncWork"
     }
 
     private fun providerModeFor(provider: SyncProvider): String = when (provider) {

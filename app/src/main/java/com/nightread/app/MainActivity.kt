@@ -307,6 +307,7 @@ class MainActivity : BaseActivity() {
 
         navView.setNavigationItemSelectedListener { menuItem ->
             when (menuItem.itemId) {
+                R.id.nav_stats -> openStatsFragment()
                 R.id.nav_sync -> openSyncFragment()
                 R.id.nav_favorites -> openFavoritesFragment()
                 R.id.nav_new_books -> openNewBooksFragment()
@@ -399,6 +400,12 @@ class MainActivity : BaseActivity() {
         }
         supportFragmentManager.beginTransaction()
             .replace(R.id.fragment_container, fragment)
+            .commit()
+    }
+
+    fun openStatsFragment() {
+        supportFragmentManager.beginTransaction()
+            .replace(R.id.fragment_container, com.nightread.app.ui.ReadingStatsFragment())
             .commit()
     }
 

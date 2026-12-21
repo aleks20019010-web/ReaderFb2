@@ -40,6 +40,8 @@ fun ReaderWebViewComponent(
     textColorHex: String = "#000000",
     bgColorHex: String = "#FFFFFF",
     isHyphenationEnabled: Boolean = true,
+    textAlignment: String = "justify",
+    paragraphIndentDp: Int = 12,
     pageAnimation: String = "slide",
     topPaddingDp: Int = 0,
     bottomPaddingDp: Int = 20,
@@ -319,14 +321,14 @@ fun ReaderWebViewComponent(
                 }
 
                 lastLoadedHtml = htmlContent
-                lastStyleKey = "$fontFamily-$fontSize-$fontWeight-$lineHeight-$textColorHex-$bgColorHex-$isHyphenationEnabled-$topPaddingDp-$bottomPaddingDp-$leftPaddingDp-$rightPaddingDp"
+                lastStyleKey = "$fontFamily-$fontSize-$fontWeight-$lineHeight-$textColorHex-$bgColorHex-$isHyphenationEnabled-$topPaddingDp-$bottomPaddingDp-$leftPaddingDp-$rightPaddingDp-$textAlignment-$paragraphIndentDp"
                 lastAnimationMode = pageAnimation
                 loadDataWithBaseURL(null, htmlContent, "text/html", "UTF-8", null)
                 latestOnWebViewCreated(this)
             }
         },
         update = { view ->
-            val currentStyleKey = "$fontFamily-$fontSize-$fontWeight-$lineHeight-$textColorHex-$bgColorHex-$isHyphenationEnabled-$topPaddingDp-$bottomPaddingDp-$leftPaddingDp-$rightPaddingDp"
+            val currentStyleKey = "$fontFamily-$fontSize-$fontWeight-$lineHeight-$textColorHex-$bgColorHex-$isHyphenationEnabled-$topPaddingDp-$bottomPaddingDp-$leftPaddingDp-$rightPaddingDp-$textAlignment-$paragraphIndentDp"
 
             if (htmlContent != lastLoadedHtml) {
                 lastLoadedHtml = htmlContent
@@ -348,7 +350,8 @@ fun ReaderWebViewComponent(
                     val safeFont = escapeJsSingleQuoted(fontFamily)
                     val safeTextColor = escapeJsSingleQuoted(textColorHex)
                     val safeBgColor = escapeJsSingleQuoted(bgColorHex)
-                    val jsCode = "if (window.updateStyles) { window.updateStyles('$safeFont', $fontSize,$fontWeight, $lineHeight, '$safeTextColor', '$safeBgColor',${if (isHyphenationEnabled) "true" else "false"}, $topPaddingDp,$bottomPaddingDp, $leftPaddingDp,$rightPaddingDp); }"
+                    val safeAlign = escapeJsSingleQuoted(textAlignment)
+                    val jsCode = "if (window.updateStyles) { window.updateStyles('$safeFont', $fontSize,$fontWeight, $lineHeight, '$safeTextColor', '$safeBgColor',${if (isHyphenationEnabled) "true" else "false"}, $topPaddingDp,$bottomPaddingDp, $leftPaddingDp,$rightPaddingDp, '$safeAlign', $paragraphIndentDp); }"
                     view.evaluateJavascript(jsCode, null)
                 } else if (targetOffset != null && targetOffset != lastSentTargetOffset) {
                     lastSentTargetOffset = targetOffset

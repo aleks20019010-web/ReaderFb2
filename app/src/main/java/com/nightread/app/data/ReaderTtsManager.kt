@@ -10,11 +10,19 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 import java.util.UUID
+
+data class TtsVoiceOption(
+    val name: String,
+    val label: String,
+    val localeTag: String,
+    val isNetwork: Boolean
+)
 
 data class TtsSegment(
     val index: Int,
@@ -29,10 +37,13 @@ data class ReaderTtsState(
     val isReady: Boolean = false,
     val isPlaying: Boolean = false,
     val speechRate: Float = 1.0f,
+    val pitch: Float = 1.0f,
+    val voiceName: String = "",
     val currentSegmentIndex: Int = 0,
     val totalSegments: Int = 0,
     val currentSnippet: String = "",
     val currentCharOffset: Int = 0,
+    val currentEndOffset: Int = 0,
     val errorMessage: String? = null
 )
 
@@ -43,11 +54,12 @@ class ReaderTtsManager(
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _state = MutableStateFlow(
         ReaderTtsState(
-            speechRate = prefs.getFloat(KEY_TTS_SPEED, 1.0f).coerceIn(0.8f, 1.75f)
+            speechRate = SettingsManager.getTtsSpeechRate(appContext),
+            pitch = SettingsManager.getTtsPitch(appContext),
+            voiceName = SettingsManager.getTtsVoiceName(appContext)
         )
     )
     val state: StateFlow<ReaderTtsState> = _state.asStateFlow()
@@ -86,7 +98,7 @@ class ReaderTtsManager(
             currentSnippet = parsed.getOrNull(curIdx)?.text.orEmpty()
         )
         if (_state.value.isReady) {
-            applyPreferredLanguage()
+            applyVoiceOrLanguage()
         }
     }
 
@@ -108,7 +120,8 @@ class ReaderTtsManager(
             currentSegmentIndex = targetIndex,
             totalSegments = segments.size,
             currentSnippet = segments[targetIndex].text,
-            currentCharOffset = segments[targetIndex].startOffset
+            currentCharOffset = segments[targetIndex].startOffset,
+            currentEndOffset = segments[targetIndex].endOffset
         )
         playAtIndex(targetIndex)
     }
@@ -147,6 +160,7 @@ class ReaderTtsManager(
             currentSegmentIndex = nextIdx,
             currentSnippet = seg.text,
             currentCharOffset = seg.startOffset,
+            currentEndOffset = seg.endOffset,
             errorMessage = null
         )
         onOffsetChanged(seg.startOffset)
@@ -163,6 +177,7 @@ class ReaderTtsManager(
             currentSegmentIndex = prevIdx,
             currentSnippet = seg.text,
             currentCharOffset = seg.startOffset,
+            currentEndOffset = seg.endOffset,
             errorMessage = null
         )
         onOffsetChanged(seg.startOffset)
@@ -175,13 +190,41 @@ class ReaderTtsManager(
         val current = _state.value.speechRate
         val idx = SPEED_PRESETS.indexOfFirst { kotlin.math.abs(it - current) < 0.05f }
         val nextSpeed = SPEED_PRESETS[(idx + 1) % SPEED_PRESETS.size]
-        prefs.edit().putFloat(KEY_TTS_SPEED, nextSpeed).apply()
+        SettingsManager.setTtsSpeechRate(appContext, nextSpeed)
         _state.value = _state.value.copy(speechRate = nextSpeed)
         runCatching { tts?.setSpeechRate(nextSpeed) }
         if (_state.value.isPlaying) {
             playAtIndex(_state.value.currentSegmentIndex)
         }
         return nextSpeed
+    }
+
+    fun syncSettingsFromPrefs() {
+        val newRate = SettingsManager.getTtsSpeechRate(appContext)
+        val newPitch = SettingsManager.getTtsPitch(appContext)
+        val newVoice = SettingsManager.getTtsVoiceName(appContext)
+        val prev = _state.value
+        val changed = kotlin.math.abs(prev.speechRate - newRate) > 0.005f ||
+            kotlin.math.abs(prev.pitch - newPitch) > 0.005f ||
+            prev.voiceName != newVoice
+        if (!changed) return
+
+        _state.value = prev.copy(
+            speechRate = newRate,
+            pitch = newPitch,
+            voiceName = newVoice
+        )
+        val engine = tts
+        if (engine != null && _state.value.isReady) {
+            runCatching { engine.setSpeechRate(newRate) }
+            runCatching { engine.setPitch(newPitch) }
+            if (prev.voiceName != newVoice) {
+                applyVoiceOrLanguage()
+            }
+            if (_state.value.isPlaying) {
+                playAtIndex(_state.value.currentSegmentIndex)
+            }
+        }
     }
 
     fun stopAndClose() {
@@ -207,7 +250,11 @@ class ReaderTtsManager(
         }
         tts = null
         abandonAudioFocus()
-        _state.value = ReaderTtsState(speechRate = _state.value.speechRate)
+        _state.value = ReaderTtsState(
+            speechRate = _state.value.speechRate,
+            pitch = _state.value.pitch,
+            voiceName = _state.value.voiceName
+        )
     }
 
     private fun playAtIndex(index: Int) {
@@ -236,6 +283,7 @@ class ReaderTtsManager(
 
         val engine = tts ?: return
         runCatching { engine.setSpeechRate(_state.value.speechRate) }
+        runCatching { engine.setPitch(_state.value.pitch) }
 
         val token = "tts_${safeIdx}_${UUID.randomUUID()}"
         activeUtteranceToken = token
@@ -256,6 +304,7 @@ class ReaderTtsManager(
                 totalSegments = segments.size,
                 currentSnippet = segment.text,
                 currentCharOffset = segment.startOffset,
+                currentEndOffset = segment.endOffset,
                 errorMessage = null
             )
         } else {
@@ -280,8 +329,10 @@ class ReaderTtsManager(
             mainHandler.post {
                 if (isReleased) return@post
                 if (status == TextToSpeech.SUCCESS) {
-                    applyPreferredLanguage()
+                    tts?.let { cacheVoicesFromEngine(it) }
+                    applyVoiceOrLanguage()
                     tts?.setSpeechRate(_state.value.speechRate)
+                    tts?.setPitch(_state.value.pitch)
                     attachUtteranceListener()
                     _state.value = _state.value.copy(
                         isInitializing = false,
@@ -304,6 +355,21 @@ class ReaderTtsManager(
                 }
             }
         }
+    }
+
+    private fun applyVoiceOrLanguage() {
+        val engine = tts ?: return
+        val desiredVoice = _state.value.voiceName
+        if (desiredVoice.isNotBlank()) {
+            val matched = runCatching {
+                engine.voices?.firstOrNull { it.name == desiredVoice }
+            }.getOrNull()
+            if (matched != null) {
+                val setOk = runCatching { engine.setVoice(matched) }.getOrDefault(TextToSpeech.ERROR)
+                if (setOk == TextToSpeech.SUCCESS) return
+            }
+        }
+        applyPreferredLanguage()
     }
 
     private fun applyPreferredLanguage() {
@@ -336,7 +402,8 @@ class ReaderTtsManager(
                         isPlaying = true,
                         currentSegmentIndex = idx,
                         currentSnippet = seg.text,
-                        currentCharOffset = seg.startOffset
+                        currentCharOffset = seg.startOffset,
+                        currentEndOffset = seg.endOffset
                     )
                     onOffsetChanged(seg.startOffset)
                 }
@@ -433,10 +500,10 @@ class ReaderTtsManager(
     }
 
     companion object {
-        private const val PREFS_NAME = "reader_prefs"
-        private const val KEY_TTS_SPEED = "tts_speech_rate"
         private const val MAX_CHUNK_CHARS = 340
         private val SPEED_PRESETS = listOf(0.8f, 1.0f, 1.25f, 1.5f, 1.75f)
+        @Volatile
+        private var cachedVoices: List<TtsVoiceOption>? = null
 
         private val MARKUP_TAG_REGEX = Regex(
             """\[/?(?:CHAPTER|ANNOTATION|PROLOGUE|CITE|SUP|NOTE|TITLE|SUBTITLE|EPIGRAPH|POEM|STANZA|IMG[^\]]*)]|</?CHAPTER>|<[^>]*>""",
@@ -446,12 +513,100 @@ class ReaderTtsManager(
 
         fun formatSpeedLabel(rate: Float): String {
             return when {
-                kotlin.math.abs(rate - 0.8f) < 0.05f -> "0.8×"
-                kotlin.math.abs(rate - 1.0f) < 0.05f -> "1×"
-                kotlin.math.abs(rate - 1.25f) < 0.05f -> "1.25×"
-                kotlin.math.abs(rate - 1.5f) < 0.05f -> "1.5×"
-                kotlin.math.abs(rate - 1.75f) < 0.05f -> "1.75×"
-                else -> String.format(Locale.US, "%.2g×", rate)
+                kotlin.math.abs(rate - 0.8f) < 0.03f -> "0.8×"
+                kotlin.math.abs(rate - 1.0f) < 0.03f -> "1×"
+                kotlin.math.abs(rate - 1.25f) < 0.03f -> "1.25×"
+                kotlin.math.abs(rate - 1.5f) < 0.03f -> "1.5×"
+                kotlin.math.abs(rate - 1.75f) < 0.03f -> "1.75×"
+                else -> String.format(Locale.US, "%.2f×", rate).trimEnd('0').trimEnd('.')
+                    .let { if (it.endsWith("×")) it else "${it}×" }
+            }
+        }
+
+        fun formatPitchLabel(pitch: Float): String {
+            return when {
+                kotlin.math.abs(pitch - 1.0f) < 0.03f -> "1.0×"
+                else -> String.format(Locale.US, "%.2f×", pitch).trimEnd('0').trimEnd('.')
+                    .let { if (it.endsWith("×")) it else "${it}×" }
+            }
+        }
+
+        fun loadAvailableVoices(context: Context, onLoaded: (List<TtsVoiceOption>) -> Unit) {
+            val mainHandler = Handler(Looper.getMainLooper())
+            val cached = cachedVoices
+            if (!cached.isNullOrEmpty()) {
+                mainHandler.post { onLoaded(cached) }
+                return
+            }
+            val appCtx = context.applicationContext ?: context
+            var tempEngine: TextToSpeech? = null
+            tempEngine = TextToSpeech(appCtx) { status ->
+                mainHandler.post {
+                    val engine = tempEngine
+                    val list = if (status == TextToSpeech.SUCCESS && engine != null) {
+                        cacheVoicesFromEngine(engine)
+                    } else {
+                        emptyList()
+                    }
+                    runCatching { engine?.shutdown() }
+                    tempEngine = null
+                    onLoaded(list)
+                }
+            }
+        }
+
+        private fun cacheVoicesFromEngine(engine: TextToSpeech): List<TtsVoiceOption> {
+            val rawVoices: Set<Voice> = runCatching { engine.voices }.getOrNull() ?: emptySet()
+            val mapped = rawVoices
+                .filter { it.name.isNotBlank() }
+                .sortedWith(
+                    compareBy<Voice>(
+                        {
+                            when (it.locale?.language?.lowercase(Locale.US)) {
+                                "ru" -> 0
+                                "en" -> 1
+                                else -> 2
+                            }
+                        },
+                        { if (it.isNetworkConnectionRequired) 1 else 0 },
+                        { it.locale?.toLanguageTag().orEmpty() },
+                        { it.name }
+                    )
+                )
+                .map { voice ->
+                    val loc = voice.locale
+                    val localeTag = loc?.toLanguageTag().orEmpty()
+                    val langDisplay = loc?.getDisplayLanguage(Locale("ru"))
+                        ?.replaceFirstChar { ch -> ch.titlecase(Locale("ru")) }
+                        .orEmpty()
+                        .ifBlank { localeTag }
+                    val shortCode = buildShortVoiceCode(voice.name)
+                    val netSuffix = if (voice.isNetworkConnectionRequired) " • онлайн" else ""
+                    val label = "$langDisplay ($localeTag) • $shortCode$netSuffix"
+                    TtsVoiceOption(
+                        name = voice.name,
+                        label = label,
+                        localeTag = localeTag,
+                        isNetwork = voice.isNetworkConnectionRequired
+                    )
+                }
+            if (mapped.isNotEmpty()) {
+                cachedVoices = mapped
+            }
+            return mapped
+        }
+
+        private fun buildShortVoiceCode(rawName: String): String {
+            val cleaned = rawName
+                .substringBefore("-local")
+                .substringBefore("-network")
+                .replace(Regex("^[a-z]{2}-[a-zA-Z]{2}-x-"), "")
+                .replace(Regex("^[a-z]{2}_[A-Z]{2}_"), "")
+                .trim('-', '_', ' ')
+            return if (cleaned.isNotBlank()) {
+                if (cleaned.length > 14) cleaned.take(14) else cleaned
+            } else {
+                rawName.take(12)
             }
         }
 

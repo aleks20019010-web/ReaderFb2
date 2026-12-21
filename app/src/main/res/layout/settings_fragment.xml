@@ -78,13 +78,13 @@
                     android:textColor="@color/text_primary" />
             </LinearLayout>
 
-            <!-- ================= СИНХРОНИЗАЦИЯ ================= -->
+            <!-- ================= ЯНДЕКС ДИСК СИНХРОНИЗАЦИЯ ================= -->
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 android:layout_marginBottom="8dp"
-                android:text="@string/settings_section_sync"
+                android:text="@string/settings_yandex_sync_title"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp"
                 android:textStyle="bold"
@@ -119,10 +119,19 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="@string/settings_auto_sync_desc"
+                        android:text="@string/settings_yandex_sync_desc"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"
                         android:layout_marginTop="2dp" />
+
+                    <TextView
+                        android:id="@+id/tvYandexAutoSyncStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/accent"
+                        android:textSize="11sp"
+                        android:layout_marginTop="4dp"
+                        android:visibility="gone" />
                 </LinearLayout>
 
                 <androidx.appcompat.widget.SwitchCompat
@@ -263,6 +272,15 @@
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"
                         android:layout_marginTop="2dp" />
+
+                    <TextView
+                        android:id="@+id/tvKaraDavAutoSyncStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/accent"
+                        android:textSize="11sp"
+                        android:layout_marginTop="4dp"
+                        android:visibility="gone" />
                 </LinearLayout>
 
                 <androidx.appcompat.widget.SwitchCompat

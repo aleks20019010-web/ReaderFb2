@@ -47,7 +47,7 @@
                 android:id="@+id/tvDictBadge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="МГНОВЕННЫЙ СЛОВАРЬ"
+                android:text="ОФЛАЙН-СЛОВАРЬ • EN ↔ RU"
                 android:textSize="11sp"
                 android:textStyle="bold"
                 android:letterSpacing="0.06"

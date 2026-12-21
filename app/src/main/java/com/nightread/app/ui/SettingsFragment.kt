@@ -151,7 +151,23 @@ class SettingsFragment : Fragment() {
             CleanupDialogFragment().show(parentFragmentManager, "CleanupDialogFragment")
         }
 
-        // --- СИНХРОНИЗАЦИЯ ---
+        // --- ЯНДЕКС ДИСК СИНХРОНИЗАЦИЯ ---
+        val tvYandexStatus = view.findViewById<TextView>(R.id.tvYandexAutoSyncStatus)
+        val tvKaraDavStatus = view.findViewById<TextView>(R.id.tvKaraDavAutoSyncStatus)
+
+        fun refreshAutoSyncStatuses() {
+            updateProviderAutoSyncStatus(
+                ctx = ctx,
+                view = tvYandexStatus,
+                provider = com.nightread.app.data.SyncProvider.YANDEX_DISK
+            )
+            updateProviderAutoSyncStatus(
+                ctx = ctx,
+                view = tvKaraDavStatus,
+                provider = com.nightread.app.data.SyncProvider.KARADAV
+            )
+        }
+
         val switchAutoSync = view.findViewById<SwitchCompat>(R.id.switchAutoSync)
         switchAutoSync.isChecked = SettingsManager.isAutoSyncEnabled(ctx)
         switchAutoSync.setOnCheckedChangeListener { _, isChecked ->
@@ -162,6 +178,7 @@ class SettingsFragment : Fragment() {
                 targetProvider = com.nightread.app.data.SyncProvider.YANDEX_DISK,
                 resetFromUserChange = true
             )
+            refreshAutoSyncStatuses()
             if (isChecked) {
                 if (!com.nightread.app.data.YandexDiskManager.isAuthorized(ctx)) {
                     CustomToast.show(ctx, "Автосинхронизация включена. Подключите Яндекс Диск в разделе Синхронизация")
@@ -205,6 +222,7 @@ class SettingsFragment : Fragment() {
                             targetProvider = com.nightread.app.data.SyncProvider.YANDEX_DISK,
                             resetFromUserChange = true
                         )
+                        refreshAutoSyncStatuses()
                     }
                 }
             }
@@ -231,6 +249,7 @@ class SettingsFragment : Fragment() {
                         targetProvider = com.nightread.app.data.SyncProvider.YANDEX_DISK,
                         resetFromUserChange = true
                     )
+                    refreshAutoSyncStatuses()
                     val summary = com.nightread.app.service.AutoSyncScheduler.formatNextSyncSummary(
                         ctx,
                         com.nightread.app.data.SyncProvider.YANDEX_DISK
@@ -253,6 +272,7 @@ class SettingsFragment : Fragment() {
                 targetProvider = com.nightread.app.data.SyncProvider.KARADAV,
                 resetFromUserChange = true
             )
+            refreshAutoSyncStatuses()
             if (isChecked) {
                 if (!com.nightread.app.data.KaraDavManager.isConfigured(ctx)) {
                     CustomToast.show(ctx, "Автосинхронизация включена. Настройте KaraDAV в разделе Синхронизация")
@@ -289,6 +309,7 @@ class SettingsFragment : Fragment() {
                             targetProvider = com.nightread.app.data.SyncProvider.KARADAV,
                             resetFromUserChange = true
                         )
+                        refreshAutoSyncStatuses()
                     }
                 }
             }
@@ -315,6 +336,7 @@ class SettingsFragment : Fragment() {
                         targetProvider = com.nightread.app.data.SyncProvider.KARADAV,
                         resetFromUserChange = true
                     )
+                    refreshAutoSyncStatuses()
                     val summary = com.nightread.app.service.AutoSyncScheduler.formatNextSyncSummary(
                         ctx,
                         com.nightread.app.data.SyncProvider.KARADAV
@@ -325,6 +347,8 @@ class SettingsFragment : Fragment() {
                 }
             }, hour, minute, true).show()
         }
+
+        refreshAutoSyncStatuses()
 
         // --- РЕЗЕРВНОЕ КОПИРОВАНИЕ И ОЧИСТКА ---
         view.findViewById<Button>(R.id.btnExportBackup)?.setOnClickListener {
@@ -368,16 +392,21 @@ class SettingsFragment : Fragment() {
         }
 
         view.findViewById<Button>(R.id.btnClearLibrary).setOnClickListener {
-            AlertDialog.Builder(ctx)
-                .setTitle(R.string.settings_clear_library_confirm_title)
-                .setMessage(R.string.settings_clear_library_confirm_msg)
-                .setPositiveButton(R.string.settings_clear_library_confirm_ok) { _, _ ->
+            GlassDialogHelper.showDialog(
+                context = ctx,
+                title = getString(R.string.settings_clear_library_confirm_title),
+                message = getString(R.string.settings_clear_library_confirm_msg),
+                iconRes = R.drawable.ic_action_delete,
+                iconTint = GlassDialogHelper.DANGER,
+                positiveText = getString(R.string.settings_clear_library_confirm_ok),
+                positiveDestructive = true,
+                onPositive = {
                     viewModel.clearLibrary()
                     viewModel.cancelAllScanningTasks()
                     CustomToast.show(ctx, getString(R.string.settings_toast_library_cleared))
-                }
-                .setNegativeButton(R.string.settings_clear_library_confirm_cancel, null)
-                .show()
+                },
+                negativeText = getString(R.string.settings_clear_library_confirm_cancel)
+            )
         }
 
         view.findViewById<Button>(R.id.btnBugReport)?.setOnClickListener {
@@ -409,18 +438,80 @@ class SettingsFragment : Fragment() {
 
     private fun showPickBackgroundDialog() {
         val ctx = context ?: return
-        val options = arrayOf(
+        val options = listOf(
             getString(R.string.settings_pick_bg_dialog_light),
             getString(R.string.settings_pick_bg_dialog_dark)
         )
-        AlertDialog.Builder(ctx)
-            .setTitle(R.string.settings_pick_bg_dialog_title)
-            .setItems(options) { _, which ->
+        GlassDialogHelper.showItemsDialog(
+            context = ctx,
+            title = getString(R.string.settings_pick_bg_dialog_title),
+            items = options,
+            iconRes = R.drawable.ic_action_theme,
+            onSelected = { which ->
                 isSelectingForNightMode = (which == 1)
                 CustomToast.show(ctx, "Рекомендуемый размер изображения: под разрешение экрана (например, 1080x1920)")
                 pickBackgroundLauncher.launch("image/*")
+            },
+            negativeText = getString(android.R.string.cancel)
+        )
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val ctx = context ?: return
+        val root = view ?: return
+        updateProviderAutoSyncStatus(
+            ctx = ctx,
+            view = root.findViewById(R.id.tvYandexAutoSyncStatus),
+            provider = com.nightread.app.data.SyncProvider.YANDEX_DISK
+        )
+        updateProviderAutoSyncStatus(
+            ctx = ctx,
+            view = root.findViewById(R.id.tvKaraDavAutoSyncStatus),
+            provider = com.nightread.app.data.SyncProvider.KARADAV
+        )
+    }
+
+    private fun updateProviderAutoSyncStatus(
+        ctx: android.content.Context,
+        view: TextView?,
+        provider: com.nightread.app.data.SyncProvider
+    ) {
+        if (view == null) return
+        val isEnabled = when (provider) {
+            com.nightread.app.data.SyncProvider.YANDEX_DISK -> SettingsManager.isAutoSyncEnabled(ctx)
+            com.nightread.app.data.SyncProvider.KARADAV -> SettingsManager.isKaraDavAutoSyncEnabled(ctx)
+        }
+        if (!isEnabled) {
+            view.visibility = View.GONE
+            return
+        }
+        val isConfigured = when (provider) {
+            com.nightread.app.data.SyncProvider.YANDEX_DISK -> com.nightread.app.data.YandexDiskManager.isAuthorized(ctx)
+            com.nightread.app.data.SyncProvider.KARADAV -> com.nightread.app.data.KaraDavManager.isConfigured(ctx)
+        }
+        if (!isConfigured) {
+            view.text = when (provider) {
+                com.nightread.app.data.SyncProvider.YANDEX_DISK -> "Не подключён Яндекс Диск"
+                com.nightread.app.data.SyncProvider.KARADAV -> "Сервер KaraDAV не настроен"
             }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+            view.setTextColor(android.graphics.Color.parseColor("#E5A855"))
+            view.visibility = View.VISIBLE
+            return
+        }
+        val lines = mutableListOf<String>()
+        com.nightread.app.service.AutoSyncScheduler.formatNextSyncSummary(ctx, provider)?.let {
+            lines.add("Следующий запуск: $it")
+        }
+        com.nightread.app.service.AutoSyncScheduler.formatLastSyncSummary(ctx, provider)?.let {
+            lines.add(it)
+        }
+        if (lines.isEmpty()) {
+            view.visibility = View.GONE
+        } else {
+            view.text = lines.joinToString(" • ")
+            view.setTextColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.accent))
+            view.visibility = View.VISIBLE
+        }
     }
 }
