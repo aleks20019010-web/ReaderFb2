@@ -79,7 +79,23 @@ class CloudFileService(private val context: Context) {
         try {
             currentCoroutineContext().ensureActive()
             if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
-            val linkResponse = api.getUploadLink(authHeader, cleanPath)
+            val linkResponse = try {
+                api.getUploadLink(authHeader, cleanPath)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: HttpException) {
+                if (e.code() == 404 || e.code() == 409) {
+                    val parent = cleanPath.substringBeforeLast("/", "")
+                    if (parent.isNotEmpty()) {
+                        YandexSyncBackend(context.applicationContext).ensureDirectory(context.applicationContext, parent)
+                        api.getUploadLink(authHeader, cleanPath)
+                    } else {
+                        throw e
+                    }
+                } else {
+                    throw e
+                }
+            }
             val baseBody = localFile.asRequestBody("application/octet-stream".toMediaType())
             val requestBody = if (onProgress != null) {
                 val totalSize = localFile.length()

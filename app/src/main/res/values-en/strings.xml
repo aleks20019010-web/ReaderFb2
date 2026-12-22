@@ -362,4 +362,24 @@
     <string name="recommended_open_library">Open library</string>
     <string name="recommended_untitled">Untitled</string>
     <string name="recommended_unknown_author">Unknown author</string>
+
+    <!-- Book Metadata & Cover Editor -->
+    <string name="book_edit_action">Edit book</string>
+    <string name="book_edit_title">Edit book</string>
+    <string name="book_edit_cover_label">Cover</string>
+    <string name="book_edit_cover_pick">Choose cover</string>
+    <string name="book_edit_cover_reset">Reset</string>
+    <string name="book_edit_cover_selected">New cover selected</string>
+    <string name="book_edit_cover_reset_hint">Cover will be reset</string>
+    <string name="book_edit_field_title">Title</string>
+    <string name="book_edit_field_author">Author</string>
+    <string name="book_edit_field_series">Series</string>
+    <string name="book_edit_field_series_index">Vol. #</string>
+    <string name="book_edit_field_language">Language (ru, en…)</string>
+    <string name="book_edit_field_annotation">Description</string>
+    <string name="book_edit_auto_series">Auto-detect series</string>
+    <string name="book_edit_auto_series_not_found">No series detected in title</string>
+    <string name="book_edit_empty_title_error">Book title cannot be empty</string>
+    <string name="book_edit_saved_toast">Book details updated</string>
+    <string name="book_edit_save_error_toast">Failed to save changes</string>
 </resources>

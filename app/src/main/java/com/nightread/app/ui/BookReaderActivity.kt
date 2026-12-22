@@ -24,9 +24,11 @@ class BookReaderActivity : FragmentActivity() {
     private var openedBookTitle: String = ""
     private var openedBookSha1: String = ""
     private var openedBookText: String = ""
+    private var hasBookLoadError: Boolean = false
     private var cloudCheckDone: Boolean = false
     private var readingSessionStartMs: Long = 0L
     var currentCharOffset: Int = 0
+    var suppressLastBookRecord: Boolean = false
     var onNextPage: (() -> Unit)? = null
     var onPrevPage: (() -> Unit)? = null
 
@@ -59,6 +61,8 @@ class BookReaderActivity : FragmentActivity() {
         openedBookSha1 = sha1
         if (sha1.isNotEmpty()) {
             com.nightread.app.data.SyncSettingsManager.recordLastReadBook(this, sha1)
+            SettingsManager.setLastReadBookSha1(this, sha1)
+            com.nightread.app.data.SafeProgressManager.getInstance(applicationContext).saveLastOpenedBookId(sha1)
             com.nightread.app.util.LauncherShortcutHelper.refresh(applicationContext)
         }
 
@@ -68,6 +72,7 @@ class BookReaderActivity : FragmentActivity() {
             var bookText by remember { mutableStateOf("") }
             var bookNotesMap by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
             var isLoading by remember { mutableStateOf(true) }
+            var hasLoadError by remember { mutableStateOf(false) }
 
             LaunchedEffect(sha1) {
                 if (sha1.isNotEmpty()) {
@@ -83,19 +88,31 @@ class BookReaderActivity : FragmentActivity() {
                                 val memCached = com.nightread.app.data.ReaderDocumentCache.getRawContent(sha1)
                                 if (!memCached.isNullOrEmpty()) {
                                     bookText = memCached
+                                    hasLoadError = false
+                                    hasBookLoadError = false
                                     val cachedNotes = com.nightread.app.data.ReaderDocumentCache.getNotes(sha1)
                                         ?: com.nightread.app.data.BookMediaHelper.loadNotes(applicationContext, sha1)
                                     bookNotesMap = cachedNotes
                                     if (cachedNotes.isNotEmpty()) {
                                         com.nightread.app.data.ReaderDocumentCache.putNotes(sha1, cachedNotes)
                                     }
+                                    openedBookText = bookText
+                                    checkCloudProgressOnOpen(sha1)
                                 } else {
                                     val legacyContentFile = File(cacheDir, "$sha1.rich.content")
                                     if (legacyContentFile.exists()) {
                                         runCatching { legacyContentFile.delete() }
                                     }
                                     val contentFile = File(cacheDir, "$sha1.rich.v2.content")
-                                    val diskFile = if (!book.filePath.isNullOrEmpty()) File(book.filePath) else null
+                                    val rawPath = book.filePath
+                                    val quickFile = rawPath?.takeIf { it.isNotEmpty() && !it.startsWith("content://") }
+                                        ?.let { File(it.removePrefix("file://")) }
+                                    val diskFile = if (quickFile != null && quickFile.exists() && quickFile.length() > 0L) {
+                                        quickFile
+                                    } else {
+                                        com.nightread.app.data.BookFileResolver.resolveBookFile(applicationContext, book, db)
+                                    }
+
                                     if (contentFile.exists()) {
                                         val cached = try { contentFile.readText() } catch (_: Throwable) { "" }
                                         val diskLen = diskFile?.takeIf { it.exists() }?.length() ?: 0L
@@ -106,92 +123,125 @@ class BookReaderActivity : FragmentActivity() {
                                             contentFile.delete()
                                         }
                                     }
+
+                                    var loadErrorMessage: String? = null
+                                    var parsedText = ""
                                     if (contentFile.exists()) {
-                                        bookText = cleanHtmlContent(contentFile.readText())
-                                        val diskNotes = com.nightread.app.data.BookMediaHelper.loadNotes(applicationContext, sha1)
-                                        bookNotesMap = diskNotes
-                                        if (diskNotes.isNotEmpty()) {
-                                            com.nightread.app.data.ReaderDocumentCache.putNotes(sha1, diskNotes)
+                                        val fromCache = cleanHtmlContent(contentFile.readText())
+                                        if (fromCache.isNotBlank()) {
+                                            parsedText = fromCache
+                                            val diskNotes = com.nightread.app.data.BookMediaHelper.loadNotes(applicationContext, sha1)
+                                            bookNotesMap = diskNotes
+                                            if (diskNotes.isNotEmpty()) {
+                                                com.nightread.app.data.ReaderDocumentCache.putNotes(sha1, diskNotes)
+                                            }
+                                        } else {
+                                            runCatching { contentFile.delete() }
                                         }
-                                    } else if (diskFile != null && diskFile.exists()) {
-                                        val mediaDir = com.nightread.app.data.BookMediaHelper.getMediaDir(applicationContext, sha1)
-                                        val ext = diskFile.extension.lowercase()
-                                        val (rawText, parsedNotes) = when (ext) {
-                                            "fb3" -> {
-                                                val parsed = com.nightread.app.service.Fb3Parser.parseFb3(
-                                                    file = diskFile,
-                                                    defaultTitle = diskFile.nameWithoutExtension,
-                                                    extractContent = true,
-                                                    mediaDir = mediaDir
-                                                )
-                                                parsed.content to parsed.notes
-                                            }
-                                            "epub" -> {
-                                                val parsed = com.nightread.app.service.EpubParser.parseForReader(
-                                                    file = diskFile,
-                                                    defaultTitle = diskFile.nameWithoutExtension,
-                                                    mediaDir = mediaDir
-                                                )
-                                                parsed.content to parsed.notes
-                                            }
-                                            "fb2" -> {
-                                                val parsed = com.nightread.app.service.Fb2Parser.parseFullFb2(diskFile, diskFile.nameWithoutExtension)
-                                                val imgIds = com.nightread.app.data.BookMediaHelper.collectFb2ImageIds(parsed.content)
-                                                val resolved = if (imgIds.isNotEmpty()) {
-                                                    val idToUri = com.nightread.app.data.BookMediaHelper.extractFb2ImagesFromFile(diskFile, mediaDir, imgIds)
-                                                    com.nightread.app.data.BookMediaHelper.resolveFb2ImagePlaceholders(parsed.content, idToUri)
-                                                } else {
-                                                    parsed.content
+                                    }
+
+                                    if (parsedText.isBlank()) {
+                                        if (diskFile != null && diskFile.exists()) {
+                                            val mediaDir = com.nightread.app.data.BookMediaHelper.getMediaDir(applicationContext, sha1)
+                                            val ext = diskFile.extension.lowercase()
+                                            val (rawText, parsedNotes) = when (ext) {
+                                                "fb3" -> {
+                                                    val parsed = com.nightread.app.service.Fb3Parser.parseFb3(
+                                                        file = diskFile,
+                                                        defaultTitle = diskFile.nameWithoutExtension,
+                                                        extractContent = true,
+                                                        mediaDir = mediaDir
+                                                    )
+                                                    parsed.content to parsed.notes
                                                 }
-                                                resolved to parsed.notes
+                                                "epub" -> {
+                                                    val parsed = com.nightread.app.service.EpubParser.parseForReader(
+                                                        file = diskFile,
+                                                        defaultTitle = diskFile.nameWithoutExtension,
+                                                        mediaDir = mediaDir
+                                                    )
+                                                    parsed.content to parsed.notes
+                                                }
+                                                "fb2" -> {
+                                                    val parsed = com.nightread.app.service.Fb2Parser.parseFullFb2(diskFile, diskFile.nameWithoutExtension)
+                                                    val imgIds = com.nightread.app.data.BookMediaHelper.collectFb2ImageIds(parsed.content)
+                                                    val resolved = if (imgIds.isNotEmpty()) {
+                                                        val idToUri = com.nightread.app.data.BookMediaHelper.extractFb2ImagesFromFile(diskFile, mediaDir, imgIds)
+                                                        com.nightread.app.data.BookMediaHelper.resolveFb2ImagePlaceholders(parsed.content, idToUri)
+                                                    } else {
+                                                        parsed.content
+                                                    }
+                                                    resolved to parsed.notes
+                                                }
+                                                "mobi", "azw", "azw3" -> {
+                                                    val parsed = com.nightread.app.service.MobiParser.parse(diskFile, diskFile.nameWithoutExtension)
+                                                    parsed.content to parsed.notes
+                                                }
+                                                "zip", "fbz" -> {
+                                                    val zipRes = readZipFile(diskFile, mediaDir)
+                                                    zipRes.content to zipRes.notes
+                                                }
+                                                else -> decodeBytesToString(diskFile.readBytes()) to emptyMap()
                                             }
-                                            "mobi", "azw", "azw3" -> {
-                                                val parsed = com.nightread.app.service.MobiParser.parse(diskFile, diskFile.nameWithoutExtension)
-                                                parsed.content to parsed.notes
+                                            val cleaned = cleanHtmlContent(rawText)
+                                            if (cleaned.isNotBlank()) {
+                                                try { contentFile.writeText(cleaned) } catch (_: Exception) {}
                                             }
-                                            "zip", "fbz" -> {
-                                                val zipRes = readZipFile(diskFile, mediaDir)
-                                                zipRes.content to zipRes.notes
+                                            bookNotesMap = parsedNotes
+                                            com.nightread.app.data.BookMediaHelper.saveNotes(applicationContext, sha1, parsedNotes)
+                                            if (parsedNotes.isNotEmpty()) {
+                                                com.nightread.app.data.ReaderDocumentCache.putNotes(sha1, parsedNotes)
                                             }
-                                            else -> decodeBytesToString(diskFile.readBytes()) to emptyMap()
+                                            parsedText = cleaned
+                                            if (parsedText.isBlank()) {
+                                                loadErrorMessage = "Не удалось прочитать содержимое книги (файл пуст или повреждён)"
+                                            }
+                                        } else {
+                                            loadErrorMessage = "Файл книги не найден на диске"
                                         }
-                                        val cleaned = cleanHtmlContent(rawText)
-                                        if (cleaned.isNotBlank()) {
-                                            try { contentFile.writeText(cleaned) } catch (_: Exception) {}
-                                        }
-                                        bookNotesMap = parsedNotes
-                                        com.nightread.app.data.BookMediaHelper.saveNotes(applicationContext, sha1, parsedNotes)
-                                        if (parsedNotes.isNotEmpty()) {
-                                            com.nightread.app.data.ReaderDocumentCache.putNotes(sha1, parsedNotes)
-                                        }
-                                        bookText = cleaned
-                                    } else if (!book.filePath.isNullOrEmpty()) {
-                                        bookText = "Файл книги не найден на диске"
                                     }
-                                    val dbAnnot = book.annotation
-                                    if (!dbAnnot.isNullOrBlank() && !bookText.contains("[ANNOTATION]") && !bookText.take(300).contains("Аннотация", ignoreCase = true)) {
-                                        bookText = "[ANNOTATION]\n$dbAnnot\n[/ANNOTATION]\n\n$bookText"
-                                    }
-                                    if (bookText.isNotBlank()) {
+
+                                    if (loadErrorMessage == null && parsedText.isNotBlank()) {
+                                        val dbAnnot = book.annotation
+                                        if (!dbAnnot.isNullOrBlank() && !parsedText.contains("[ANNOTATION]") && !parsedText.take(300).contains("Аннотация", ignoreCase = true)) {
+                                            parsedText = "[ANNOTATION]\n$dbAnnot\n[/ANNOTATION]\n\n$parsedText"
+                                        }
+                                        hasLoadError = false
+                                        hasBookLoadError = false
+                                        bookText = parsedText
                                         com.nightread.app.data.ReaderDocumentCache.putRawContent(sha1, bookText)
+                                        openedBookText = bookText
+                                        checkCloudProgressOnOpen(sha1)
+                                    } else {
+                                        hasLoadError = true
+                                        hasBookLoadError = true
+                                        bookText = loadErrorMessage ?: "Не удалось открыть книгу"
+                                        openedBookText = ""
                                     }
                                 }
-                                openedBookText = bookText
-                                checkCloudProgressOnOpen(sha1)
                             } else {
+                                hasLoadError = true
+                                hasBookLoadError = true
                                 bookTitle = "Книга не найдена"
                                 bookText = "Информация о книге отсутствует в базе данных"
+                                openedBookText = ""
                             }
                         } catch (e: Exception) {
+                            hasLoadError = true
+                            hasBookLoadError = true
                             bookTitle = "Ошибка загрузки"
                             bookText = e.localizedMessage ?: "Не удалось открыть книгу"
+                            openedBookText = ""
                         } finally {
                             isLoading = false
                         }
                     }
                 } else {
+                    hasLoadError = true
+                    hasBookLoadError = true
                     bookTitle = "Ошибка"
                     bookText = "Не указан идентификатор книги"
+                    openedBookText = ""
                     isLoading = false
                 }
             }
@@ -203,6 +253,7 @@ class BookReaderActivity : FragmentActivity() {
                 mainText = bookText,
                 notesMap = bookNotesMap,
                 isLoading = isLoading,
+                hasLoadError = hasLoadError,
                 initialOffsetExtra = initialNavigateOffset,
                 onBackClick = { finish() }
             )
@@ -621,16 +672,17 @@ class BookReaderActivity : FragmentActivity() {
                 )
             }
         }
-        if (openedBookSha1.isNotEmpty()) {
+        if (openedBookSha1.isNotEmpty() && !hasBookLoadError) {
             val sp = getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
             val savedOffset = sp.getInt("book_char_offset_$openedBookSha1", -1)
-            val offset = if (savedOffset > 0) savedOffset else currentCharOffset
+            val offset = if (currentCharOffset > 0) currentCharOffset else savedOffset
             val page = sp.getInt("book_page_$openedBookSha1", 0)
             val totalPages = sp.getInt("book_total_pages_$openedBookSha1", 0)
             if (offset > 0 || page > 0) {
                 val safeOffset = offset.coerceAtLeast(0)
                 val existingTs = sp.getLong("book_last_timestamp_$openedBookSha1", 0L)
-                val ts = if (existingTs > 0L) existingTs else System.currentTimeMillis()
+                val offsetChanged = safeOffset != savedOffset.coerceAtLeast(0)
+                val ts = if (!offsetChanged && existingTs > 0L) existingTs else System.currentTimeMillis()
                 sp.edit()
                     .putInt("book_char_offset_$openedBookSha1", safeOffset)
                     .putLong("book_last_timestamp_$openedBookSha1", ts)
@@ -648,8 +700,12 @@ class BookReaderActivity : FragmentActivity() {
                     android.util.Log.e("BookReaderActivity", "Failed to flush progress onPause", e)
                 }
 
-                com.nightread.app.data.SyncSettingsManager.recordLastReadBook(this, openedBookSha1)
-                com.nightread.app.util.LauncherShortcutHelper.refresh(applicationContext)
+                if (!suppressLastBookRecord) {
+                    com.nightread.app.data.SyncSettingsManager.recordLastReadBook(this, openedBookSha1)
+                    SettingsManager.setLastReadBookSha1(this, openedBookSha1)
+                    com.nightread.app.data.SafeProgressManager.getInstance(this).saveLastOpenedBookIdSync(openedBookSha1)
+                    com.nightread.app.util.LauncherShortcutHelper.refresh(applicationContext)
+                }
                 com.nightread.app.service.ProgressSyncWorker.scheduleProgressSync(
                     context = applicationContext,
                     sha1 = openedBookSha1,

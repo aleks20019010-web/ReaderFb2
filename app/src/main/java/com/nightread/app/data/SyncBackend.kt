@@ -29,6 +29,12 @@ enum class SyncProvider(val id: String) {
     }
 }
 
+sealed class CloudTextResult {
+    data class Found(val text: String) : CloudTextResult()
+    object NotFound : CloudTextResult()
+    data class Error(val error: Throwable) : CloudTextResult()
+}
+
 interface SyncBackend {
     val provider: SyncProvider
     val displayName: String
@@ -58,6 +64,16 @@ interface SyncBackend {
     suspend fun getFileMetadata(context: Context, remotePath: String): ResourceItem?
 
     suspend fun downloadText(context: Context, remotePath: String): String?
+    suspend fun downloadTextDetailed(context: Context, remotePath: String): CloudTextResult {
+        return try {
+            val text = downloadText(context, remotePath)
+            if (text != null) CloudTextResult.Found(text) else CloudTextResult.NotFound
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            CloudTextResult.Error(e)
+        }
+    }
     suspend fun uploadJson(context: Context, remotePath: String, json: String): Boolean
 
     fun saveSyncTimestamp(context: Context)
@@ -194,21 +210,34 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
         }
     }
 
-    override suspend fun downloadText(context: Context, remotePath: String): String? {
-        val token = YandexDiskManager.getToken(context) ?: return null
+    override suspend fun downloadTextDetailed(context: Context, remotePath: String): CloudTextResult {
+        val token = YandexDiskManager.getToken(context)
+            ?: return CloudTextResult.Error(java.io.IOException("Ошибка авторизации Яндекс Диска: отсутствует токен"))
         return try {
             currentCoroutineContext().ensureActive()
             if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val clean = normalizePath(remotePath)
             val link = YandexDiskManager.api.getDownloadLink("OAuth $token", clean)
-            YandexDiskManager.api.downloadFile(link.href).string()
+            val text = YandexDiskManager.api.downloadFile(link.href).string()
+            CloudTextResult.Found(text)
         } catch (e: CancellationException) {
             throw e
         } catch (e: retrofit2.HttpException) {
-            if (e.code() == 401) YandexDiskManager.clearToken(context)
-            null
-        } catch (_: Exception) {
-            null
+            if (e.code() == 404) {
+                CloudTextResult.NotFound
+            } else {
+                if (e.code() == 401) YandexDiskManager.clearToken(context)
+                CloudTextResult.Error(e)
+            }
+        } catch (e: Exception) {
+            CloudTextResult.Error(e)
+        }
+    }
+
+    override suspend fun downloadText(context: Context, remotePath: String): String? {
+        return when (val res = downloadTextDetailed(context, remotePath)) {
+            is CloudTextResult.Found -> res.text
+            else -> null
         }
     }
 
@@ -311,6 +340,10 @@ class KaraDavSyncBackend(private val context: Context) : SyncBackend {
 
     override suspend fun getFileMetadata(context: Context, remotePath: String): ResourceItem? {
         return KaraDavManager.getFileMetadata(context, normalizePath(remotePath))
+    }
+
+    override suspend fun downloadTextDetailed(context: Context, remotePath: String): CloudTextResult {
+        return KaraDavManager.downloadTextDetailed(context, normalizePath(remotePath))
     }
 
     override suspend fun downloadText(context: Context, remotePath: String): String? {
@@ -604,26 +637,35 @@ object CloudProgressSyncHelper {
             } catch (_: Exception) {
                 emptySet()
             }
+            val localBooksList = allBooks.toMutableList()
             val localBooksByKey = HashMap<String, BookEntity>(allBooks.size)
             val localBooksBySha1 = HashMap<String, BookEntity>(allBooks.size)
-            for (b in allBooks) {
+            val localIndexBySha1 = HashMap<String, Int>(allBooks.size)
+            for ((idx, b) in localBooksList.withIndex()) {
                 val fn = b.filePath?.let { p -> File(p).name } ?: "${b.title}.fb2"
                 val key = SyncKeyHelper.getSyncKey(fn, b.sha1)
                 if (key.isNotEmpty()) localBooksByKey[key] = b
-                if (b.sha1.isNotEmpty()) localBooksBySha1[b.sha1] = b
+                if (b.sha1.isNotEmpty()) {
+                    localBooksBySha1[b.sha1] = b
+                    localIndexBySha1[b.sha1] = idx
+                }
             }
-            val dedupIndex = BookDeduplicationIndex(allBooks)
+            val dedupIndex = BookDeduplicationIndex(localBooksList)
 
             val readerPrefs = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
             val safeProgressManager = SafeProgressManager.getInstance(context)
 
-            for (cloudProgress in cloudProgressMap.values) {
+            val orderedProgress = cloudProgressMap.values.sortedWith(
+                compareByDescending<BookProgressPayload> { it.lastReadTime }
+                    .thenByDescending { it.charOffset }
+            )
+            for (cloudProgress in orderedProgress) {
                 currentCoroutineContext().ensureActive()
                 if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
                 if (cloudProgress.sha1 in deletedSha1s) continue
                 val localBook = BookReadingStatus.findMatchingLocalBook(
                     cloud = cloudProgress,
-                    localBooks = allBooks,
+                    localBooks = localBooksList,
                     bySyncKey = localBooksByKey,
                     bySha1 = localBooksBySha1,
                     dedupIndex = dedupIndex
@@ -638,6 +680,21 @@ object CloudProgressSyncHelper {
                             totalChars = resolved.totalChars,
                             timestamp = resolved.lastReadTime
                         )
+                        val updatedBook = localBook.copy(
+                            currentProgressChar = resolved.charOffset,
+                            currentPageIndex = resolved.pageIndex,
+                            totalCharacters = resolved.totalChars,
+                            lastReadTime = resolved.lastReadTime
+                        )
+                        if (localBook.sha1.isNotEmpty()) {
+                            localBooksBySha1[localBook.sha1] = updatedBook
+                            localIndexBySha1[localBook.sha1]?.let { idx -> localBooksList[idx] = updatedBook }
+                        }
+                        val fn = updatedBook.filePath?.let { p -> File(p).name } ?: "${updatedBook.title}.fb2"
+                        val syncKey = SyncKeyHelper.getSyncKey(fn, updatedBook.sha1)
+                        if (syncKey.isNotEmpty()) localBooksByKey[syncKey] = updatedBook
+                        dedupIndex.addOrUpdate(updatedBook)
+
                         readerPrefs.edit()
                             .putInt("book_page_${localBook.sha1}", resolved.pageIndex)
                             .putInt("book_char_offset_${localBook.sha1}", resolved.charOffset)
@@ -682,14 +739,26 @@ object CloudProgressSyncHelper {
         val notesPath = backend.normalizePath("$folder/sync_notes.json")
         val bundleAdapter = YandexDiskManager.moshi.adapter(SyncNotesBundlePayload::class.java)
 
-        val remoteNotes = try {
-            val raw = backend.downloadText(context, notesPath)
-            if (!raw.isNullOrBlank()) bundleAdapter.fromJson(raw)?.notes.orEmpty() else emptyList()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed downloading notes from ${backend.displayName}: ${e.message}")
-            emptyList()
+        val remoteNotes = when (val result = backend.downloadTextDetailed(context, notesPath)) {
+            is CloudTextResult.NotFound -> emptyList()
+            is CloudTextResult.Error -> {
+                Log.w(TAG, "Skipping notes sync with ${backend.displayName} due to download error: ${result.error.message}")
+                return@withContext (0 to 0)
+            }
+            is CloudTextResult.Found -> {
+                if (result.text.isBlank()) {
+                    emptyList()
+                } else {
+                    try {
+                        bundleAdapter.fromJson(result.text)?.notes.orEmpty()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Skipping notes sync with ${backend.displayName} due to corrupt remote JSON: ${e.message}")
+                        return@withContext (0 to 0)
+                    }
+                }
+            }
         }
 
         val localNotes = runCatching { noteDao.getAllNotesSync() }.getOrDefault(emptyList())

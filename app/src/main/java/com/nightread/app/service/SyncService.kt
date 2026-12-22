@@ -132,10 +132,34 @@ class SyncService : Service() {
                 val cacheManager = SyncCacheManager(db.cloudFileDao())
                 val backends = com.nightread.app.data.SyncBackendFactory.getConfiguredBackends(context)
                     .ifEmpty { listOf(com.nightread.app.data.YandexSyncBackend(context)) }
+                val reachableBackends = backends.filter { it.hasNetworkConnection(context) }
+                if (reachableBackends.isEmpty()) {
+                    val err = if (backends.size == 1 && backends.first().provider == com.nightread.app.data.SyncProvider.KARADAV) {
+                        "Нет подключения к домашней сети (Wi-Fi / LAN)"
+                    } else {
+                        "Отсутствует подключение к сети"
+                    }
+                    YandexSyncState.update {
+                        it.copy(
+                            isRunning = false,
+                            stage = YandexSyncState.Stage.ERROR,
+                            statusText = err,
+                            finished = true,
+                            success = false,
+                            error = err
+                        )
+                    }
+                    return@launch
+                }
+
                 var totalUploaded = 0
                 var totalDownloaded = 0
+                val isMulti = reachableBackends.size > 1
+                val combinedTitle = reachableBackends.joinToString(" и ") { it.displayName }
+                val succeededProviders = mutableListOf<String>()
+                val failedErrors = mutableListOf<String>()
 
-                for ((index, backend) in backends.withIndex()) {
+                for (backend in reachableBackends) {
                     if (SyncCancellationManager.isCancelled()) {
                         throw CancellationException("Синхронизация отменена")
                     }
@@ -152,58 +176,106 @@ class SyncService : Service() {
                     )
                     orchestrator = orch
 
-                    val stats = runCatching {
-                        orch.syncInternal(
-                            finalizeUiState = backends.size == 1 || index == backends.lastIndex,
+                    try {
+                        val stats = orch.syncInternal(
+                            finalizeUiState = !isMulti,
                             priorUploaded = totalUploaded,
                             priorDownloaded = totalDownloaded
                         )
-                    }.onFailure { error ->
-                        when (error) {
-                            is CancellationException -> {
-                                Log.d(TAG, "Sync cancelled by user")
-                                YandexSyncState.update {
-                                    it.copy(
-                                        isRunning = false,
-                                        stage = YandexSyncState.Stage.IDLE,
-                                        statusText = "Синхронизация отменена",
-                                        finished = true,
-                                        success = false,
-                                        error = "Синхронизация отменена"
-                                    )
-                                }
-                            }
-                            is IOException -> {
-                                Log.e(TAG, "IO error during sync", error)
-                                YandexSyncState.update {
-                                    it.copy(
-                                        isRunning = false,
-                                        stage = YandexSyncState.Stage.ERROR,
-                                        statusText = com.nightread.app.data.SyncErrorHandler.getUserFriendlyMessage(error),
-                                        finished = true,
-                                        success = false,
-                                        error = com.nightread.app.data.SyncErrorHandler.getUserFriendlyMessage(error)
-                                    )
-                                }
-                            }
-                            else -> {
-                                Log.e(TAG, "Sync failed with unexpected error", error)
-                                YandexSyncState.update {
-                                    it.copy(
-                                        isRunning = false,
-                                        stage = YandexSyncState.Stage.ERROR,
-                                        statusText = com.nightread.app.data.SyncErrorHandler.getUserFriendlyMessage(error),
-                                        finished = true,
-                                        success = false,
-                                        error = com.nightread.app.data.SyncErrorHandler.getUserFriendlyMessage(error)
-                                    )
-                                }
-                            }
+                        totalUploaded = stats.uploadedCount
+                        totalDownloaded = stats.downloadedCount
+                        succeededProviders.add(backend.displayName)
+                    } catch (error: CancellationException) {
+                        Log.d(TAG, "Sync cancelled by user")
+                        YandexSyncState.update {
+                            it.copy(
+                                isRunning = false,
+                                stage = YandexSyncState.Stage.IDLE,
+                                statusText = "Синхронизация отменена",
+                                finished = true,
+                                success = false,
+                                error = "Синхронизация отменена"
+                            )
                         }
-                    }.getOrNull() ?: break
-                    totalUploaded = stats.uploadedCount
-                    totalDownloaded = stats.downloadedCount
+                        break
+                    } catch (error: Throwable) {
+                        com.nightread.app.data.SyncErrorHandler.logError("SyncService (${backend.displayName})", error, isMulti)
+                        val friendly = com.nightread.app.data.SyncErrorHandler.getUserFriendlyMessage(error)
+                        if (!isMulti) {
+                            YandexSyncState.update {
+                                it.copy(
+                                    isRunning = false,
+                                    stage = YandexSyncState.Stage.ERROR,
+                                    statusText = friendly,
+                                    finished = true,
+                                    success = false,
+                                    error = friendly
+                                )
+                            }
+                            break
+                        } else {
+                            failedErrors.add("${backend.displayName}: $friendly")
+                        }
+                    }
                     if (orch.isCancelled || SyncCancellationManager.isCancelled()) break
+                }
+
+                if (isMulti && !SyncCancellationManager.isCancelled()) {
+                    if (succeededProviders.isEmpty() && failedErrors.isNotEmpty()) {
+                        val combinedErr = failedErrors.joinToString("\n")
+                        progressTracker?.finishStage("Ошибка", combinedErr)
+                        YandexSyncState.update {
+                            it.copy(
+                                isRunning = false,
+                                stage = YandexSyncState.Stage.ERROR,
+                                statusText = combinedErr,
+                                finished = true,
+                                success = false,
+                                error = combinedErr,
+                                downloadedCount = totalDownloaded,
+                                uploadedCount = totalUploaded,
+                                providerTitle = combinedTitle
+                            )
+                        }
+                    } else if (failedErrors.isNotEmpty()) {
+                        val partialMsg = "Готово (${succeededProviders.joinToString(", ")}), но с ошибками:\n" +
+                            failedErrors.joinToString("\n")
+                        progressTracker?.finishStage("Завершено с ошибками", partialMsg)
+                        YandexSyncState.update {
+                            it.copy(
+                                isRunning = false,
+                                stage = YandexSyncState.Stage.ERROR,
+                                statusText = partialMsg,
+                                finished = true,
+                                success = false,
+                                error = partialMsg,
+                                downloadedCount = totalDownloaded,
+                                uploadedCount = totalUploaded,
+                                providerTitle = combinedTitle
+                            )
+                        }
+                    } else if (succeededProviders.isNotEmpty()) {
+                        val progressOnly = SyncSettingsManager.isSyncProgressAndNotesOnly(context)
+                        val finishMsg = if (progressOnly) {
+                            "Прогресс чтения и заметки ($combinedTitle) синхронизированы!"
+                        } else {
+                            "Синхронизация завершена! Загружено: $totalUploaded, скачано: $totalDownloaded"
+                        }
+                        progressTracker?.finishStage("Завершено", finishMsg)
+                        YandexSyncState.update {
+                            it.copy(
+                                isRunning = false,
+                                stage = YandexSyncState.Stage.COMPLETED,
+                                statusText = finishMsg,
+                                finished = true,
+                                success = true,
+                                error = null,
+                                downloadedCount = totalDownloaded,
+                                uploadedCount = totalUploaded,
+                                providerTitle = combinedTitle
+                            )
+                        }
+                    }
                 }
                 
                 Log.d(TAG, "Sync completed")

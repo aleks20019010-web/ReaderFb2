@@ -1,6 +1,7 @@
 package com.nightread.app.data
 
 import java.util.Locale
+import java.util.regex.Pattern
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.min
@@ -103,7 +104,8 @@ object BookRecommendationEngine {
 
     fun isEligibleCandidate(book: BookEntity): Boolean {
         if (BookReadingStatus.isFinished(book)) return false
-        return BookReadingStatus.progressPercentFloat(book) < LIGHTLY_STARTED_MAX_PERCENT
+        if (BookReadingStatus.hasStartedReading(book)) return false
+        return book.currentProgressChar == 0 && book.currentPageIndex == 0
     }
 
     fun isAbandonedBook(
@@ -118,6 +120,159 @@ object BookRecommendationEngine {
         val ageMs = nowMs - book.lastReadTime
         val userReadOtherMoreRecently = newestReadTimeMs - book.lastReadTime >= RECENT_ACTIVITY_GAP_MS
         return ageMs >= ABANDONED_DAYS_MS && userReadOtherMoreRecently
+    }
+
+    data class ResolvedSeriesInfo(
+        val normalizedSeries: String,
+        val seriesIndex: Int?
+    )
+
+    data class SeriesLibraryState(
+        val normalizedSeries: String,
+        val maxReadOrActiveIndex: Int?,
+        val hasAnyReadOrActive: Boolean,
+        val minAvailableIndex: Int?,
+        val hasFirstVolume: Boolean = false
+    )
+
+    fun extractVolumeNumber(text: String): Int? {
+        if (text.isBlank()) return null
+        val m1 = Pattern.compile(
+            "(?:^|[\\s\\[\\(#—–-])(?:том|книга|часть|vol|volume|book|#)[\\s.:#-]*([0-9]{1,3})(?:[\\s\\]\\)#—–-]|\\.|:|$)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(text)
+        if (m1.find()) {
+            m1.group(1)?.toIntOrNull()?.let { return it }
+        }
+
+        val m2 = Pattern.compile("[\\(\\[]\\s*#?([0-9]{1,3})\\s*[\\)\\]]").matcher(text)
+        if (m2.find()) {
+            m2.group(1)?.toIntOrNull()?.let { return it }
+        }
+
+        val m3 = Pattern.compile("(?:[-—–#]\\s*|\\s+)([0-9]{1,3})(?:\\s*[:—–-]|$|\\s)").matcher(text)
+        if (m3.find()) {
+            m3.group(1)?.toIntOrNull()?.let { return it }
+        }
+
+        return null
+    }
+
+    fun resolveSeriesInfo(book: BookEntity): ResolvedSeriesInfo? {
+        val rawSeries = book.series?.trim()?.takeIf { it.isNotEmpty() }
+        val explicitIndex = book.seriesIndex
+
+        if (rawSeries != null) {
+            val norm = rawSeries.lowercase(Locale.ROOT).replace('ё', 'е').trim()
+            val idx = explicitIndex
+                ?: extractVolumeNumber(book.title)
+                ?: book.filePath?.substringAfterLast('/')?.let { extractVolumeNumber(it) }
+                ?: SeriesRecognitionEngine.extractSeries(book.title)?.seriesIndex?.toInt()
+            return ResolvedSeriesInfo(norm, idx)
+        }
+
+        val extracted = SeriesRecognitionEngine.extractSeries(book.title, book.filePath?.substringAfterLast('/'))
+        if (extracted != null && extracted.seriesName.isNotBlank()) {
+            val norm = extracted.seriesName.lowercase(Locale.ROOT).replace('ё', 'е').trim()
+            val idx = explicitIndex ?: extracted.seriesIndex?.toInt() ?: extractVolumeNumber(book.title)
+            return ResolvedSeriesInfo(norm, idx)
+        }
+
+        return null
+    }
+
+    fun buildSeriesLibraryStates(allBooks: List<BookEntity>): Map<String, SeriesLibraryState> {
+        val bySeries = LinkedHashMap<String, MutableList<BookEntity>>()
+        for (book in allBooks) {
+            val seriesInfo = resolveSeriesInfo(book) ?: continue
+            bySeries.getOrPut(seriesInfo.normalizedSeries) { ArrayList() }.add(book)
+        }
+
+        val result = HashMap<String, SeriesLibraryState>(bySeries.size)
+        for ((normSeries, books) in bySeries) {
+            val allIndices = books.mapNotNull { resolveSeriesInfo(it)?.seriesIndex }
+            val minIndex = allIndices.minOrNull()
+            val hasFirst = allIndices.any { it <= 1 }
+
+            val readOrActive = books.filter {
+                BookReadingStatus.isFinished(it) || BookReadingStatus.hasStartedReading(it)
+            }
+            val readIndices = readOrActive.mapNotNull { resolveSeriesInfo(it)?.seriesIndex }
+            val maxRead = readIndices.maxOrNull()
+
+            result[normSeries] = SeriesLibraryState(
+                normalizedSeries = normSeries,
+                maxReadOrActiveIndex = maxRead,
+                hasAnyReadOrActive = readOrActive.isNotEmpty(),
+                minAvailableIndex = minIndex,
+                hasFirstVolume = hasFirst
+            )
+        }
+        return result
+    }
+
+    /**
+     * Строго контролирует рекомендации книг из серий по правилам пользователя:
+     * 1. Не предлагать то, что пользователь и так читает (если серия начата или прочитана — исключаем всю серию).
+     * 2. Для новых серий предлагать СТРОГО первую книгу серии (том 1 или том 0/приквел).
+     *    Категорически запрещено предлагать тома > 1 (например, тома 2, 6, 25), если первая книга не прочитана!
+     * 3. Если книга не принадлежит распознанной серии, но в её названии или файле явно указан том > 1,
+     *    она также исключается.
+     */
+    fun isSeriesProgressionEligible(
+        candidate: BookEntity,
+        seriesStates: Map<String, SeriesLibraryState>,
+        profile: TasteProfile? = null
+    ): Boolean {
+        val seriesInfo = resolveSeriesInfo(candidate)
+        if (seriesInfo != null) {
+            val normSeries = seriesInfo.normalizedSeries
+            val state = seriesStates[normSeries]
+            val candIndex = seriesInfo.seriesIndex
+
+            // Если серия уже начата, читается или прочитана пользователем — СТРОГО НЕ ПРЕДЛАГАТЬ
+            if (state?.hasAnyReadOrActive == true) {
+                return false
+            }
+            if (profile != null && profile.maxFinishedSeriesIndex.containsKey(normSeries)) {
+                return false
+            }
+
+            // Для новой не начатой серии: строго разрешён только 1-й том (или 0 как приквел)
+            if (candIndex != null) {
+                return candIndex <= 1
+            }
+
+            // Если номер тома у кандидата не определён:
+            // Если в библиотеке уже есть явно определённый том 1 для этой серии — предлагаем его, а не нераспознанный
+            if (state != null && state.hasFirstVolume) {
+                return false
+            }
+
+            // Если минимальный известный номер тома в библиотеке > 1 (например, есть только тома 2, 6),
+            // разрешаем нераспознанный том только если название книги совпадает с серией (типичный 1-й том)
+            if (state != null && state.minAvailableIndex != null && state.minAvailableIndex > 1) {
+                val titleClean = candidate.title.trim().lowercase(Locale.ROOT).replace('ё', 'е')
+                val isMainTitle = titleClean == normSeries || titleClean.startsWith(normSeries)
+                if (!isMainTitle) {
+                    return false
+                }
+            }
+            return true
+        }
+
+        // Если серия не распознана, но в названии или пути файла явно указан номер тома > 1 (например, "Том 6")
+        val explicitIndex = candidate.seriesIndex
+        if (explicitIndex != null && explicitIndex > 1) {
+            return false
+        }
+        val volNum = extractVolumeNumber(candidate.title)
+            ?: candidate.filePath?.substringAfterLast('/')?.let { extractVolumeNumber(it) }
+        if (volNum != null && volNum > 1) {
+            return false
+        }
+
+        return true
     }
 
     fun buildSnapshot(
@@ -194,10 +349,13 @@ object BookRecommendationEngine {
         val anchorSha1s = anchors.mapTo(HashSet()) { it.first.sha1 }
         val anchorDedupKeys = anchors.mapTo(HashSet()) { normalizeBookIdentity(it.first) }
 
+        val seriesStates = buildSeriesLibraryStates(uniqueBooks)
+
         val candidates = uniqueBooks.filter { book ->
             isEligibleCandidate(book) &&
                 book.sha1 !in anchorSha1s &&
-                normalizeBookIdentity(book) !in anchorDedupKeys
+                normalizeBookIdentity(book) !in anchorDedupKeys &&
+                isSeriesProgressionEligible(book, seriesStates, profile)
         }
         if (candidates.isEmpty()) return RecommendationSnapshot.EMPTY
 
@@ -207,7 +365,9 @@ object BookRecommendationEngine {
 
         val scoredCandidates = candidates.map { candidate ->
             val candAuthors = extractNormalizedAuthors(candidate.author)
-            val candSeries = candidate.series?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+            val candSeriesInfo = resolveSeriesInfo(candidate)
+            val candSeries = candSeriesInfo?.normalizedSeries
+            val candSeriesIdx = candSeriesInfo?.seriesIndex
             val candCategory = candidate.category.trim().lowercase(Locale.ROOT)
             val candLang = resolveBookLanguage(candidate)
 
@@ -240,11 +400,16 @@ object BookRecommendationEngine {
             }
 
             var seriesScore = 0f
-            if (candSeries != null && profile.seriesWeights.containsKey(candSeries)) {
-                val baseSeries = 2.8f
-                val maxIdx = profile.maxFinishedSeriesIndex[candSeries]
-                val nextVolumeBoost = if (maxIdx != null && candidate.seriesIndex == maxIdx + 1) 2.2f else 0.8f
-                seriesScore = baseSeries + nextVolumeBoost
+            if (candSeries != null) {
+                val state = seriesStates[candSeries]
+                if (state == null || !state.hasAnyReadOrActive) {
+                    // Первая книга новой серии любимого автора
+                    if (candSeriesIdx == null || candSeriesIdx <= 1) {
+                        if (profile.authorWeights.any { it.value > 0f }) {
+                            seriesScore = 1.8f
+                        }
+                    }
+                }
             }
 
             val categoryScore = if (candCategory !in GENERIC_CATEGORIES && profile.categoryWeights.containsKey(candCategory)) {
@@ -301,17 +466,14 @@ object BookRecommendationEngine {
                 .thenBy { it.book.title.lowercase(Locale.ROOT) }
         )
 
-        val matchedOrderBySha1 = LinkedHashMap<String, Int>()
-        sortedAll
-            .asSequence()
-            .filter { it.matchedTaste }
-            .take(TARGET_MAX_RECOMMENDED)
-            .forEachIndexed { index, item ->
-                matchedOrderBySha1[item.book.sha1] = index
-            }
-
         val targetCount = min(TARGET_MAX_RECOMMENDED, sortedAll.size)
         val drawerPicks = selectDiversifiedTop(sortedAll, targetCount)
+
+        val matchedOrderBySha1 = LinkedHashMap<String, Int>()
+        drawerPicks.forEachIndexed { index, book ->
+            matchedOrderBySha1[book.sha1] = index
+        }
+
         val topExposed = drawerPicks
             .asSequence()
             .filter { !BookReadingStatus.hasStartedReading(it) }
@@ -369,6 +531,30 @@ object BookRecommendationEngine {
         summary: String
     ): Float {
         if (!profile.hasStrongAnchors) return 0f
+
+        // Строгая проверка серий:
+        // 1. Не предлагать то, что пользователь и так читает (серии, которые начаты или прочитаны)
+        // 2. Строго первая книга новой серии (том 1 или 0)
+        val extractedSeries = SeriesRecognitionEngine.extractSeries(title)
+        val volNum = extractVolumeNumber(title) ?: extractedSeries?.seriesIndex?.toInt()
+        val seriesName = extractedSeries?.seriesName?.lowercase(Locale.ROOT)?.replace('ё', 'е')?.trim()
+
+        if (seriesName != null) {
+            // Если серия уже начата или прочитана — строго исключаем
+            if (profile.maxFinishedSeriesIndex.containsKey(seriesName) || profile.seriesWeights.containsKey(seriesName)) {
+                return 0f
+            }
+            // Для новой серии — строго только том 1 или 0
+            if (volNum != null && volNum > 1) {
+                return 0f
+            }
+        } else {
+            // Если серия не определена, но в названии книги указан том > 1 (например, "Том 6")
+            if (volNum != null && volNum > 1) {
+                return 0f
+            }
+        }
+
         var score = 0f
 
         for (normAuthor in extractNormalizedAuthors(authors)) {
@@ -568,10 +754,11 @@ object BookRecommendationEngine {
                 }
             }
 
-            val normSeries = anchor.series?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
-            if (normSeries != null) {
+            val seriesInfo = resolveSeriesInfo(anchor)
+            if (seriesInfo != null) {
+                val normSeries = seriesInfo.normalizedSeries
                 seriesWeights[normSeries] = (seriesWeights[normSeries] ?: 0f) + weight
-                anchor.seriesIndex?.let { idx ->
+                seriesInfo.seriesIndex?.let { idx ->
                     maxFinishedSeriesIndex[normSeries] = maxOf(maxFinishedSeriesIndex[normSeries] ?: 0, idx)
                 }
             }
@@ -702,11 +889,12 @@ object BookRecommendationEngine {
         val deferred = ArrayList<ScoredCandidate>()
 
         // Pass 1: Strict author diversity (max 2 per author in top 15, max 3 in total top 30)
+        // and STRICT series diversity: max 1 book per series!
         for (item in sortedCandidates) {
             if (picked.size >= targetLimit) break
             val currentMaxPerAuthor = if (picked.size < 15) 2 else 3
             val authorExceeded = item.normalizedAuthors.any { (authorCounts[it] ?: 0) >= currentMaxPerAuthor }
-            val seriesExceeded = item.normalizedSeries != null && (seriesCounts[item.normalizedSeries] ?: 0) >= 2
+            val seriesExceeded = item.normalizedSeries != null && (seriesCounts[item.normalizedSeries] ?: 0) >= 1
 
             if (!authorExceeded && !seriesExceeded) {
                 picked.add(item.book)
@@ -718,14 +906,16 @@ object BookRecommendationEngine {
             }
         }
 
-        // Pass 2: Fill remaining slots from deferred if needed (relaxed author constraint max 4)
+        // Pass 2: Fill remaining slots from deferred if needed (relaxed author constraint max 4, series max 1)
         if (picked.size < targetLimit) {
             for (item in deferred) {
                 if (picked.size >= targetLimit) break
                 val authorExceeded = item.normalizedAuthors.any { (authorCounts[it] ?: 0) >= 4 }
-                if (!authorExceeded && pickedSha1.add(item.book.sha1)) {
+                val seriesExceeded = item.normalizedSeries != null && (seriesCounts[item.normalizedSeries] ?: 0) >= 1
+                if (!authorExceeded && !seriesExceeded && pickedSha1.add(item.book.sha1)) {
                     picked.add(item.book)
                     item.normalizedAuthors.forEach { a -> authorCounts[a] = (authorCounts[a] ?: 0) + 1 }
+                    item.normalizedSeries?.let { s -> seriesCounts[s] = (seriesCounts[s] ?: 0) + 1 }
                 }
             }
         }

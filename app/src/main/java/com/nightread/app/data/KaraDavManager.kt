@@ -226,45 +226,51 @@ object KaraDavManager {
         return prefs.getLong(KEY_LAST_SYNC_TIME, 0L)
     }
 
+    private val clientLock = Any()
+
     @Volatile
     private var preferLanDirectUrl: String? = null
 
     private fun invalidateClientCache() {
-        cachedClient?.let { runCatching { it.connectionPool.evictAll() } }
-        cachedLanClient?.let { runCatching { it.connectionPool.evictAll() } }
-        cachedClientSignature = null
-        cachedClient = null
-        cachedTransferClient = null
-        cachedLanNetwork = null
-        cachedLanClient = null
-        cachedLanTransferClient = null
-        cachedDigestChallenge = null
-        digestNonceCounter.set(0)
-        preferLanDirectUrl = null
+        synchronized(clientLock) {
+            cachedClient?.let { runCatching { it.connectionPool.evictAll() } }
+            cachedLanClient?.let { runCatching { it.connectionPool.evictAll() } }
+            cachedClientSignature = null
+            cachedClient = null
+            cachedTransferClient = null
+            cachedLanNetwork = null
+            cachedLanClient = null
+            cachedLanTransferClient = null
+            cachedDigestChallenge = null
+            digestNonceCounter.set(0)
+            preferLanDirectUrl = null
+        }
     }
 
     private fun clientSignature(config: KaraDavConfig): String =
         "${config.serverUrl}|${config.username}|${config.password.hashCode()}|${config.allowInsecureSsl}"
 
     private fun getOrBuildClient(config: KaraDavConfig, isTransfer: Boolean = false): OkHttpClient {
-        val signature = clientSignature(config)
-        val existing = cachedClient
-        val baseClient = if (existing != null && cachedClientSignature == signature) {
-            existing
-        } else {
-            invalidateClientCache()
-            val created = buildOkHttpClient(config, boundNetwork = null)
-            cachedClientSignature = signature
-            cachedClient = created
-            created
+        synchronized(clientLock) {
+            val signature = clientSignature(config)
+            val existing = cachedClient
+            val baseClient = if (existing != null && cachedClientSignature == signature) {
+                existing
+            } else {
+                invalidateClientCache()
+                val created = buildOkHttpClient(config, boundNetwork = null)
+                cachedClientSignature = signature
+                cachedClient = created
+                created
+            }
+            if (!isTransfer) return baseClient
+            return cachedTransferClient ?: baseClient.newBuilder()
+                .readTimeout(25, TimeUnit.SECONDS)
+                .writeTimeout(25, TimeUnit.SECONDS)
+                .callTimeout(5, TimeUnit.MINUTES)
+                .build()
+                .also { cachedTransferClient = it }
         }
-        if (!isTransfer) return baseClient
-        return cachedTransferClient ?: baseClient.newBuilder()
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(25, TimeUnit.SECONDS)
-            .callTimeout(5, TimeUnit.MINUTES)
-            .build()
-            .also { cachedTransferClient = it }
     }
 
     private fun getOrBuildLanClient(
@@ -272,37 +278,39 @@ object KaraDavManager {
         lanNet: Network,
         isTransfer: Boolean = false
     ): OkHttpClient {
-        val baseClient = getOrBuildClient(config, isTransfer = false)
-        val existingLan = cachedLanClient
-        val lanBase = if (existingLan != null && cachedLanNetwork == lanNet) {
-            existingLan
-        } else {
-            existingLan?.let { runCatching { it.connectionPool.evictAll() } }
-            val created = baseClient.newBuilder()
-                .connectionPool(ConnectionPool(2, 10, TimeUnit.SECONDS))
-                .socketFactory(lanNet.socketFactory)
-                .dns(object : Dns {
-                    override fun lookup(hostname: String): List<java.net.InetAddress> {
-                        return try {
-                            lanNet.getAllByName(hostname).toList()
-                        } catch (_: Exception) {
-                            Dns.SYSTEM.lookup(hostname)
+        synchronized(clientLock) {
+            val baseClient = getOrBuildClient(config, isTransfer = false)
+            val existingLan = cachedLanClient
+            val lanBase = if (existingLan != null && cachedLanNetwork == lanNet) {
+                existingLan
+            } else {
+                existingLan?.let { runCatching { it.connectionPool.evictAll() } }
+                val created = baseClient.newBuilder()
+                    .connectionPool(ConnectionPool(2, 10, TimeUnit.SECONDS))
+                    .socketFactory(lanNet.socketFactory)
+                    .dns(object : Dns {
+                        override fun lookup(hostname: String): List<java.net.InetAddress> {
+                            return try {
+                                lanNet.getAllByName(hostname).toList()
+                            } catch (_: Exception) {
+                                Dns.SYSTEM.lookup(hostname)
+                            }
                         }
-                    }
-                })
+                    })
+                    .build()
+                cachedLanNetwork = lanNet
+                cachedLanClient = created
+                cachedLanTransferClient = null
+                created
+            }
+            if (!isTransfer) return lanBase
+            return cachedLanTransferClient ?: lanBase.newBuilder()
+                .readTimeout(25, TimeUnit.SECONDS)
+                .writeTimeout(25, TimeUnit.SECONDS)
+                .callTimeout(5, TimeUnit.MINUTES)
                 .build()
-            cachedLanNetwork = lanNet
-            cachedLanClient = created
-            cachedLanTransferClient = null
-            created
+                .also { cachedLanTransferClient = it }
         }
-        if (!isTransfer) return lanBase
-        return cachedLanTransferClient ?: lanBase.newBuilder()
-            .readTimeout(25, TimeUnit.SECONDS)
-            .writeTimeout(25, TimeUnit.SECONDS)
-            .callTimeout(5, TimeUnit.MINUTES)
-            .build()
-            .also { cachedLanTransferClient = it }
     }
 
     private fun buildOkHttpClient(
@@ -385,6 +393,9 @@ object KaraDavManager {
                     }
                     if (digestHeader != null) {
                         val parsed = parseDigestChallenge(digestHeader) ?: return null
+                        if (cachedDigestChallenge?.nonce != parsed.nonce) {
+                            digestNonceCounter.set(0)
+                        }
                         cachedDigestChallenge = parsed
                         val req = response.request
                         val uri = req.url.encodedPath + (req.url.encodedQuery?.let { "?$it" } ?: "")
@@ -932,9 +943,11 @@ object KaraDavManager {
         }
     }
 
-    suspend fun downloadText(context: Context, remotePath: String): String? = withContext(Dispatchers.IO) {
+    suspend fun downloadTextDetailed(context: Context, remotePath: String): CloudTextResult = withContext(Dispatchers.IO) {
         val config = getConfig(context)
-        if (!config.isConfigured) return@withContext null
+        if (!config.isConfigured) {
+            return@withContext CloudTextResult.Error(IOException("KaraDAV не настроен: укажите адрес сервера"))
+        }
         val cleanPath = normalizePath(remotePath)
         val url = buildUrl(config, cleanPath, isCollection = false)
 
@@ -946,20 +959,27 @@ object KaraDavManager {
                     .withConnectionClose(forceClose)
                     .build()
                 client.newCall(request).awaitCancellable().use { resp ->
-                    if (resp.code == 404) return@executeDavCall null
+                    if (resp.code == 404) return@executeDavCall CloudTextResult.NotFound
                     if (resp.code == 401) throw IOException("HTTP 401: Неверный логин или пароль KaraDAV")
                     if (!resp.isSuccessful) {
                         Log.w(TAG, "downloadText ($cleanPath) HTTP ${resp.code}")
-                        return@executeDavCall null
+                        return@executeDavCall CloudTextResult.Error(IOException("HTTP ${resp.code} downloading $cleanPath"))
                     }
-                    resp.body?.string()
+                    CloudTextResult.Found(resp.body?.string().orEmpty())
                 }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.d(TAG, "downloadText failed for $cleanPath: ${e.message}")
-            null
+            CloudTextResult.Error(e)
+        }
+    }
+
+    suspend fun downloadText(context: Context, remotePath: String): String? {
+        return when (val res = downloadTextDetailed(context, remotePath)) {
+            is CloudTextResult.Found -> res.text
+            else -> null
         }
     }
 
@@ -1012,7 +1032,7 @@ object KaraDavManager {
 
         try {
             var code = putOnce()
-            if (code == 409) {
+            if (code == 404 || code == 409) {
                 val parent = cleanPath.substringBeforeLast("/", "")
                 if (parent.isNotEmpty()) {
                     ensureDirectory(context, parent)
@@ -1057,7 +1077,7 @@ object KaraDavManager {
 
         try {
             var code = putOnce()
-            if (code == 409) {
+            if (code == 404 || code == 409) {
                 val parent = cleanPath.substringBeforeLast("/", "")
                 if (parent.isNotEmpty()) {
                     ensureDirectory(context, parent)

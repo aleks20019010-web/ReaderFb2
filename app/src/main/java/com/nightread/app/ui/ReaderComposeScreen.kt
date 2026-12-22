@@ -47,15 +47,21 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Fullscreen
@@ -66,6 +72,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -76,7 +83,6 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -85,6 +91,8 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -132,9 +140,15 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -157,11 +171,16 @@ import com.nightread.app.ui.customlayout.ReaderChapter
 import com.nightread.app.ui.customlayout.ReaderChapterExtractor
 import com.nightread.app.ui.customlayout.ReaderSearchEngine
 import com.nightread.app.ui.customlayout.ReaderSearchResult
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+
+private val readerPersistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 enum class ThemeType(val displayName: String) {
     DAY("День"),
@@ -180,6 +199,12 @@ private data class ReaderFootnotePopupState(
 private data class ReaderImageZoomState(
     val src: String,
     val alt: String
+)
+
+private data class ReaderJumpBackPoint(
+    val offset: Int,
+    val page: Int,
+    val label: String
 )
 
 @Composable
@@ -257,6 +282,7 @@ fun ReaderComposeScreen(
     mainText: String = "",
     notesMap: Map<String, String> = emptyMap(),
     isLoading: Boolean = false,
+    hasLoadError: Boolean = false,
     initialOffsetExtra: Int = -1,
     onBackClick: () -> Unit = {}
 ) {
@@ -357,9 +383,15 @@ fun ReaderComposeScreen(
     var searchResults by remember { mutableStateOf<List<ReaderSearchResult>>(emptyList()) }
     var currentSearchIndex by remember { mutableIntStateOf(-1) }
     var isSearchMode by remember { mutableStateOf(false) }
+    var isSearching by remember { mutableStateOf(false) }
+    var showSearchResultsList by remember { mutableStateOf(true) }
+    var searchOriginPoint by remember { mutableStateOf<ReaderJumpBackPoint?>(null) }
 
     var pendingTargetOffset by remember { mutableStateOf<Int?>(null) }
+    var savedTextOffset by remember { mutableIntStateOf(0) }
     var showTocSheet by remember { mutableStateOf(false) }
+    var jumpBackPoint by remember(sha1) { mutableStateOf<ReaderJumpBackPoint?>(null) }
+    var showJumpToPageDialog by remember { mutableStateOf(false) }
 
     var gestureIndicatorText by remember { mutableStateOf<String?>(null) }
     var gestureIndicatorIcon by remember { mutableStateOf<ImageVector?>(null) }
@@ -377,6 +409,7 @@ fun ReaderComposeScreen(
             context = context,
             onOffsetChanged = { newOffset ->
                 if (newOffset >= 0) {
+                    savedTextOffset = newOffset
                     (context as? BookReaderActivity)?.currentCharOffset = newOffset
                 }
             },
@@ -534,7 +567,6 @@ fun ReaderComposeScreen(
     var chapters by remember { mutableStateOf<List<ReaderChapter>>(emptyList()) }
     var isRestoringProgress by remember { mutableStateOf(true) }
     var isProgressLoaded by remember(sha1) { mutableStateOf(sha1.isEmpty()) }
-    var savedTextOffset by remember { mutableIntStateOf(0) }
     var currentWebViewPage by remember { mutableIntStateOf(0) }
     var totalWebViewPages by remember { mutableIntStateOf(1) }
     var nextSeriesBook by remember(sha1) { mutableStateOf<com.nightread.app.data.BookEntity?>(null) }
@@ -577,6 +609,84 @@ fun ReaderComposeScreen(
     }
 
     var webViewRef by remember { mutableStateOf<android.webkit.WebView?>(null) }
+
+    fun makeJumpBackLabel(offset: Int, page: Int): String {
+        return if (totalWebViewPages > 1) {
+            "стр. ${page + 1}"
+        } else {
+            val pct = ((offset.toFloat() / mainText.length.coerceAtLeast(1).toFloat()) * 100f).toInt().coerceIn(0, 100)
+            "$pct%"
+        }
+    }
+
+    fun recordJumpOriginIfSignificant(targetOffset: Int, targetPageHint: Int = -1) {
+        val diffOffset = abs(targetOffset - savedTextOffset)
+        val diffPage = if (targetPageHint >= 0) abs(targetPageHint - currentWebViewPage) else 0
+        if (diffOffset > 800 || diffPage >= 3) {
+            jumpBackPoint = ReaderJumpBackPoint(
+                offset = savedTextOffset,
+                page = currentWebViewPage,
+                label = makeJumpBackLabel(savedTextOffset, currentWebViewPage)
+            )
+        }
+    }
+
+    fun jumpToSearchMatchAt(index: Int, results: List<ReaderSearchResult>) {
+        val item = results.getOrNull(index) ?: return
+        currentSearchIndex = index
+        val wv = webViewRef
+        val snippet = listOf(item.contextBefore, item.matchedText, item.contextAfter)
+            .joinToString("")
+            .trim()
+        if (wv != null) {
+            val qJson = org.json.JSONObject.quote(item.matchedText)
+            val sJson = org.json.JSONObject.quote(snippet)
+            wv.evaluateJavascript(
+                "window.highlightSearchMatch ? window.highlightSearchMatch($qJson, ${item.sourceStartOffset}, $sJson) : false;"
+            ) { raw ->
+                if (raw != "true") {
+                    pendingTargetOffset = item.sourceStartOffset
+                }
+            }
+        } else {
+            pendingTargetOffset = item.sourceStartOffset
+        }
+    }
+
+    LaunchedEffect(isSearchMode, searchQuery, mainText) {
+        if (!isSearchMode) {
+            isSearching = false
+            webViewRef?.evaluateJavascript("window.clearSearchHighlight && window.clearSearchHighlight();", null)
+            return@LaunchedEffect
+        }
+        val trimmed = searchQuery.trim()
+        if (trimmed.isEmpty()) {
+            searchResults = emptyList()
+            currentSearchIndex = -1
+            isSearching = false
+            webViewRef?.evaluateJavascript("window.clearSearchHighlight && window.clearSearchHighlight();", null)
+            return@LaunchedEffect
+        }
+        isSearching = true
+        delay(180L)
+        val results = searchEngine.search(trimmed)
+        searchResults = results
+        isSearching = false
+        if (results.isNotEmpty()) {
+            val currentOffset = savedTextOffset
+            var nearestIndex = 0
+            for (i in results.indices) {
+                if (results[i].sourceStartOffset >= currentOffset) {
+                    nearestIndex = i
+                    break
+                }
+            }
+            jumpToSearchMatchAt(nearestIndex, results)
+        } else {
+            currentSearchIndex = -1
+            webViewRef?.evaluateJavascript("window.clearSearchHighlight && window.clearSearchHighlight();", null)
+        }
+    }
 
     val triggerReaderVibration: (Boolean) -> Unit = remember(context) {
         { isWakeUp ->
@@ -915,10 +1025,10 @@ fun ReaderComposeScreen(
 
             val restoredOffset = best.offset
             savedTextOffset = restoredOffset
-            if (best.page > 0) {
-                currentWebViewPage = best.page
-            } else if (safeRecord.pageIndex >= 0) {
-                currentWebViewPage = safeRecord.pageIndex
+            currentWebViewPage = if (best.offset > 0 || best.page > 0 || best.timestamp > 0L) {
+                best.page.coerceAtLeast(0)
+            } else {
+                0
             }
             if (safeRecord.totalPages > 0) {
                 totalWebViewPages = safeRecord.totalPages
@@ -934,8 +1044,8 @@ fun ReaderComposeScreen(
         }
     }
 
-    LaunchedEffect(savedTextOffset, sha1, currentWebViewPage, totalWebViewPages) {
-        if (!isRestoringProgress && sha1.isNotEmpty() && savedTextOffset >= 0) {
+    LaunchedEffect(savedTextOffset, sha1, currentWebViewPage, totalWebViewPages, hasLoadError) {
+        if (!isRestoringProgress && !hasLoadError && sha1.isNotEmpty() && savedTextOffset >= 0) {
             delay(400)
 
             val totalChars = if (mainText.isNotEmpty()) {
@@ -976,6 +1086,9 @@ fun ReaderComposeScreen(
                 .putInt("book_char_offset_$sha1", effectiveOffset)
                 .putLong("book_last_timestamp_$sha1", now)
                 .apply()
+            com.nightread.app.data.SafeProgressManager.getInstance(context).saveLastOpenedBookId(sha1)
+            SettingsManager.setLastReadBookSha1(context, sha1)
+            com.nightread.app.data.SyncSettingsManager.recordLastReadBook(context, sha1)
         }
     }
 
@@ -984,6 +1097,7 @@ fun ReaderComposeScreen(
     val latestWebViewPage by rememberUpdatedState(currentWebViewPage)
     val latestTotalPages by rememberUpdatedState(totalWebViewPages)
     val latestMainTextLength by rememberUpdatedState(mainText.length)
+    val latestHasLoadError by rememberUpdatedState(hasLoadError)
 
     DisposableEffect(lifecycleOwner, sha1) {
         var lastDispatchedOffset = -1
@@ -991,6 +1105,7 @@ fun ReaderComposeScreen(
         var lastDispatchedAt = 0L
 
         fun persistProgressAsync() {
+            if (latestHasLoadError) return
             val rawOffsetToSave = latestSavedOffset
             val pageToSave = latestWebViewPage
             val totalToSave = latestTotalPages
@@ -1016,54 +1131,63 @@ fun ReaderComposeScreen(
                 lastDispatchedPage = pageToSave
                 lastDispatchedAt = now
 
-                context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
+                val appContext = context.applicationContext
+                val suppressLastBook = (context as? BookReaderActivity)?.suppressLastBookRecord == true
+                appContext.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
                     .putInt("book_page_$sha1", pageToSave)
                     .putInt("book_total_pages_$sha1", totalToSave)
                     .putInt("book_char_offset_$sha1", quickEffectiveOffset)
                     .putLong("book_last_timestamp_$sha1", now)
                     .apply()
-                coroutineScope.launch(Dispatchers.IO) {
-                    runCatching {
-                        val totalChars = if (textLengthSnapshot > 0) {
-                            textLengthSnapshot
-                        } else {
-                            database.bookDao().getBookBySha1(sha1)?.totalCharacters ?: 0
-                        }
-                        val effectiveOffset = com.nightread.app.data.BookReadingStatus.computeEffectiveCharOffset(
-                            rawOffset = rawOffsetToSave,
-                            pageIndex = pageToSave,
-                            totalPages = totalToSave,
-                            totalChars = totalChars
-                        )
-                        if (effectiveOffset <= 0 && pageToSave <= 0) return@runCatching
+                readerPersistenceScope.launch {
+                    withContext(NonCancellable) {
+                        runCatching {
+                            val totalChars = if (textLengthSnapshot > 0) {
+                                textLengthSnapshot
+                            } else {
+                                database.bookDao().getBookBySha1(sha1)?.totalCharacters ?: 0
+                            }
+                            val effectiveOffset = com.nightread.app.data.BookReadingStatus.computeEffectiveCharOffset(
+                                rawOffset = rawOffsetToSave,
+                                pageIndex = pageToSave,
+                                totalPages = totalToSave,
+                                totalChars = totalChars
+                            )
+                            if (effectiveOffset <= 0 && pageToSave <= 0) return@runCatching
 
-                        database.bookDao().updateProgressAndPage(
-                            sha1 = sha1,
-                            charOffset = effectiveOffset,
-                            pageIndex = pageToSave,
-                            totalChars = totalChars,
-                            timestamp = now
-                        )
-                        com.nightread.app.data.SafeProgressManager.getInstance(context).saveProgressWithTimestamp(
-                            bookId = sha1,
-                            pageIndex = pageToSave,
-                            totalPages = totalToSave,
-                            textOffset = effectiveOffset,
-                            timestamp = now
-                        )
-                        context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
-                            .putInt("book_page_$sha1", pageToSave)
-                            .putInt("book_total_pages_$sha1", totalToSave)
-                            .putInt("book_char_offset_$sha1", effectiveOffset)
-                            .putLong("book_last_timestamp_$sha1", now)
-                            .apply()
-                        com.nightread.app.data.SyncSettingsManager.recordLastReadBook(context, sha1)
-                        com.nightread.app.service.ProgressSyncWorker.scheduleProgressSync(
-                            context = context.applicationContext,
-                            sha1 = sha1,
-                            charOffset = effectiveOffset,
-                            timestamp = now
-                        )
+                            database.bookDao().updateProgressAndPage(
+                                sha1 = sha1,
+                                charOffset = effectiveOffset,
+                                pageIndex = pageToSave,
+                                totalChars = totalChars,
+                                timestamp = now
+                            )
+                            com.nightread.app.data.SafeProgressManager.getInstance(appContext).saveProgressWithTimestamp(
+                                bookId = sha1,
+                                pageIndex = pageToSave,
+                                totalPages = totalToSave,
+                                textOffset = effectiveOffset,
+                                timestamp = now
+                            )
+                            appContext.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE).edit()
+                                .putInt("book_page_$sha1", pageToSave)
+                                .putInt("book_total_pages_$sha1", totalToSave)
+                                .putInt("book_char_offset_$sha1", effectiveOffset)
+                                .putLong("book_last_timestamp_$sha1", now)
+                                .apply()
+                            if (!suppressLastBook) {
+                                com.nightread.app.data.SafeProgressManager.getInstance(appContext).saveLastOpenedBookIdSync(sha1)
+                                SettingsManager.setLastReadBookSha1(appContext, sha1)
+                                com.nightread.app.data.SyncSettingsManager.recordLastReadBook(appContext, sha1)
+                                com.nightread.app.util.LauncherShortcutHelper.refresh(appContext)
+                            }
+                            com.nightread.app.service.ProgressSyncWorker.scheduleProgressSync(
+                                context = appContext,
+                                sha1 = sha1,
+                                charOffset = effectiveOffset,
+                                timestamp = now
+                            )
+                        }
                     }
                 }
             }
@@ -1164,8 +1288,8 @@ fun ReaderComposeScreen(
                         val maxWidthPx = constraints.maxWidth
                         val maxHeightPx = constraints.maxHeight
 
-                        LaunchedEffect(mainText, sha1) {
-                            if (mainText.isNotEmpty()) {
+                        LaunchedEffect(mainText, sha1, hasLoadError) {
+                            if (mainText.isNotEmpty() && !hasLoadError) {
                                 val cachedChapters = com.nightread.app.data.ReaderDocumentCache.getChapters(sha1)
                                 if (cachedChapters != null) {
                                     chapters = cachedChapters
@@ -1298,12 +1422,14 @@ fun ReaderComposeScreen(
                                         isRestoringProgress = false
                                     },
                                     onPositionChanged = { offset, page, total ->
-                                        if (page >= 0) currentWebViewPage = page
-                                        if (total > 0) totalWebViewPages = total
-                                        if (offset >= 0) {
-                                            savedTextOffset = offset
-                                            (context as? BookReaderActivity)?.currentCharOffset = offset
-                                            isRestoringProgress = false
+                                        if (!hasLoadError) {
+                                            if (page >= 0) currentWebViewPage = page
+                                            if (total > 0) totalWebViewPages = total
+                                            if (offset >= 0) {
+                                                savedTextOffset = offset
+                                                (context as? BookReaderActivity)?.currentCharOffset = offset
+                                                isRestoringProgress = false
+                                            }
                                         }
                                     },
                                     onWordSelected = { selectedText ->
@@ -1620,6 +1746,10 @@ fun ReaderComposeScreen(
                             }
                             Button(
                                 onClick = {
+                                    (context as? BookReaderActivity)?.suppressLastBookRecord = true
+                                    com.nightread.app.data.SafeProgressManager.getInstance(context).saveLastOpenedBookIdSync(nb.sha1)
+                                    SettingsManager.setLastReadBookSha1(context, nb.sha1)
+                                    com.nightread.app.data.SyncSettingsManager.recordLastReadBook(context, nb.sha1)
                                     val openNext = Intent(context, BookReaderActivity::class.java).apply {
                                         putExtra("BOOK_SHA1", nb.sha1)
                                     }
@@ -1874,9 +2004,28 @@ fun ReaderComposeScreen(
                             }
 
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(1.dp),
+                                horizontalArrangement = Arrangement.spacedBy(0.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                IconButton(
+                                    onClick = {
+                                        searchOriginPoint = ReaderJumpBackPoint(
+                                            offset = savedTextOffset,
+                                            page = currentWebViewPage,
+                                            label = makeJumpBackLabel(savedTextOffset, currentWebViewPage)
+                                        )
+                                        isSearchMode = true
+                                    },
+                                    modifier = Modifier.size(31.dp).testTag("btn_reader_search")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Search,
+                                        contentDescription = "Поиск по книге",
+                                        tint = panelTextColor.copy(alpha = 0.88f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
                                 IconButton(
                                     onClick = {
                                         coroutineScope.launch {
@@ -1897,25 +2046,25 @@ fun ReaderComposeScreen(
                                             }
                                         }
                                     },
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(31.dp)
                                 ) {
                                     Icon(
                                         imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                                         contentDescription = "Закладка",
                                         tint = if (isBookmarked) accentGold else panelTextColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(19.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
 
                                 IconButton(
                                     onClick = { showTocSheet = true },
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(31.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.List,
                                         contentDescription = "Оглавление",
                                         tint = panelTextColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(19.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
 
@@ -1925,13 +2074,13 @@ fun ReaderComposeScreen(
                                             BookmarksListBottomSheet.newInstance(sha1).show(fm, "BookmarksList")
                                         }
                                     },
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(31.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Bookmarks,
                                         contentDescription = "Закладки и заметки",
                                         tint = panelTextColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
 
@@ -1943,13 +2092,13 @@ fun ReaderComposeScreen(
                                             ttsManager.startOrResumeFromOffset(savedTextOffset)
                                         }
                                     },
-                                    modifier = Modifier.size(34.dp).testTag("btn_tts_read_aloud")
+                                    modifier = Modifier.size(31.dp).testTag("btn_tts_read_aloud")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Headphones,
                                         contentDescription = "Озвучить книгу",
                                         tint = if (ttsState.isActive) accentGold else panelTextColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(19.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
 
@@ -1960,13 +2109,13 @@ fun ReaderComposeScreen(
                                         isHideBars = newMode
                                         SettingsManager.setDistractionFreeEnabled(context, newMode)
                                     },
-                                    modifier = Modifier.size(34.dp).testTag("btn_distraction_free")
+                                    modifier = Modifier.size(31.dp).testTag("btn_distraction_free")
                                 ) {
                                     Icon(
                                         imageVector = if (isDistractionFreeMode) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                                         contentDescription = "Полноэкранный режим",
                                         tint = if (isDistractionFreeMode) accentGold else panelTextColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(19.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
 
@@ -1976,13 +2125,13 @@ fun ReaderComposeScreen(
                                             SettingsBottomSheet().show(fm, "SettingsBottomSheet")
                                         }
                                     },
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(31.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Settings,
                                         contentDescription = "Настройки",
                                         tint = panelTextColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(19.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -2021,33 +2170,111 @@ fun ReaderComposeScreen(
                         .orEmpty()
                 }
 
+                val draggedTargetPage = remember(sliderPageValue, totalWebViewPages) {
+                    if (totalWebViewPages > 1) {
+                        ((sliderPageValue / 100f) * totalWebViewPages).toInt().coerceIn(1, totalWebViewPages)
+                    } else 1
+                }
+                val currentChapterIdx = remember(currentChapter, chapters) {
+                    if (currentChapter == null) -1 else chapters.indexOf(currentChapter)
+                }
+
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     AnimatedVisibility(
-                        visible = isDraggingSlider && draggedChapterTitle.isNotEmpty(),
+                        visible = isDraggingSlider,
                         enter = fadeIn(tween(120)),
                         exit = fadeOut(tween(120))
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = glassBgColor,
                             border = BorderStroke(0.8.dp, accentGold.copy(alpha = 0.45f)),
                             shadowElevation = 8.dp,
                             modifier = Modifier.padding(bottom = 8.dp, start = 12.dp, end = 12.dp)
                         ) {
-                            Text(
-                                text = draggedChapterTitle,
-                                color = accentGold,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = if (totalWebViewPages > 1) {
+                                        "Стр. $draggedTargetPage из $totalWebViewPages • ${String.format(java.util.Locale.US, "%.1f%%", sliderPageValue)}"
+                                    } else {
+                                        String.format(java.util.Locale.US, "%.1f%%", sliderPageValue)
+                                    },
+                                    color = panelTextColor,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                                if (draggedChapterTitle.isNotEmpty()) {
+                                    Text(
+                                        text = draggedChapterTitle,
+                                        color = accentGold,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
+
+                    AnimatedVisibility(
+                        visible = !isDraggingSlider && jumpBackPoint != null,
+                        enter = fadeIn(tween(140)),
+                        exit = fadeOut(tween(140))
+                    ) {
+                        jumpBackPoint?.let { backPoint ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = glassBgColor,
+                                border = BorderStroke(0.8.dp, accentGold.copy(alpha = 0.55f)),
+                                shadowElevation = 8.dp,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "↩ Вернуться к ${backPoint.label}",
+                                        color = accentGold,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier
+                                            .clickable {
+                                                val targetOff = backPoint.offset
+                                                jumpBackPoint = null
+                                                if (targetOff <= 0 && totalWebViewPages > 1) {
+                                                    webViewRef?.evaluateJavascript("window.scrollToPage && window.scrollToPage(0);", null)
+                                                } else {
+                                                    pendingTargetOffset = targetOff
+                                                }
+                                            }
+                                            .padding(vertical = 2.dp, horizontal = 4.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    IconButton(
+                                        onClick = { jumpBackPoint = null },
+                                        modifier = Modifier.size(22.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Скрыть",
+                                            tint = panelTextColor.copy(alpha = 0.65f),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(24.dp),
@@ -2061,121 +2288,193 @@ fun ReaderComposeScreen(
                                 modifier = Modifier.matchParentSize()
                             )
                             Column(
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = if (totalWebViewPages > 1) "Стр. ${currentWebViewPage + 1} из $totalWebViewPages" else "Прогресс",
-                                        color = panelTextColor.copy(alpha = 0.9f),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
+                                    Surface(
+                                        onClick = { showJumpToPageDialog = true },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = panelTextColor.copy(alpha = 0.08f),
+                                        border = BorderStroke(0.5.dp, panelTextColor.copy(alpha = 0.14f))
+                                    ) {
+                                        Text(
+                                            text = if (totalWebViewPages > 1) "Стр. ${currentWebViewPage + 1} из $totalWebViewPages" else "Переход",
+                                            color = panelTextColor.copy(alpha = 0.94f),
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
                                     if (isStatusBarShowTimeLeft && remainingTimeLabel.isNotEmpty()) {
                                         Text(
                                             text = remainingTimeLabel,
                                             color = accentGold.copy(alpha = 0.88f),
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
+                                            textAlign = TextAlign.Center,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 8.dp)
+                                            modifier = Modifier
+                                                .weight(1f, fill = false)
+                                                .padding(horizontal = 6.dp)
                                         )
                                     }
                                     Surface(
+                                        onClick = { showJumpToPageDialog = true },
                                         shape = RoundedCornerShape(8.dp),
-                                        color = panelTextColor.copy(alpha = 0.10f)
+                                        color = accentGold.copy(alpha = 0.14f),
+                                        border = BorderStroke(0.5.dp, accentGold.copy(alpha = 0.32f))
                                     ) {
                                         Text(
                                             text = String.format(java.util.Locale.US, "%.1f%%", currentSliderVal),
-                                            color = panelTextColor.copy(alpha = 0.90f),
+                                            color = accentGold,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
-                                Slider(
-                                    value = currentSliderVal.coerceIn(0f, 100f),
-                                    onValueChange = { newValue ->
-                                        isDraggingSlider = true
-                                        sliderPageValue = newValue
-                                    },
-                                    onValueChangeFinished = {
-                                        val targetOffset = ((sliderPageValue / 100f) * totalChars).toInt().coerceIn(0, totalChars)
-                                        pendingTargetOffset = targetOffset
-                                        isDraggingSlider = false
-                                    },
-                                    valueRange = 0f..100f,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = accentGold,
-                                        activeTrackColor = accentGold,
-                                        inactiveTrackColor = Color.White.copy(alpha = 0.16f)
-                                    ),
-                                    thumb = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(12.dp)
-                                                .background(accentGold, CircleShape)
-                                                .border(1.5.dp, Color(0xFF12141A), CircleShape)
-                                        )
-                                    },
-                                    track = { sliderState ->
-                                        val fraction = ((sliderState.value - sliderState.valueRange.start) /
-                                            (sliderState.valueRange.endInclusive - sliderState.valueRange.start).coerceAtLeast(0.001f))
-                                            .coerceIn(0f, 1f)
-                                        val chapterMarks = chapters
-                                        Canvas(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(12.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (chapters.size > 1) {
+                                        val canGoPrevChapter = currentChapterIdx > 0 ||
+                                            (currentChapterIdx == 0 && savedTextOffset > chapters[0].startOffset + 400)
+                                        IconButton(
+                                            onClick = {
+                                                val targetIdx = if (currentChapterIdx > 0 && savedTextOffset <= chapters[currentChapterIdx].startOffset + 400) {
+                                                    currentChapterIdx - 1
+                                                } else if (currentChapterIdx >= 0) {
+                                                    currentChapterIdx
+                                                } else {
+                                                    chapters.indexOfLast { it.startOffset < savedTextOffset }.coerceAtLeast(0)
+                                                }
+                                                val targetOff = chapters[targetIdx].startOffset
+                                                recordJumpOriginIfSignificant(targetOff)
+                                                pendingTargetOffset = targetOff
+                                            },
+                                            enabled = canGoPrevChapter,
+                                            modifier = Modifier.size(28.dp)
                                         ) {
-                                            val centerY = size.height / 2f
-                                            val trackH = 3.dp.toPx()
-                                            val activeEndX = size.width * fraction
-
-                                            drawLine(
-                                                color = Color.White.copy(alpha = 0.16f),
-                                                start = Offset(0f, centerY),
-                                                end = Offset(size.width, centerY),
-                                                strokeWidth = trackH,
-                                                cap = StrokeCap.Round
+                                            Icon(
+                                                imageVector = Icons.Filled.ChevronLeft,
+                                                contentDescription = "Предыдущая глава",
+                                                tint = if (canGoPrevChapter) accentGold else panelTextColor.copy(alpha = 0.28f),
+                                                modifier = Modifier.size(20.dp)
                                             )
-                                            if (activeEndX > 0f) {
+                                        }
+                                    }
+                                    Slider(
+                                        value = currentSliderVal.coerceIn(0f, 100f),
+                                        onValueChange = { newValue ->
+                                            isDraggingSlider = true
+                                            sliderPageValue = newValue
+                                        },
+                                        onValueChangeFinished = {
+                                            val targetOffset = ((sliderPageValue / 100f) * totalChars).toInt().coerceIn(0, totalChars)
+                                            recordJumpOriginIfSignificant(targetOffset)
+                                            if (sliderPageValue <= 0.1f && totalWebViewPages > 1) {
+                                                webViewRef?.evaluateJavascript("window.scrollToPage && window.scrollToPage(0);", null)
+                                            } else {
+                                                pendingTargetOffset = targetOffset
+                                            }
+                                            isDraggingSlider = false
+                                        },
+                                        valueRange = 0f..100f,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = accentGold,
+                                            activeTrackColor = accentGold,
+                                            inactiveTrackColor = Color.White.copy(alpha = 0.16f)
+                                        ),
+                                        thumb = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(13.dp)
+                                                    .background(accentGold, CircleShape)
+                                                    .border(1.5.dp, Color(0xFF12141A), CircleShape)
+                                            )
+                                        },
+                                        track = { sliderState ->
+                                            val fraction = ((sliderState.value - sliderState.valueRange.start) /
+                                                (sliderState.valueRange.endInclusive - sliderState.valueRange.start).coerceAtLeast(0.001f))
+                                                .coerceIn(0f, 1f)
+                                            val chapterMarks = chapters
+                                            Canvas(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(12.dp)
+                                            ) {
+                                                val centerY = size.height / 2f
+                                                val trackH = 3.dp.toPx()
+                                                val activeEndX = size.width * fraction
+
                                                 drawLine(
-                                                    color = accentGold,
+                                                    color = Color.White.copy(alpha = 0.16f),
                                                     start = Offset(0f, centerY),
-                                                    end = Offset(activeEndX, centerY),
+                                                    end = Offset(size.width, centerY),
                                                     strokeWidth = trackH,
                                                     cap = StrokeCap.Round
                                                 )
-                                            }
-                                            if (chapterMarks.size > 1) {
-                                                val tickW = 1.dp.toPx()
-                                                val tickHalf = 3.5.dp.toPx()
-                                                chapterMarks.forEach { ch ->
-                                                    val frac = (ch.startOffset.toFloat() / totalChars.toFloat()).coerceIn(0f, 1f)
-                                                    if (frac > 0.01f && frac < 0.99f) {
-                                                        val x = size.width * frac
-                                                        drawLine(
-                                                            color = if (x <= activeEndX) Color(0xFF12141A).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.35f),
-                                                            start = Offset(x, centerY - tickHalf),
-                                                            end = Offset(x, centerY + tickHalf),
-                                                            strokeWidth = tickW
-                                                        )
+                                                if (activeEndX > 0f) {
+                                                    drawLine(
+                                                        color = accentGold,
+                                                        start = Offset(0f, centerY),
+                                                        end = Offset(activeEndX, centerY),
+                                                        strokeWidth = trackH,
+                                                        cap = StrokeCap.Round
+                                                    )
+                                                }
+                                                if (chapterMarks.size > 1) {
+                                                    val tickW = 1.dp.toPx()
+                                                    val tickHalf = 3.5.dp.toPx()
+                                                    chapterMarks.forEach { ch ->
+                                                        val frac = (ch.startOffset.toFloat() / totalChars.toFloat()).coerceIn(0f, 1f)
+                                                        if (frac > 0.01f && frac < 0.99f) {
+                                                            val x = size.width * frac
+                                                            drawLine(
+                                                                color = if (x <= activeEndX) Color(0xFF12141A).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.35f),
+                                                                start = Offset(x, centerY - tickHalf),
+                                                                end = Offset(x, centerY + tickHalf),
+                                                                strokeWidth = tickW
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(24.dp)
+                                    )
+                                    if (chapters.size > 1) {
+                                        val nextChapterTarget = chapters.firstOrNull { it.startOffset > savedTextOffset + 50 }
+                                        val canGoNextChapter = nextChapterTarget != null
+                                        IconButton(
+                                            onClick = {
+                                                nextChapterTarget?.let { nextCh ->
+                                                    recordJumpOriginIfSignificant(nextCh.startOffset)
+                                                    pendingTargetOffset = nextCh.startOffset
+                                                }
+                                            },
+                                            enabled = canGoNextChapter,
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.ChevronRight,
+                                                contentDescription = "Следующая глава",
+                                                tint = if (canGoNextChapter) accentGold else panelTextColor.copy(alpha = 0.28f),
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(24.dp)
-                                )
+                                    }
+                                }
                             }
                         }
                     }
@@ -2582,112 +2881,284 @@ fun ReaderComposeScreen(
                     .statusBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
+                val searchFocusRequester = remember { FocusRequester() }
+                val searchListState = rememberLazyListState()
+                val totalCharsSafe = mainText.length.coerceAtLeast(1)
+
+                LaunchedEffect(Unit) {
+                    delay(120L)
+                    runCatching { searchFocusRequester.requestFocus() }
+                }
+
+                LaunchedEffect(currentSearchIndex, showSearchResultsList) {
+                    if (showSearchResultsList && currentSearchIndex in searchResults.indices) {
+                        runCatching { searchListState.animateScrollToItem(currentSearchIndex) }
+                    }
+                }
+
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(20.dp),
                     color = glassBgColor,
-                    border = glassBorder,
-                    shadowElevation = 8.dp
+                    border = BorderStroke(0.8.dp, accentGold.copy(alpha = 0.35f)),
+                    shadowElevation = 12.dp
                 ) {
                     Column {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+                            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 2.dp, bottom = 2.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = null,
+                                tint = accentGold,
+                                modifier = Modifier.size(19.dp)
+                            )
                             TextField(
                                 value = searchQuery,
                                 onValueChange = { query ->
                                     searchQuery = query
-                                    if (query.isNotEmpty()) {
-                                        coroutineScope.launch {
-                                            searchResults = searchEngine.search(query)
-                                            if (searchResults.isNotEmpty()) {
-                                                val currentOffset = savedTextOffset
-                                                var nearestIndex = 0
-                                                for (i in searchResults.indices) {
-                                                    if (searchResults[i].sourceStartOffset >= currentOffset) {
-                                                        nearestIndex = i
-                                                        break
-                                                    }
-                                                }
-                                                currentSearchIndex = nearestIndex
-                                                pendingTargetOffset = searchResults[currentSearchIndex].sourceStartOffset
-                                            } else {
-                                                currentSearchIndex = -1
-                                            }
-                                        }
-                                    } else {
-                                        searchResults = emptyList()
-                                        currentSearchIndex = -1
-                                    }
                                 },
-                                modifier = Modifier.weight(1f),
-                                placeholder = { Text("Поиск...", color = panelTextColor.copy(alpha = 0.5f)) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(searchFocusRequester),
+                                placeholder = { Text("Поиск по книге...", color = panelTextColor.copy(alpha = 0.5f)) },
                                 colors = TextFieldDefaults.colors(
                                     focusedContainerColor = Color.Transparent,
                                     unfocusedContainerColor = Color.Transparent,
                                     focusedTextColor = panelTextColor,
                                     unfocusedTextColor = panelTextColor,
-                                    cursorColor = panelTextColor,
+                                    cursorColor = accentGold,
                                     focusedIndicatorColor = Color.Transparent,
                                     unfocusedIndicatorColor = Color.Transparent
                                 ),
-                                singleLine = true
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = {
+                                        if (searchResults.isNotEmpty()) {
+                                            val nextIdx = if (currentSearchIndex < searchResults.lastIndex) currentSearchIndex + 1 else 0
+                                            jumpToSearchMatchAt(nextIdx, searchResults)
+                                        }
+                                    }
+                                ),
+                                singleLine = true,
+                                trailingIcon = if (searchQuery.isNotEmpty()) {
+                                    {
+                                        IconButton(
+                                            onClick = {
+                                                searchQuery = ""
+                                                searchResults = emptyList()
+                                                currentSearchIndex = -1
+                                                webViewRef?.evaluateJavascript("window.clearSearchHighlight && window.clearSearchHighlight();", null)
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Очистить",
+                                                tint = panelTextColor.copy(alpha = 0.65f),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                } else null
                             )
 
                             Volumetric3DIconButton(
                                 onClick = {
+                                    val origin = searchOriginPoint
+                                    if (origin != null && (abs(origin.offset - savedTextOffset) > 800 || abs(origin.page - currentWebViewPage) >= 3)) {
+                                        jumpBackPoint = origin
+                                    }
+                                    searchOriginPoint = null
                                     isSearchMode = false
                                     searchQuery = ""
                                     searchResults = emptyList()
                                     currentSearchIndex = -1
+                                    webViewRef?.evaluateJavascript("window.clearSearchHighlight && window.clearSearchHighlight();", null)
                                     isHideBars = false
                                 },
                                 vectorIcon = Icons.Filled.Close,
-                                contentDescription = "Закрыть",
+                                contentDescription = "Закрыть поиск",
                                 tint = Color.White,
-                                buttonSize = 36.dp,
-                                iconSize = 20.dp
+                                buttonSize = 34.dp,
+                                iconSize = 18.dp
                             )
                         }
 
-                        if (searchResults.isNotEmpty()) {
-                            Divider(color = panelTextColor.copy(alpha = 0.12f))
+                        if (isSearching) {
+                            HorizontalDivider(color = panelTextColor.copy(alpha = 0.12f))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = accentGold,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Поиск совпадений...",
+                                    color = panelTextColor.copy(alpha = 0.72f),
+                                    fontSize = 12.sp
+                                )
+                            }
+                        } else if (searchQuery.trim().length >= 2 && searchResults.isEmpty()) {
+                            HorizontalDivider(color = panelTextColor.copy(alpha = 0.12f))
+                            Text(
+                                text = "Ничего не найдено по запросу «${searchQuery.trim()}»",
+                                color = panelTextColor.copy(alpha = 0.65f),
+                                fontSize = 12.5.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                            )
+                        } else if (searchResults.isNotEmpty()) {
+                            HorizontalDivider(color = panelTextColor.copy(alpha = 0.12f))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)
                             ) {
-                                Text("${currentSearchIndex + 1} из ${searchResults.size}", color = panelTextColor)
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "${(currentSearchIndex + 1).coerceAtLeast(1)} из ${searchResults.size}",
+                                        color = panelTextColor,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Surface(
+                                        onClick = { showSearchResultsList = !showSearchResultsList },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (showSearchResultsList) accentGold.copy(alpha = 0.18f) else panelTextColor.copy(alpha = 0.08f),
+                                        border = BorderStroke(0.6.dp, if (showSearchResultsList) accentGold.copy(alpha = 0.5f) else panelTextColor.copy(alpha = 0.14f))
+                                    ) {
+                                        Text(
+                                            text = if (showSearchResultsList) "Скрыть список" else "Список (${searchResults.size})",
+                                            color = if (showSearchResultsList) accentGold else panelTextColor.copy(alpha = 0.85f),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Volumetric3DIconButton(
                                         onClick = {
-                                            if (currentSearchIndex > 0) {
-                                                currentSearchIndex--
-                                                pendingTargetOffset = searchResults[currentSearchIndex].sourceStartOffset
+                                            if (searchResults.isNotEmpty()) {
+                                                val prevIdx = if (currentSearchIndex > 0) currentSearchIndex - 1 else searchResults.lastIndex
+                                                jumpToSearchMatchAt(prevIdx, searchResults)
                                             }
                                         },
                                         vectorIcon = Icons.Filled.KeyboardArrowUp,
                                         contentDescription = "Предыдущий",
                                         tint = Color.White,
-                                        buttonSize = 36.dp,
-                                        iconSize = 20.dp
+                                        buttonSize = 32.dp,
+                                        iconSize = 18.dp
                                     )
                                     Volumetric3DIconButton(
                                         onClick = {
-                                            if (currentSearchIndex < searchResults.size - 1) {
-                                                currentSearchIndex++
-                                                pendingTargetOffset = searchResults[currentSearchIndex].sourceStartOffset
+                                            if (searchResults.isNotEmpty()) {
+                                                val nextIdx = if (currentSearchIndex < searchResults.lastIndex) currentSearchIndex + 1 else 0
+                                                jumpToSearchMatchAt(nextIdx, searchResults)
                                             }
                                         },
                                         vectorIcon = Icons.Filled.KeyboardArrowDown,
                                         contentDescription = "Следующий",
                                         tint = Color.White,
-                                        buttonSize = 36.dp,
-                                        iconSize = 20.dp
+                                        buttonSize = 32.dp,
+                                        iconSize = 18.dp
                                     )
+                                }
+                            }
+
+                            AnimatedVisibility(visible = showSearchResultsList) {
+                                LazyColumn(
+                                    state = searchListState,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 220.dp)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    contentPadding = PaddingValues(bottom = 6.dp)
+                                ) {
+                                    itemsIndexed(searchResults) { idx, item ->
+                                        val isActive = idx == currentSearchIndex
+                                        val pct = ((item.sourceStartOffset.toFloat() / totalCharsSafe.toFloat()) * 100f).coerceIn(0f, 100f)
+                                        val chTitle = remember(item.sourceStartOffset, chapters) {
+                                            chapters.lastOrNull { it.startOffset <= item.sourceStartOffset }?.title?.trim().orEmpty()
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                jumpToSearchMatchAt(idx, searchResults)
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isActive) accentGold.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.04f),
+                                            border = BorderStroke(
+                                                width = if (isActive) 1.dp else 0.5.dp,
+                                                color = if (isActive) accentGold.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.10f)
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = if (chTitle.isNotEmpty()) "${idx + 1}. $chTitle" else "Совпадение ${idx + 1}",
+                                                        color = if (isActive) accentGold else panelTextColor.copy(alpha = 0.65f),
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                                    )
+                                                    Text(
+                                                        text = String.format(java.util.Locale.US, "%.1f%%", pct),
+                                                        color = panelTextColor.copy(alpha = 0.6f),
+                                                        fontSize = 11.sp
+                                                    )
+                                                }
+                                                Text(
+                                                    text = buildAnnotatedString {
+                                                        if (item.contextBefore.isNotEmpty()) {
+                                                            append("…")
+                                                            append(item.contextBefore)
+                                                            append(" ")
+                                                        }
+                                                        withStyle(
+                                                            SpanStyle(
+                                                                color = accentGold,
+                                                                fontWeight = FontWeight.Bold,
+                                                                background = accentGold.copy(alpha = 0.18f)
+                                                            )
+                                                        ) {
+                                                            append(item.matchedText)
+                                                        }
+                                                        if (item.contextAfter.isNotEmpty()) {
+                                                            append(" ")
+                                                            append(item.contextAfter)
+                                                            append("…")
+                                                        }
+                                                    },
+                                                    color = panelTextColor.copy(alpha = 0.90f),
+                                                    fontSize = 12.5.sp,
+                                                    lineHeight = 17.sp,
+                                                    maxLines = 3,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -2741,6 +3212,7 @@ fun ReaderComposeScreen(
                                     )
                                 },
                                 modifier = Modifier.clickable {
+                                    recordJumpOriginIfSignificant(chapter.startOffset)
                                     pendingTargetOffset = chapter.startOffset
                                     showTocSheet = false
                                     isHideBars = true
@@ -2748,6 +3220,272 @@ fun ReaderComposeScreen(
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                             )
                             HorizontalDivider(color = Color(0xFF282D38))
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- Direct Jump to Page / Percent Dialog ---
+        if (showJumpToPageDialog) {
+            val accentGold = Color(0xFFE5C07B)
+            val dialogText = Color(0xFFF4F5F7)
+            val hasMultiPages = totalWebViewPages > 1
+            var jumpByPage by remember(showJumpToPageDialog, hasMultiPages) { mutableStateOf(hasMultiPages) }
+            val currentPctInit = if (hasMultiPages) {
+                ((currentWebViewPage + 1).toFloat() / totalWebViewPages * 100f).coerceIn(0f, 100f)
+            } else {
+                (savedTextOffset.toFloat() / mainText.length.coerceAtLeast(1) * 100f).coerceIn(0f, 100f)
+            }
+            var inputText by remember(showJumpToPageDialog, jumpByPage) {
+                mutableStateOf(
+                    if (jumpByPage) (currentWebViewPage + 1).toString()
+                    else String.format(java.util.Locale.US, "%.0f", currentPctInit)
+                )
+            }
+            val parsedNumber = inputText.replace(',', '.').toFloatOrNull()
+            val totalCharsSafe = mainText.length.coerceAtLeast(1)
+            val previewFraction = when {
+                parsedNumber == null -> null
+                jumpByPage && hasMultiPages -> {
+                    val p = parsedNumber.toInt().coerceIn(1, totalWebViewPages)
+                    (p.toFloat() / totalWebViewPages.toFloat()).coerceIn(0f, 1f)
+                }
+                else -> (parsedNumber / 100f).coerceIn(0f, 1f)
+            }
+            val previewChapter = remember(previewFraction, chapters) {
+                if (previewFraction == null) ""
+                else {
+                    val off = (previewFraction * totalCharsSafe).toInt().coerceIn(0, totalCharsSafe)
+                    chapters.lastOrNull { it.startOffset <= off }?.title?.trim().orEmpty()
+                }
+            }
+
+            fun performJumpFromInput() {
+                val rawVal = inputText.replace(',', '.').toFloatOrNull() ?: return
+                if (jumpByPage && hasMultiPages) {
+                    val targetPage = (rawVal.toInt().coerceIn(1, totalWebViewPages)) - 1
+                    val approxOffset = ((targetPage.toFloat() / totalWebViewPages.toFloat()) * totalCharsSafe).toInt()
+                    recordJumpOriginIfSignificant(approxOffset, targetPageHint = targetPage)
+                    webViewRef?.evaluateJavascript("window.scrollToPage && window.scrollToPage($targetPage);", null)
+                } else {
+                    val clampedPct = rawVal.coerceIn(0f, 100f)
+                    val targetOffset = ((clampedPct / 100f) * totalCharsSafe).toInt().coerceIn(0, totalCharsSafe)
+                    recordJumpOriginIfSignificant(targetOffset)
+                    if (clampedPct <= 0.1f && hasMultiPages) {
+                        webViewRef?.evaluateJavascript("window.scrollToPage && window.scrollToPage(0);", null)
+                    } else {
+                        pendingTargetOffset = targetOffset
+                    }
+                }
+                showJumpToPageDialog = false
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { showJumpToPageDialog = false }
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFF12141A).copy(alpha = 0.98f),
+                    border = BorderStroke(1.dp, accentGold.copy(alpha = 0.45f)),
+                    shadowElevation = 20.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Быстрый переход",
+                                color = dialogText,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(
+                                onClick = { showJumpToPageDialog = false },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Закрыть",
+                                    tint = dialogText.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        if (hasMultiPages) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(true to "По странице", false to "По проценту").forEach { (isPageMode, label) ->
+                                    val selected = jumpByPage == isPageMode
+                                    Surface(
+                                        onClick = { jumpByPage = isPageMode },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selected) accentGold.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (selected) accentGold else Color.White.copy(alpha = 0.14f)
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            color = if (selected) accentGold else dialogText.copy(alpha = 0.78f),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 9.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { raw ->
+                                inputText = raw.filter { it.isDigit() || (!jumpByPage && (it == '.' || it == ',')) }
+                            },
+                            label = {
+                                Text(
+                                    text = if (jumpByPage && hasMultiPages) "Страница (1–$totalWebViewPages)" else "Процент чтения (0–100%)",
+                                    color = dialogText.copy(alpha = 0.7f)
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = if (jumpByPage) KeyboardType.Number else KeyboardType.Decimal,
+                                imeAction = ImeAction.Go
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onGo = { performJumpFromInput() }
+                            ),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = dialogText,
+                                unfocusedTextColor = dialogText,
+                                focusedBorderColor = accentGold,
+                                unfocusedBorderColor = Color.White.copy(alpha = 0.24f),
+                                cursorColor = accentGold
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        if (previewFraction != null) {
+                            val estPage = if (hasMultiPages) {
+                                if (jumpByPage) parsedNumber!!.toInt().coerceIn(1, totalWebViewPages)
+                                else (previewFraction * totalWebViewPages).toInt().coerceIn(1, totalWebViewPages)
+                            } else 1
+                            val estPct = previewFraction * 100f
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (hasMultiPages) {
+                                        "Будет открыта стр. $estPage из $totalWebViewPages (${String.format(java.util.Locale.US, "%.1f%%", estPct)})"
+                                    } else {
+                                        String.format(java.util.Locale.US, "Позиция: %.1f%%", estPct)
+                                    },
+                                    color = dialogText.copy(alpha = 0.75f),
+                                    fontSize = 12.sp
+                                )
+                                if (previewChapter.isNotEmpty()) {
+                                    Text(
+                                        text = previewChapter,
+                                        color = accentGold,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "0%" to 0f,
+                                "25%" to 25f,
+                                "50%" to 50f,
+                                "75%" to 75f,
+                                "100%" to 100f
+                            ).forEach { (label, pctVal) ->
+                                Surface(
+                                    onClick = {
+                                        inputText = if (jumpByPage && hasMultiPages) {
+                                            when (pctVal) {
+                                                0f -> "1"
+                                                100f -> totalWebViewPages.toString()
+                                                else -> ((pctVal / 100f) * totalWebViewPages).toInt().coerceIn(1, totalWebViewPages).toString()
+                                            }
+                                        } else {
+                                            pctVal.toInt().toString()
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.14f)),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = dialogText.copy(alpha = 0.9f),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = { showJumpToPageDialog = false },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color.White.copy(alpha = 0.10f),
+                                    contentColor = dialogText
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(44.dp)
+                            ) {
+                                Text("Отмена", fontWeight = FontWeight.Medium)
+                            }
+                            Button(
+                                onClick = { performJumpFromInput() },
+                                enabled = parsedNumber != null,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = accentGold,
+                                    contentColor = Color(0xFF12141A)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(44.dp)
+                            ) {
+                                Text("Перейти", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

@@ -2,22 +2,31 @@ package com.nightread.app.ui
 
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
 import android.util.Log
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.Toolbar
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -29,11 +38,13 @@ import com.nightread.app.data.BookEntity
 import com.nightread.app.data.NoteEntity
 import com.nightread.app.data.NoteExportHelper
 import com.nightread.app.data.NoteManager
+import com.nightread.app.data.SeriesRecognitionEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -58,6 +69,7 @@ class BookDetailActivity : BaseActivity() {
     private lateinit var ivFavorite: ImageView
     private lateinit var ivWantToRead: ImageView
     private lateinit var ivShare: ImageView
+    private lateinit var ivEditBook: ImageView
     private lateinit var ivDelete: ImageView
 
     private lateinit var tvStatusUnread: TextView
@@ -86,6 +98,11 @@ class BookDetailActivity : BaseActivity() {
     private var currentBook: BookEntity? = null
     private var isAnnotationExpanded = false
     private var hasAnimatedCover = false
+
+    private var onCoverPickedCallback: ((Uri?) -> Unit)? = null
+    private val pickCoverLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        onCoverPickedCallback?.invoke(uri)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -151,6 +168,7 @@ class BookDetailActivity : BaseActivity() {
         ivFavorite = findViewById(R.id.ivFavorite)
         ivWantToRead = findViewById(R.id.ivWantToRead)
         ivShare = findViewById(R.id.ivShare)
+        ivEditBook = findViewById(R.id.ivEditBook)
         ivDelete = findViewById(R.id.ivDelete)
 
         tvStatusUnread = findViewById(R.id.tvStatusUnread)
@@ -290,6 +308,10 @@ class BookDetailActivity : BaseActivity() {
 
         ivShare.setOnClickListener {
             shareBookFile()
+        }
+
+        ivEditBook.setOnClickListener {
+            showEditBookDialog()
         }
 
         ivDelete.setOnClickListener {
@@ -522,7 +544,7 @@ class BookDetailActivity : BaseActivity() {
                 currentBook = book
                 tvTitle.text = book.title
 
-                val authorName = book.author ?: "Неизвестен"
+                val authorName = book.author?.takeIf { it.isNotBlank() } ?: "Неизвестен"
                 tvAuthor.text = authorName
                 llAuthorContainer.setOnClickListener {
                     val intent = Intent(this@BookDetailActivity, AuthorBooksActivity::class.java).apply {
@@ -556,19 +578,11 @@ class BookDetailActivity : BaseActivity() {
                 val displayLanguage = when (langCode.lowercase(Locale.ROOT)) {
                     "ru", "rus", "russian" -> "Русский"
                     "en", "eng", "english" -> "Английский"
+                    "de", "deu", "ger", "german" -> "Немецкий"
                     else -> langCode
                 }
                 tvLanguage.text = displayLanguage
 
-                val percent = com.nightread.app.data.BookReadingStatus.displayProgressPercent(book)
-                val isFinished = com.nightread.app.data.BookReadingStatus.isFinished(book)
-                val isStarted = com.nightread.app.data.BookReadingStatus.hasStartedReading(book)
-                val formattedDate = if (book.lastReadTime > 0L) {
-                    val sdf = SimpleDateFormat("d MMMM yyyy г. HH:mm", Locale("ru"))
-                    sdf.format(Date(book.lastReadTime))
-                } else {
-                    null
-                }
                 tvProgress.text = formatProgressSummary(book)
 
                 val filePath = book.filePath
@@ -616,44 +630,47 @@ class BookDetailActivity : BaseActivity() {
                         )
                     }
                     tvCoverLetter.visibility = View.GONE
-                } else if (!book.filePath.isNullOrEmpty() && File(book.filePath).exists() && com.nightread.app.data.BookFormatHelper.isWebViewBook(book.filePath)) {
+                } else if (!book.filePath.isNullOrEmpty() && com.nightread.app.data.BookFormatHelper.isWebViewBook(book.filePath)) {
                     ivCover.setImageDrawable(null)
                     tvCoverLetter.visibility = View.VISIBLE
                     tvCoverLetter.text = if (book.title.isNotEmpty()) book.title.take(1).uppercase(Locale.ROOT) else "?"
                     lifecycleScope.launch(Dispatchers.IO) {
-                        val bookFile = File(book.filePath)
-                        val extractedCover = if (book.filePath.endsWith(".epub", ignoreCase = true)) {
-                            val metadata = com.nightread.app.data.EpubIdentifierHelper.getEpubMetadata(bookFile)
-                            com.nightread.app.data.EpubIdentifierHelper.extractAndSaveEpubCover(bookFile, metadata?.coverPath, book.sha1, this@BookDetailActivity)
-                        } else if (
-                            book.filePath.endsWith(".html", ignoreCase = true) ||
-                            book.filePath.endsWith(".htm", ignoreCase = true) ||
-                            book.filePath.endsWith(".md", ignoreCase = true) ||
-                            book.filePath.endsWith(".docx", ignoreCase = true) ||
-                            book.filePath.endsWith(".doc", ignoreCase = true)
-                        ) {
-                            null
-                        } else {
-                            val parsed = com.nightread.app.service.MobiParser.parse(bookFile, book.title)
-                            if (parsed.coverBytes != null && parsed.coverBytes.isNotEmpty()) {
-                                try {
-                                    val coversDir = File(filesDir, "covers")
-                                    if (!coversDir.exists()) coversDir.mkdirs()
-                                    val coverFile = File(coversDir, "${book.sha1}.jpg")
-                                    coverFile.writeBytes(parsed.coverBytes)
-                                    coverFile.absolutePath
-                                } catch (_: Exception) {
+                        val bookFile = com.nightread.app.data.BookFileResolver.resolveBookFile(this@BookDetailActivity, book, db)
+                        if (bookFile != null && bookFile.exists()) {
+                            val resolvedPath = bookFile.absolutePath
+                            val extractedCover = if (resolvedPath.endsWith(".epub", ignoreCase = true)) {
+                                val metadata = com.nightread.app.data.EpubIdentifierHelper.getEpubMetadata(bookFile)
+                                com.nightread.app.data.EpubIdentifierHelper.extractAndSaveEpubCover(bookFile, metadata?.coverPath, book.sha1, this@BookDetailActivity)
+                            } else if (
+                                resolvedPath.endsWith(".html", ignoreCase = true) ||
+                                resolvedPath.endsWith(".htm", ignoreCase = true) ||
+                                resolvedPath.endsWith(".md", ignoreCase = true) ||
+                                resolvedPath.endsWith(".docx", ignoreCase = true) ||
+                                resolvedPath.endsWith(".doc", ignoreCase = true)
+                            ) {
+                                null
+                            } else {
+                                val parsed = com.nightread.app.service.MobiParser.parse(bookFile, book.title)
+                                if (parsed.coverBytes != null && parsed.coverBytes.isNotEmpty()) {
+                                    try {
+                                        val coversDir = File(filesDir, "covers")
+                                        if (!coversDir.exists()) coversDir.mkdirs()
+                                        val coverFile = File(coversDir, "${book.sha1}.jpg")
+                                        coverFile.writeBytes(parsed.coverBytes)
+                                        coverFile.absolutePath
+                                    } catch (_: Exception) {
+                                        null
+                                    }
+                                } else {
                                     null
                                 }
-                            } else {
-                                null
                             }
-                        }
-                        if (!extractedCover.isNullOrEmpty() && File(extractedCover).exists()) {
-                            db.bookDao().updateBook(book.copy(coverPath = extractedCover))
-                            withContext(Dispatchers.Main) {
-                                tvCoverLetter.visibility = View.GONE
-                                ivCover.load(File(extractedCover))
+                            if (!extractedCover.isNullOrEmpty() && File(extractedCover).exists()) {
+                                db.bookDao().updateBook(book.copy(coverPath = extractedCover))
+                                withContext(Dispatchers.Main) {
+                                    tvCoverLetter.visibility = View.GONE
+                                    ivCover.load(File(extractedCover))
+                                }
                             }
                         }
                     }
@@ -671,6 +688,7 @@ class BookDetailActivity : BaseActivity() {
                     animateCoverIntro()
                 }
             } else {
+                supportStartPostponedEnterTransition()
                 finish()
             }
         }
@@ -682,14 +700,20 @@ class BookDetailActivity : BaseActivity() {
         if (!dbAnnotation.isNullOrEmpty() && dbAnnotation != "Аннотация отсутствует") {
             tvAnnotation.text = dbAnnotation
             checkAnnotationLength()
-        } else if (!book.filePath.isNullOrEmpty() && File(book.filePath).exists()) {
+        } else if (!book.filePath.isNullOrEmpty()) {
             tvAnnotation.text = "Загрузка аннотации..."
-            lifecycleScope.launch(Dispatchers.Default) {
-                val fileAnnotation = readAnnotationFromFile(book.filePath)
+            lifecycleScope.launch(Dispatchers.IO) {
+                val resolvedFile = com.nightread.app.data.BookFileResolver.resolveBookFile(this@BookDetailActivity, book, db)
+                val fileAnnotation = if (resolvedFile != null && resolvedFile.exists()) {
+                    readAnnotationFromFile(resolvedFile.absolutePath)
+                } else {
+                    null
+                }
                 withContext(Dispatchers.Main) {
                     if (!fileAnnotation.isNullOrEmpty()) {
                         tvAnnotation.text = fileAnnotation
                         checkAnnotationLength()
+                        currentBook = currentBook?.copy(annotation = fileAnnotation)
                         launch(Dispatchers.IO) {
                             db.bookDao().updateBook(book.copy(annotation = fileAnnotation))
                         }
@@ -1319,6 +1343,451 @@ class BookDetailActivity : BaseActivity() {
                 )
                 persistStatusUpdate(updated, false, getString(R.string.status_set_finished_toast))
             }
+        }
+    }
+
+    private fun showEditBookDialog() {
+        val book = currentBook ?: return
+        var pendingPickedCoverUri: Uri? = null
+        var pendingClearCover = false
+
+        fun makeFieldLabel(label: String): TextView {
+            return TextView(this).apply {
+                text = label
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(GlassDialogHelper.GOLD)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dpToPx(10)
+                    bottomMargin = dpToPx(4)
+                }
+            }
+        }
+
+        val rootContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        // --- Cover Preview & Picker Row ---
+        val coverCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpToPx(14).toFloat()
+                setColor(Color.parseColor("#18FFFFFF"))
+                setStroke(dpToPx(1), Color.parseColor("#2AFFFFFF"))
+            }
+            setPadding(dpToPx(12), dpToPx(10), dpToPx(12), dpToPx(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dpToPx(4)
+            }
+        }
+
+        val coverFrame = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dpToPx(64), dpToPx(92)).apply {
+                marginEnd = dpToPx(12)
+            }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpToPx(10).toFloat()
+                setColor(Color.parseColor("#221E2B"))
+                setStroke(dpToPx(1), Color.parseColor("#38E5C07B"))
+            }
+            clipToOutline = true
+        }
+        val ivPreview = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }
+        val tvPreviewLetter = TextView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+            textSize = 26f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(GlassDialogHelper.GOLD)
+            text = book.title.take(1).uppercase(Locale.ROOT).ifEmpty { "?" }
+        }
+        coverFrame.addView(ivPreview)
+        coverFrame.addView(tvPreviewLetter)
+
+        val coverControls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val tvCoverStatus = TextView(this).apply {
+            text = getString(R.string.book_edit_cover_label)
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(GlassDialogHelper.TEXT_PRIMARY)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dpToPx(8)
+            }
+        }
+        val coverBtnsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val btnPickCover = TextView(this).apply {
+            text = getString(R.string.book_edit_cover_pick)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dpToPx(10), dpToPx(7), dpToPx(10), dpToPx(7))
+            stylePill(this, selected = true)
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dpToPx(8)
+            }
+        }
+        val btnResetCover = TextView(this).apply {
+            text = getString(R.string.book_edit_cover_reset)
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(dpToPx(10), dpToPx(7), dpToPx(10), dpToPx(7))
+            stylePill(this, selected = false)
+            isClickable = true
+            isFocusable = true
+        }
+        coverBtnsRow.addView(btnPickCover)
+        coverBtnsRow.addView(btnResetCover)
+        coverControls.addView(tvCoverStatus)
+        coverControls.addView(coverBtnsRow)
+        coverCard.addView(coverFrame)
+        coverCard.addView(coverControls)
+        rootContainer.addView(coverCard)
+
+        fun refreshCoverPreview() {
+            when {
+                pendingPickedCoverUri != null -> {
+                    tvPreviewLetter.visibility = View.GONE
+                    ivPreview.load(pendingPickedCoverUri)
+                    tvCoverStatus.text = getString(R.string.book_edit_cover_selected)
+                }
+                pendingClearCover -> {
+                    ivPreview.setImageDrawable(null)
+                    tvPreviewLetter.visibility = View.VISIBLE
+                    tvCoverStatus.text = getString(R.string.book_edit_cover_reset_hint)
+                }
+                !book.coverPath.isNullOrBlank() && File(book.coverPath).exists() -> {
+                    tvPreviewLetter.visibility = View.GONE
+                    ivPreview.load(File(book.coverPath))
+                    tvCoverStatus.text = getString(R.string.book_edit_cover_label)
+                }
+                else -> {
+                    ivPreview.setImageDrawable(null)
+                    tvPreviewLetter.visibility = View.VISIBLE
+                    tvCoverStatus.text = getString(R.string.book_edit_cover_label)
+                }
+            }
+        }
+        refreshCoverPreview()
+
+        onCoverPickedCallback = { uri ->
+            if (uri != null) {
+                pendingPickedCoverUri = uri
+                pendingClearCover = false
+                refreshCoverPreview()
+            }
+        }
+        btnPickCover.setOnClickListener {
+            runCatching { pickCoverLauncher.launch("image/*") }
+        }
+        btnResetCover.setOnClickListener {
+            pendingPickedCoverUri = null
+            pendingClearCover = true
+            refreshCoverPreview()
+        }
+
+        // --- Editable Metadata Inputs ---
+        rootContainer.addView(makeFieldLabel(getString(R.string.book_edit_field_title)))
+        val etTitle = GlassDialogHelper.makeInput(
+            context = this,
+            initialText = book.title,
+            hint = getString(R.string.book_edit_field_title),
+            inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        )
+        rootContainer.addView(etTitle)
+
+        rootContainer.addView(makeFieldLabel(getString(R.string.book_edit_field_author)))
+        val etAuthor = GlassDialogHelper.makeInput(
+            context = this,
+            initialText = book.author?.takeIf { it.isNotBlank() && it != "Неизвестен" }.orEmpty(),
+            hint = getString(R.string.book_edit_field_author),
+            inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        )
+        rootContainer.addView(etAuthor)
+
+        val seriesLabelRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dpToPx(10)
+                bottomMargin = dpToPx(4)
+            }
+        }
+        val tvSeriesLbl = TextView(this).apply {
+            text = getString(R.string.book_edit_field_series)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(GlassDialogHelper.GOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val tvIndexLbl = TextView(this).apply {
+            text = getString(R.string.book_edit_field_series_index)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(GlassDialogHelper.GOLD)
+            layoutParams = LinearLayout.LayoutParams(dpToPx(86), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        seriesLabelRow.addView(tvSeriesLbl)
+        seriesLabelRow.addView(tvIndexLbl)
+        rootContainer.addView(seriesLabelRow)
+
+        val seriesInputsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val etSeries = GlassDialogHelper.makeInput(
+            context = this,
+            initialText = book.series.orEmpty(),
+            hint = getString(R.string.book_edit_field_series),
+            inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dpToPx(8)
+            }
+        }
+        val etSeriesIndex = GlassDialogHelper.makeInput(
+            context = this,
+            initialText = book.seriesIndex?.takeIf { it > 0 }?.toString().orEmpty(),
+            hint = "№",
+            inputTypeFlags = InputType.TYPE_CLASS_NUMBER
+        ).apply {
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dpToPx(86), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        seriesInputsRow.addView(etSeries)
+        seriesInputsRow.addView(etSeriesIndex)
+        rootContainer.addView(seriesInputsRow)
+
+        val btnAutoSeries = TextView(this).apply {
+            text = getString(R.string.book_edit_auto_series)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dpToPx(12), dpToPx(6), dpToPx(12), dpToPx(6))
+            stylePill(this, selected = true)
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dpToPx(8)
+            }
+            setOnClickListener {
+                val match = SeriesRecognitionEngine.extractSeries(
+                    title = etTitle.text?.toString().orEmpty(),
+                    filename = book.filePath?.substringAfterLast('/')
+                )
+                if (match != null) {
+                    etSeries.setText(match.seriesName)
+                    match.seriesIndex?.let { idx ->
+                        etSeriesIndex.setText(idx.toInt().toString())
+                    }
+                } else {
+                    CustomToast.show(this@BookDetailActivity, getString(R.string.book_edit_auto_series_not_found))
+                }
+            }
+        }
+        rootContainer.addView(btnAutoSeries)
+
+        rootContainer.addView(makeFieldLabel(getString(R.string.book_edit_field_language)))
+        val etLanguage = GlassDialogHelper.makeInput(
+            context = this,
+            initialText = book.language ?: "ru",
+            hint = "ru / en / de",
+            inputTypeFlags = InputType.TYPE_CLASS_TEXT
+        )
+        rootContainer.addView(etLanguage)
+
+        rootContainer.addView(makeFieldLabel(getString(R.string.book_edit_field_annotation)))
+        val etAnnotation = GlassDialogHelper.makeInput(
+            context = this,
+            initialText = book.annotation?.takeIf { it != "Аннотация отсутствует" }.orEmpty(),
+            hint = getString(R.string.book_edit_field_annotation),
+            inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+            singleLine = false,
+            minLines = 3,
+            maxLines = 6
+        )
+        rootContainer.addView(etAnnotation)
+
+        val scrollView = NestedScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+            addView(rootContainer)
+            post {
+                val maxH = (resources.displayMetrics.heightPixels * 0.56f).toInt()
+                if (height > maxH) {
+                    layoutParams = layoutParams.apply { height = maxH }
+                }
+            }
+        }
+
+        val dialog = GlassDialogHelper.buildDialog(
+            context = this,
+            title = getString(R.string.book_edit_title),
+            iconRes = R.drawable.ic_action_edit,
+            contentView = scrollView,
+            positiveText = getString(R.string.shelf_save_action),
+            positiveAutoDismiss = false,
+            onPositive = { dlg ->
+                val newTitle = etTitle.text?.toString()?.trim().orEmpty()
+                if (newTitle.isEmpty()) {
+                    CustomToast.show(this@BookDetailActivity, getString(R.string.book_edit_empty_title_error))
+                    return@buildDialog
+                }
+                val newAuthor = etAuthor.text?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "Неизвестен"
+                val newSeries = etSeries.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                val newSeriesIndex = etSeriesIndex.text?.toString()?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+                val newLanguage = etLanguage.text?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "ru"
+                val newAnnotation = etAnnotation.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+
+                val pickedUri = pendingPickedCoverUri
+                val shouldClearCover = pendingClearCover
+
+                lifecycleScope.launch {
+                    val savedOk = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val db = AppDatabase.getDatabase(this@BookDetailActivity)
+                            val latest = db.bookDao().getBookBySha1(book.sha1) ?: book
+                            val resolvedCoverPath = when {
+                                pickedUri != null -> saveCustomCoverFromUri(pickedUri, book.sha1) ?: latest.coverPath
+                                shouldClearCover -> {
+                                    deleteCustomCoversForSha1(book.sha1, latest.coverPath)
+                                    null
+                                }
+                                else -> latest.coverPath
+                            }
+                            val updated = latest.copy(
+                                title = newTitle,
+                                author = newAuthor,
+                                series = newSeries,
+                                seriesIndex = if (newSeries != null) newSeriesIndex else null,
+                                language = newLanguage,
+                                annotation = newAnnotation,
+                                coverPath = resolvedCoverPath
+                            )
+                            db.bookDao().updateBook(updated)
+                            com.nightread.app.data.ReaderDocumentCache.invalidate(book.sha1)
+                            com.nightread.app.util.LauncherShortcutHelper.refresh(applicationContext)
+                        }.isSuccess
+                    }
+                    if (savedOk) {
+                        dlg.dismiss()
+                        CustomToast.show(this@BookDetailActivity, getString(R.string.book_edit_saved_toast))
+                        loadBookData()
+                    } else {
+                        CustomToast.show(this@BookDetailActivity, getString(R.string.book_edit_save_error_toast))
+                    }
+                }
+            },
+            negativeText = getString(R.string.cancel)
+        )
+        dialog.setOnDismissListener {
+            onCoverPickedCallback = null
+        }
+        dialog.show()
+        GlassDialogHelper.applyGlassWindow(dialog)
+    }
+
+    private fun deleteCustomCoversForSha1(sha1: String, currentCoverPath: String?) {
+        val coversDir = File(filesDir, "covers")
+        if (coversDir.exists()) {
+            coversDir.listFiles()?.forEach { file ->
+                if (file.name.startsWith("${sha1}_custom_") || file.name == "${sha1}.jpg") {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+        if (!currentCoverPath.isNullOrBlank()) {
+            val f = File(currentCoverPath)
+            if (f.exists() && f.parentFile?.absolutePath == coversDir.absolutePath) {
+                runCatching { f.delete() }
+            }
+        }
+    }
+
+    private fun saveCustomCoverFromUri(uri: Uri, sha1: String): String? {
+        return try {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            val maxEdge = 1024
+            var sampleSize = 1
+            while ((boundsOpts.outWidth / sampleSize) > maxEdge * 2 || (boundsOpts.outHeight / sampleSize) > maxEdge * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return null
+
+            val scaled = if (decoded.width > maxEdge || decoded.height > maxEdge) {
+                val ratio = minOf(maxEdge.toFloat() / decoded.width, maxEdge.toFloat() / decoded.height)
+                val targetW = (decoded.width * ratio).toInt().coerceAtLeast(1)
+                val targetH = (decoded.height * ratio).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                    if (it !== decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+
+            val coversDir = File(filesDir, "covers")
+            if (!coversDir.exists()) coversDir.mkdirs()
+            coversDir.listFiles()?.forEach { file ->
+                if (file.name.startsWith("${sha1}_custom_")) {
+                    runCatching { file.delete() }
+                }
+            }
+            val outFile = File(coversDir, "${sha1}_custom_${System.currentTimeMillis()}.jpg")
+            FileOutputStream(outFile).use { fos ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+            }
+            if (!scaled.isRecycled) scaled.recycle()
+            outFile.absolutePath
+        } catch (e: Exception) {
+            Log.e("BookDetailActivity", "Failed to save custom cover from uri=$uri", e)
+            null
         }
     }
 

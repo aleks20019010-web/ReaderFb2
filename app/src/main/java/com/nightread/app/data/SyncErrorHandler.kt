@@ -55,7 +55,7 @@ object SyncErrorHandler {
     private fun unwrapCause(e: Throwable): Throwable {
         var cur: Throwable = e
         var depth = 0
-        while (depth < 6) {
+        while (depth < 12) {
             if (cur is java.net.ConnectException ||
                 cur is javax.net.ssl.SSLException ||
                 cur is java.net.UnknownHostException ||
@@ -71,6 +71,6 @@ object SyncErrorHandler {
             cur = next
             depth++
         }
-        return e
+        return cur
     }
 }

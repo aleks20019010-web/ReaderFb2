@@ -8,6 +8,7 @@ import android.util.Log
 import com.nightread.app.service.NewCoverExtractor
 import com.nightread.app.service.Fb2Parser
 import com.nightread.app.data.Sha1Helper.computeSha1Stream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -648,14 +649,18 @@ class YandexSyncManager(private val context: Context) {
 
             // Map to store downloaded cloud progress payloads so they can also be applied to newly downloaded books
             val cloudProgressMap = mutableMapOf<String, BookProgressPayload>()
-            val allBooksSnapshot = try { database.bookDao().getAllBooksSync() } catch (_: Exception) { emptyList() }
+            val allBooksSnapshot = try { database.bookDao().getAllBooksSync().toMutableList() } catch (_: Exception) { mutableListOf() }
             val localBooksByKey = HashMap<String, BookEntity>(allBooksSnapshot.size)
             val localBooksBySha1 = HashMap<String, BookEntity>(allBooksSnapshot.size)
-            for (b in allBooksSnapshot) {
+            val localIndexBySha1 = HashMap<String, Int>(allBooksSnapshot.size)
+            for ((idx, b) in allBooksSnapshot.withIndex()) {
                 val fn = b.filePath?.let { File(it).name } ?: "${b.title}.fb2"
                 val key = SyncKeyHelper.getSyncKey(fn, b.sha1)
                 if (key.isNotEmpty()) localBooksByKey[key] = b
-                if (b.sha1.isNotEmpty()) localBooksBySha1[b.sha1] = b
+                if (b.sha1.isNotEmpty()) {
+                    localBooksBySha1[b.sha1] = b
+                    localIndexBySha1[b.sha1] = idx
+                }
             }
 
             // Скачиваем прогресс с облака
@@ -698,6 +703,20 @@ class YandexSyncManager(private val context: Context) {
                                         totalChars = resolved.totalChars,
                                         timestamp = resolved.lastReadTime
                                     )
+                                    val updatedBook = localBook.copy(
+                                        currentProgressChar = resolved.charOffset,
+                                        currentPageIndex = resolved.pageIndex,
+                                        totalCharacters = resolved.totalChars,
+                                        lastReadTime = resolved.lastReadTime
+                                    )
+                                    if (localBook.sha1.isNotEmpty()) {
+                                        localBooksBySha1[localBook.sha1] = updatedBook
+                                        localIndexBySha1[localBook.sha1]?.let { idx -> allBooksSnapshot[idx] = updatedBook }
+                                    }
+                                    val fn = updatedBook.filePath?.let { File(it).name } ?: "${updatedBook.title}.fb2"
+                                    val syncKey = SyncKeyHelper.getSyncKey(fn, updatedBook.sha1)
+                                    if (syncKey.isNotEmpty()) localBooksByKey[syncKey] = updatedBook
+
                                     context.getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
                                         .edit()
                                         .putInt("book_page_${localBook.sha1}", resolved.pageIndex)
@@ -715,6 +734,8 @@ class YandexSyncManager(private val context: Context) {
                                 }
                             }
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         Log.e(TAG, "Ошибка синхронизации прогресса: ${progressItem.name}", e)
                     }

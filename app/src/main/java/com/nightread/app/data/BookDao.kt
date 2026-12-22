@@ -236,6 +236,9 @@ interface BookDao {
     @Query("SELECT * FROM books WHERE lastReadTime > 0 ORDER BY lastReadTime DESC LIMIT 1")
     suspend fun getLastReadBook(): BookEntity?
 
+    @Query("SELECT * FROM books WHERE (currentProgressChar > 0 OR currentPageIndex > 0) AND (totalCharacters <= 0 OR (CAST(currentProgressChar AS REAL) * 100.0 / totalCharacters) < 98.0) ORDER BY lastReadTime DESC LIMIT 1")
+    suspend fun getLastActiveReadingBook(): BookEntity?
+
     @Query("DELETE FROM books")
     suspend fun deleteAllBooks()
 

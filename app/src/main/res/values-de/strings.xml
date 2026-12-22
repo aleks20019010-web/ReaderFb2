@@ -347,4 +347,24 @@
     <string name="recommended_open_library">Zur Bibliothek</string>
     <string name="recommended_untitled">Ohne Titel</string>
     <string name="recommended_unknown_author">Unbekannter Autor</string>
+
+    <!-- Book Metadata & Cover Editor -->
+    <string name="book_edit_action">Buch bearbeiten</string>
+    <string name="book_edit_title">Buch bearbeiten</string>
+    <string name="book_edit_cover_label">Cover</string>
+    <string name="book_edit_cover_pick">Cover wählen</string>
+    <string name="book_edit_cover_reset">Zurücksetzen</string>
+    <string name="book_edit_cover_selected">Neues Cover ausgewählt</string>
+    <string name="book_edit_cover_reset_hint">Cover wird zurückgesetzt</string>
+    <string name="book_edit_field_title">Titel</string>
+    <string name="book_edit_field_author">Autor</string>
+    <string name="book_edit_field_series">Serie</string>
+    <string name="book_edit_field_series_index">Band Nr.</string>
+    <string name="book_edit_field_language">Sprache (ru, de, en…)</string>
+    <string name="book_edit_field_annotation">Beschreibung</string>
+    <string name="book_edit_auto_series">Serie automatisch erkennen</string>
+    <string name="book_edit_auto_series_not_found">Keine Serie im Titel erkannt</string>
+    <string name="book_edit_empty_title_error">Buchtitel darf nicht leer sein</string>
+    <string name="book_edit_saved_toast">Buchdaten aktualisiert</string>
+    <string name="book_edit_save_error_toast">Änderungen konnten nicht gespeichert werden</string>
 </resources>

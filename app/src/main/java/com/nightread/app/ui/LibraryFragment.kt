@@ -103,16 +103,12 @@ class LibraryFragment : Fragment() {
                     BookShelvesHelper.collectAllShelves(uniqueSearched)
                 }
                 val allLabel = stringResource(R.string.shelf_filter_all)
-                val favLabel = stringResource(R.string.shelf_favorite)
-                val wantLabel = stringResource(R.string.shelf_want_to_read)
-                val shelfFilters = remember(filterType, availableCustomShelves, allLabel, favLabel, wantLabel) {
+                val shelfFilters = remember(filterType, availableCustomShelves, allLabel) {
                     if (filterType != "all") {
                         emptyList()
                     } else {
                         buildList {
                             add("__all__" to allLabel)
-                            add("__fav__" to favLabel)
-                            add("__want__" to wantLabel)
                             availableCustomShelves.forEach { shelf ->
                                 add("shelf:$shelf" to shelf)
                             }
@@ -141,8 +137,6 @@ class LibraryFragment : Fragment() {
                             .sortedByDescending { it.lastReadTime }
                         else -> {
                             val shelfFiltered = when {
-                                selectedShelfFilter == "__fav__" -> uniqueSearched.filter { it.isFavorite }
-                                selectedShelfFilter == "__want__" -> uniqueSearched.filter { it.isWantToRead }
                                 selectedShelfFilter.startsWith("shelf:") -> {
                                     val shelfName = selectedShelfFilter.removePrefix("shelf:")
                                     uniqueSearched.filter { BookShelvesHelper.hasShelf(it, shelfName) }

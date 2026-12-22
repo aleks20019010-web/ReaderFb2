@@ -125,11 +125,11 @@ class SyncOrchestrator(
 
             checkCancellation()
             val allLocalBooks = try {
-                bookDao.getAllBooksSync()
+                bookDao.getAllBooksSync().toMutableList()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                emptyList()
+                mutableListOf()
             }
             val deletedSha1s = try {
                 db.deletedBookDao().getAllDeletedSha1s().toHashSet()
@@ -145,7 +145,8 @@ class SyncOrchestrator(
             }
             val localBooksBySyncKey = HashMap<String, BookEntity>(allLocalBooks.size)
             val localBooksBySha1 = HashMap<String, BookEntity>(allLocalBooks.size)
-            for (b in allLocalBooks) {
+            val localIndexBySha1 = HashMap<String, Int>(allLocalBooks.size)
+            for ((idx, b) in allLocalBooks.withIndex()) {
                 val fn = b.filePath?.let { File(it).name } ?: "${b.title}.fb2"
                 val syncKey = SyncKeyHelper.getSyncKey(fn, b.sha1)
                 if (syncKey.isNotEmpty()) {
@@ -153,6 +154,7 @@ class SyncOrchestrator(
                 }
                 if (b.sha1.isNotEmpty()) {
                     localBooksBySha1[b.sha1] = b
+                    localIndexBySha1[b.sha1] = idx
                 }
             }
             val localDedupIndex = BookDeduplicationIndex(allLocalBooks)
@@ -243,7 +245,11 @@ class SyncOrchestrator(
             // Apply merged cloud progress to local DB, SharedPreferences, and SafeProgressManager
             val readerPrefs = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
             val safeProgressManager = SafeProgressManager.getInstance(context)
-            for (cloudProgress in cloudProgressMap.values) {
+            val orderedCloudProgress = cloudProgressMap.values.sortedWith(
+                compareByDescending<BookProgressPayload> { it.lastReadTime }
+                    .thenByDescending { it.charOffset }
+            )
+            for (cloudProgress in orderedCloudProgress) {
                 checkCancellation()
                 val localBook = BookReadingStatus.findMatchingLocalBook(
                     cloud = cloudProgress,
@@ -270,6 +276,12 @@ class SyncOrchestrator(
                         )
                         if (localBook.sha1.isNotEmpty()) {
                             localBooksBySha1[localBook.sha1] = updatedLocalBook
+                            localIndexBySha1[localBook.sha1]?.let { idx -> allLocalBooks[idx] = updatedLocalBook }
+                        }
+                        val updatedFn = updatedLocalBook.filePath?.let { File(it).name } ?: "${updatedLocalBook.title}.fb2"
+                        val updatedSyncKey = SyncKeyHelper.getSyncKey(updatedFn, updatedLocalBook.sha1)
+                        if (updatedSyncKey.isNotEmpty()) {
+                            localBooksBySyncKey[updatedSyncKey] = updatedLocalBook
                         }
                         localDedupIndex.addOrUpdate(updatedLocalBook)
                         readerPrefs.edit()
@@ -532,6 +544,13 @@ class SyncOrchestrator(
                             Log.e(TAG, "Error updating cacheManager for matched book $cloudName", e)
                         }
                     }
+                    val rawMatchedPath = matchedBook.filePath.orEmpty()
+                    val hasLocalFile = rawMatchedPath.startsWith("content://") ||
+                        (rawMatchedPath.isNotBlank() && File(rawMatchedPath.removePrefix("file://")).let { it.exists() && it.length() > 0L })
+                    if (!hasLocalFile) {
+                        Log.w(TAG, "[$providerLabel] Matched local book '${matchedBook.title}' is missing physical file ($rawMatchedPath), scheduling cloud re-download")
+                        toDownloadPaths.add(normalizedPath)
+                    }
                 } else {
                     val deletedBySha1 = !cloudSha1.isNullOrEmpty() && cloudSha1 in deletedSha1s
                     val deletedByName = cloudSha1.isNullOrEmpty() && (
@@ -787,7 +806,16 @@ class SyncOrchestrator(
                                                         Log.e(TAG, "Error caching duplicate cloud mapping", e)
                                                     }
                                                 } else {
-                                                    val localFile = File(booksDirectory, originalName)
+                                                    var localFile = File(booksDirectory, originalName)
+                                                    if (dupMatch == null && localFile.exists() && localFile.length() > 0L) {
+                                                        val dotIdx = originalName.lastIndexOf('.')
+                                                        val uniqueName = if (dotIdx > 0) {
+                                                            "${originalName.substring(0, dotIdx)}_${finalSha1.take(6)}${originalName.substring(dotIdx)}"
+                                                        } else {
+                                                            "${originalName}_${finalSha1.take(6)}"
+                                                        }
+                                                        localFile = File(booksDirectory, uniqueName)
+                                                    }
                                                     tempFile.copyTo(localFile, overwrite = true)
 
                                                     val newBook = candidateBook.copy(filePath = localFile.absolutePath)

@@ -85,15 +85,51 @@ class MainActivity : BaseActivity() {
                 if (!preventAutoOpen && !hasAutoOpenedInSession) {
                     try {
                         val progressMgr = com.nightread.app.data.SafeProgressManager.getInstance(this@MainActivity)
-                        val lastBookId = progressMgr.getLastOpenedBookId()
-                        val spSha1 = lastBookId ?: com.nightread.app.data.SettingsManager.getLastReadBookSha1(this@MainActivity)
+                        val safeSha1 = progressMgr.getLastOpenedBookId()
+                        val syncSha1 = com.nightread.app.data.SyncSettingsManager.getLastReadBookSha1(this@MainActivity)
+                        val settingsSha1 = com.nightread.app.data.SettingsManager.getLastReadBookSha1(this@MainActivity)
                         val db = com.nightread.app.data.AppDatabase.getDatabase(this@MainActivity)
-                        val dbLastRead = db.bookDao().getLastReadBook()
-                        val spBook = if (!spSha1.isNullOrEmpty()) db.bookDao().getBookBySha1(spSha1) else null
 
-                        val candidate = spBook ?: dbLastRead
-                        if (candidate != null && !candidate.sha1.isNullOrEmpty()) {
+                        val syncBook = if (!syncSha1.isNullOrEmpty()) db.bookDao().getBookBySha1(syncSha1) else null
+                        val settingsBook = if (!settingsSha1.isNullOrEmpty()) db.bookDao().getBookBySha1(settingsSha1) else null
+                        val safeBook = if (!safeSha1.isNullOrEmpty()) db.bookDao().getBookBySha1(safeSha1) else null
+                        val dbLastActive = db.bookDao().getLastActiveReadingBook()
+                        val dbLastRead = db.bookDao().getLastReadBook()
+
+                        // Собираем кандидатов в порядке приоритета источников, отбирая самую свежую активную (недочитанную) книгу
+                        val orderedCandidates = listOfNotNull(
+                            syncBook,
+                            dbLastActive,
+                            dbLastRead,
+                            settingsBook,
+                            safeBook
+                        ).distinctBy { it.sha1 }
+
+                        val nonFinished = orderedCandidates.filter {
+                            !com.nightread.app.data.BookReadingStatus.isFinished(it)
+                        }
+
+                        val candidate = when {
+                            nonFinished.isNotEmpty() -> {
+                                // Если есть явно последняя открытая незавершённая книга (syncBook),
+                                // но в БД есть книга с более свежим lastReadTime — берём ту, что свежее по времени чтения
+                                val topByTime = nonFinished.maxByOrNull { it.lastReadTime }
+                                if (syncBook != null && !com.nightread.app.data.BookReadingStatus.isFinished(syncBook) &&
+                                    (topByTime == null || syncBook.lastReadTime >= topByTime.lastReadTime)
+                                ) {
+                                    syncBook
+                                } else {
+                                    topByTime ?: nonFinished.first()
+                                }
+                            }
+                            else -> orderedCandidates.maxByOrNull { it.lastReadTime }
+                        }
+
+                        if (candidate != null && candidate.sha1.isNotEmpty()) {
                             lastReadBookSha1 = candidate.sha1
+                            progressMgr.saveLastOpenedBookId(candidate.sha1)
+                            com.nightread.app.data.SettingsManager.setLastReadBookSha1(this@MainActivity, candidate.sha1)
+                            com.nightread.app.data.SyncSettingsManager.recordLastReadBook(this@MainActivity, candidate.sha1)
                             shouldAutoOpen = true
                             hasAutoOpenedInSession = true
                         }

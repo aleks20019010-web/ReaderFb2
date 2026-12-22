@@ -54,6 +54,14 @@ object ReaderDocumentCache {
     }
 
     @Synchronized
+    fun invalidate(sha1OrPath: String) {
+        if (sha1OrPath.isEmpty()) return
+        rawContentCache.remove(sha1OrPath)
+        chaptersCache.remove(sha1OrPath)
+        notesCache.remove(sha1OrPath)
+    }
+
+    @Synchronized
     fun clear() {
         rawContentCache.evictAll()
         chaptersCache.evictAll()

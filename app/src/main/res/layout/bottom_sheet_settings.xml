@@ -18,38 +18,22 @@
         android:paddingStart="14dp"
         android:paddingTop="14dp"
         android:paddingEnd="14dp"
-        android:paddingBottom="10dp">
+        android:paddingBottom="14dp">
 
-        <!-- Persistent Header Row -->
+        <!-- Header Row -->
         <RelativeLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
             android:minHeight="36dp">
 
-            <ImageButton
-                android:id="@+id/btnBack"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:layout_alignParentStart="true"
-                android:layout_centerVertical="true"
-                android:layout_marginEnd="6dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/bs_back"
-                android:padding="4dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_arrow_back"
-                android:visibility="gone"
-                app:tint="@color/icon_tint" />
-
             <TextView
                 android:id="@+id/tvSettingsTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_alignParentStart="true"
                 android:layout_centerVertical="true"
-                android:layout_marginEnd="8dp"
                 android:layout_toStartOf="@+id/btnClose"
-                android:layout_toEndOf="@+id/btnBack"
                 android:ellipsize="end"
                 android:maxLines="1"
                 android:text="@string/drawer_settings"
@@ -71,7 +55,6 @@
         </RelativeLayout>
 
         <View
-            android:id="@+id/dividerTop"
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:layout_marginBottom="10dp"
@@ -84,2164 +67,1506 @@
             android:fillViewport="false"
             android:scrollbars="none">
 
-            <FrameLayout
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:orientation="vertical"
                 android:paddingBottom="10dp">
 
-                <!-- ==================== MAIN CATEGORIES PAGE ==================== -->
-                <LinearLayout
-                    android:id="@+id/pageMain"
+                <!-- Quick Strip: 1-tap Theme Circles + Font Size Steppers -->
+                <androidx.cardview.widget.CardView
+                    android:id="@+id/cardQuickControls"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="visible">
+                    android:layout_marginBottom="12dp"
+                    app:cardBackgroundColor="@color/bg_card"
+                    app:cardCornerRadius="12dp"
+                    app:cardElevation="0dp">
 
-                    <!-- Quick Strip: 1-tap Theme Circles + Font Size Steppers -->
-                    <androidx.cardview.widget.CardView
-                        android:id="@+id/cardQuickControls"
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="10dp"
-                        app:cardBackgroundColor="@color/bg_card"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="0dp">
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="10dp"
+                        android:paddingVertical="8dp">
 
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingHorizontal="10dp"
-                            android:paddingVertical="8dp">
-
-                            <!-- Light Theme -->
-                            <FrameLayout
-                                android:id="@+id/btnThemeLight"
-                                android:layout_width="38dp"
-                                android:layout_height="38dp"
-                                android:layout_marginEnd="6dp"
-                                android:background="?android:attr/selectableItemBackgroundBorderless"
-                                android:clickable="true"
-                                android:contentDescription="День"
-                                android:focusable="true">
-
-                                <View
-                                    android:id="@+id/ringThemeLight"
-                                    android:layout_width="34dp"
-                                    android:layout_height="34dp"
-                                    android:layout_gravity="center"
-                                    android:background="@drawable/bg_selection_ring" />
-
-                                <View
-                                    android:layout_width="26dp"
-                                    android:layout_height="26dp"
-                                    android:layout_gravity="center"
-                                    android:background="@drawable/bg_circle_light" />
-                            </FrameLayout>
-
-                            <!-- Sepia Theme -->
-                            <FrameLayout
-                                android:id="@+id/btnThemeSepia"
-                                android:layout_width="38dp"
-                                android:layout_height="38dp"
-                                android:layout_marginEnd="6dp"
-                                android:background="?android:attr/selectableItemBackgroundBorderless"
-                                android:clickable="true"
-                                android:contentDescription="Сепия"
-                                android:focusable="true">
-
-                                <View
-                                    android:id="@+id/ringThemeSepia"
-                                    android:layout_width="34dp"
-                                    android:layout_height="34dp"
-                                    android:layout_gravity="center"
-                                    android:background="@drawable/bg_selection_ring" />
-
-                                <View
-                                    android:layout_width="26dp"
-                                    android:layout_height="26dp"
-                                    android:layout_gravity="center"
-                                    android:background="@drawable/bg_circle_sepia" />
-                            </FrameLayout>
-
-                            <!-- Dark Theme -->
-                            <FrameLayout
-                                android:id="@+id/btnThemeDark"
-                                android:layout_width="38dp"
-                                android:layout_height="38dp"
-                                android:background="?android:attr/selectableItemBackgroundBorderless"
-                                android:clickable="true"
-                                android:contentDescription="Ночь"
-                                android:focusable="true">
-
-                                <View
-                                    android:id="@+id/ringThemeDark"
-                                    android:layout_width="34dp"
-                                    android:layout_height="34dp"
-                                    android:layout_gravity="center"
-                                    android:background="@drawable/bg_selection_ring" />
-
-                                <View
-                                    android:layout_width="26dp"
-                                    android:layout_height="26dp"
-                                    android:layout_gravity="center"
-                                    android:background="@drawable/bg_circle_dark" />
-                            </FrameLayout>
+                        <!-- Light Theme -->
+                        <FrameLayout
+                            android:id="@+id/btnThemeLight"
+                            android:layout_width="38dp"
+                            android:layout_height="38dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="?android:attr/selectableItemBackgroundBorderless"
+                            android:clickable="true"
+                            android:contentDescription="День"
+                            android:focusable="true">
 
                             <View
-                                android:layout_width="0dp"
-                                android:layout_height="1dp"
-                                android:layout_weight="1" />
-
-                            <!-- Quick Font Size Controls -->
-                            <LinearLayout
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:gravity="center_vertical"
-                                android:orientation="horizontal">
-
-                                <TextView
-                                    android:id="@+id/btnQuickFontMinus"
-                                    android:layout_width="34dp"
-                                    android:layout_height="32dp"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:gravity="center"
-                                    android:text="A−"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="13sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvQuickFontSize"
-                                    android:layout_width="30dp"
-                                    android:layout_height="wrap_content"
-                                    android:gravity="center"
-                                    android:text="16"
-                                    android:textColor="@color/accent"
-                                    android:textSize="13sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/btnQuickFontPlus"
-                                    android:layout_width="34dp"
-                                    android:layout_height="32dp"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:gravity="center"
-                                    android:text="A+"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="13sp"
-                                    android:textStyle="bold" />
-                            </LinearLayout>
-                        </LinearLayout>
-                    </androidx.cardview.widget.CardView>
-
-                    <!-- Category 1: Theme & Light -->
-                    <androidx.cardview.widget.CardView
-                        android:id="@+id/catThemeLight"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?android:attr/selectableItemBackground"
-                        app:cardBackgroundColor="@color/bg_card"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="0dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingHorizontal="12dp"
-                            android:paddingVertical="10dp">
-
-                            <FrameLayout
-                                android:id="@+id/badgeCatThemeLight"
+                                android:id="@+id/ringThemeLight"
                                 android:layout_width="34dp"
                                 android:layout_height="34dp"
-                                android:layout_marginEnd="10dp">
+                                android:layout_gravity="center"
+                                android:background="@drawable/bg_selection_ring" />
 
-                                <ImageView
-                                    android:id="@+id/ivCatThemeLight"
-                                    android:layout_width="18dp"
-                                    android:layout_height="18dp"
-                                    android:layout_gravity="center"
-                                    android:importantForAccessibility="no"
-                                    android:src="@drawable/ic_theme" />
-                            </FrameLayout>
+                            <View
+                                android:layout_width="26dp"
+                                android:layout_height="26dp"
+                                android:layout_gravity="center"
+                                android:background="@drawable/bg_circle_light" />
+                        </FrameLayout>
 
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:orientation="vertical">
+                        <!-- Sepia Theme -->
+                        <FrameLayout
+                            android:id="@+id/btnThemeSepia"
+                            android:layout_width="38dp"
+                            android:layout_height="38dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="?android:attr/selectableItemBackgroundBorderless"
+                            android:clickable="true"
+                            android:contentDescription="Сепия"
+                            android:focusable="true">
 
-                                <TextView
-                                    android:id="@+id/tvCatThemeLightTitle"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="@string/bs_cat_theme_light"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="14sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvCatThemeLightSummary"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="1dp"
-                                    android:ellipsize="end"
-                                    android:maxLines="1"
-                                    android:text="Ночь"
-                                    android:textColor="@color/text_secondary"
-                                    android:textSize="11sp" />
-                            </LinearLayout>
-
-                            <TextView
-                                android:id="@+id/tvCatThemeLightChevron"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:paddingStart="6dp"
-                                android:text="›"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="22sp" />
-                        </LinearLayout>
-                    </androidx.cardview.widget.CardView>
-
-                    <!-- Category 2: Text & Font -->
-                    <androidx.cardview.widget.CardView
-                        android:id="@+id/catTypography"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?android:attr/selectableItemBackground"
-                        app:cardBackgroundColor="@color/bg_card"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="0dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingHorizontal="12dp"
-                            android:paddingVertical="10dp">
-
-                            <FrameLayout
-                                android:id="@+id/badgeCatTypography"
+                            <View
+                                android:id="@+id/ringThemeSepia"
                                 android:layout_width="34dp"
                                 android:layout_height="34dp"
-                                android:layout_marginEnd="10dp">
+                                android:layout_gravity="center"
+                                android:background="@drawable/bg_selection_ring" />
 
-                                <TextView
-                                    android:id="@+id/tvCatTypographyIcon"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_gravity="center"
-                                    android:fontFamily="serif"
-                                    android:text="Aa"
-                                    android:textColor="@color/accent"
-                                    android:textSize="14sp"
-                                    android:textStyle="bold" />
-                            </FrameLayout>
+                            <View
+                                android:layout_width="26dp"
+                                android:layout_height="26dp"
+                                android:layout_gravity="center"
+                                android:background="@drawable/bg_circle_sepia" />
+                        </FrameLayout>
 
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:orientation="vertical">
+                        <!-- Dark Theme -->
+                        <FrameLayout
+                            android:id="@+id/btnThemeDark"
+                            android:layout_width="38dp"
+                            android:layout_height="38dp"
+                            android:background="?android:attr/selectableItemBackgroundBorderless"
+                            android:clickable="true"
+                            android:contentDescription="Ночь"
+                            android:focusable="true">
 
-                                <TextView
-                                    android:id="@+id/tvCatTypographyTitle"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="@string/bs_cat_typography"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="14sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvCatTypographySummary"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="1dp"
-                                    android:ellipsize="end"
-                                    android:maxLines="1"
-                                    android:text="Literata • 16 sp"
-                                    android:textColor="@color/text_secondary"
-                                    android:textSize="11sp" />
-                            </LinearLayout>
-
-                            <TextView
-                                android:id="@+id/tvCatTypographyChevron"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:paddingStart="6dp"
-                                android:text="›"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="22sp" />
-                        </LinearLayout>
-                    </androidx.cardview.widget.CardView>
-
-                    <!-- Category 3: Layout & Page -->
-                    <androidx.cardview.widget.CardView
-                        android:id="@+id/catLayout"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?android:attr/selectableItemBackground"
-                        app:cardBackgroundColor="@color/bg_card"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="0dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingHorizontal="12dp"
-                            android:paddingVertical="10dp">
-
-                            <FrameLayout
-                                android:id="@+id/badgeCatLayout"
+                            <View
+                                android:id="@+id/ringThemeDark"
                                 android:layout_width="34dp"
                                 android:layout_height="34dp"
-                                android:layout_marginEnd="10dp">
+                                android:layout_gravity="center"
+                                android:background="@drawable/bg_selection_ring" />
 
-                                <ImageView
-                                    android:id="@+id/ivCatLayout"
-                                    android:layout_width="18dp"
-                                    android:layout_height="18dp"
-                                    android:layout_gravity="center"
-                                    android:importantForAccessibility="no"
-                                    android:src="@drawable/ic_custom_list" />
-                            </FrameLayout>
+                            <View
+                                android:layout_width="26dp"
+                                android:layout_height="26dp"
+                                android:layout_gravity="center"
+                                android:background="@drawable/bg_circle_dark" />
+                        </FrameLayout>
 
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:orientation="vertical">
+                        <View
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
 
-                                <TextView
-                                    android:id="@+id/tvCatLayoutTitle"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="@string/bs_cat_layout"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="14sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvCatLayoutSummary"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="1dp"
-                                    android:ellipsize="end"
-                                    android:maxLines="1"
-                                    android:text="1.2 • Поля 12 dp"
-                                    android:textColor="@color/text_secondary"
-                                    android:textSize="11sp" />
-                            </LinearLayout>
-
-                            <TextView
-                                android:id="@+id/tvCatLayoutChevron"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:paddingStart="6dp"
-                                android:text="›"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="22sp" />
-                        </LinearLayout>
-                    </androidx.cardview.widget.CardView>
-
-                    <!-- Category 4: Reading & Status -->
-                    <androidx.cardview.widget.CardView
-                        android:id="@+id/catReading"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?android:attr/selectableItemBackground"
-                        app:cardBackgroundColor="@color/bg_card"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="0dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingHorizontal="12dp"
-                            android:paddingVertical="10dp">
-
-                            <FrameLayout
-                                android:id="@+id/badgeCatReading"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
-                                android:layout_marginEnd="10dp">
-
-                                <ImageView
-                                    android:id="@+id/ivCatReading"
-                                    android:layout_width="18dp"
-                                    android:layout_height="18dp"
-                                    android:layout_gravity="center"
-                                    android:importantForAccessibility="no"
-                                    android:src="@drawable/ic_nav_reading" />
-                            </FrameLayout>
-
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:orientation="vertical">
-
-                                <TextView
-                                    android:id="@+id/tvCatReadingTitle"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="@string/bs_cat_reading"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="14sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvCatReadingSummary"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="1dp"
-                                    android:ellipsize="end"
-                                    android:maxLines="1"
-                                    android:text="Строка вкл. • ~183 сл/мин"
-                                    android:textColor="@color/text_secondary"
-                                    android:textSize="11sp" />
-                            </LinearLayout>
-
-                            <TextView
-                                android:id="@+id/tvCatReadingChevron"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:paddingStart="6dp"
-                                android:text="›"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="22sp" />
-                        </LinearLayout>
-                    </androidx.cardview.widget.CardView>
-
-                    <!-- Category 5: Audio (TTS) & Sleep Timer -->
-                    <androidx.cardview.widget.CardView
-                        android:id="@+id/catAudioSleep"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="4dp"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?android:attr/selectableItemBackground"
-                        app:cardBackgroundColor="@color/bg_card"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="0dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingHorizontal="12dp"
-                            android:paddingVertical="10dp">
-
-                            <FrameLayout
-                                android:id="@+id/badgeCatAudioSleep"
-                                android:layout_width="34dp"
-                                android:layout_height="34dp"
-                                android:layout_marginEnd="10dp">
-
-                                <ImageView
-                                    android:id="@+id/ivCatAudioSleep"
-                                    android:layout_width="18dp"
-                                    android:layout_height="18dp"
-                                    android:layout_gravity="center"
-                                    android:importantForAccessibility="no"
-                                    android:src="@drawable/ic_headphones" />
-                            </FrameLayout>
-
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:orientation="vertical">
-
-                                <TextView
-                                    android:id="@+id/tvCatAudioSleepTitle"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="@string/bs_cat_audio_sleep"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="14sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvCatAudioSleepSummary"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="1dp"
-                                    android:ellipsize="end"
-                                    android:maxLines="1"
-                                    android:text="1× • Таймер выкл."
-                                    android:textColor="@color/text_secondary"
-                                    android:textSize="11sp" />
-                            </LinearLayout>
-
-                            <TextView
-                                android:id="@+id/tvCatAudioSleepChevron"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:paddingStart="6dp"
-                                android:text="›"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="22sp" />
-                        </LinearLayout>
-                    </androidx.cardview.widget.CardView>
-                </LinearLayout>
-
-                <!-- ==================== SUBPAGE 1: THEME & LIGHT ==================== -->
-                <LinearLayout
-                    android:id="@+id/pageThemeLight"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone">
-
-                    <!-- Bedtime Mode Quick Action Card -->
-                    <androidx.cardview.widget.CardView
-                        android:id="@+id/cardBedtimeMode"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="14dp"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?android:attr/selectableItemBackground"
-                        app:cardBackgroundColor="@color/bg_card"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="0dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:padding="12dp">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginEnd="10dp"
-                                android:text="🌙"
-                                android:textSize="22sp" />
-
-                            <LinearLayout
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:orientation="vertical">
-
-                                <TextView
-                                    android:id="@+id/tvBedtimeTitle"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="@string/bedtime_mode_title"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="14sp"
-                                    android:textStyle="bold" />
-
-                                <TextView
-                                    android:id="@+id/tvBedtimeDesc"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_marginTop="2dp"
-                                    android:text="@string/bedtime_mode_desc"
-                                    android:textColor="@color/text_secondary"
-                                    android:textSize="11sp" />
-                            </LinearLayout>
-                        </LinearLayout>
-                    </androidx.cardview.widget.CardView>
-
-                    <!-- Theme Selection -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="14dp"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:id="@+id/tvThemeLabel"
-                            style="@style/SettingsLabelStyle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="4dp"
-                            android:text="@string/bs_theme" />
-
-                        <Spinner
-                            android:id="@+id/spinnerTheme"
-                            style="@style/CompactSpinnerStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:background="@drawable/bg_glass_spinner"
-                            android:backgroundTint="@null"
-                            android:popupBackground="@drawable/bg_glass_dropdown_popup" />
-                    </LinearLayout>
-
-                    <View
-                        android:id="@+id/dividerThemeLight"
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:layout_marginBottom="10dp"
-                        android:background="@color/divider" />
-
-                    <!-- Auto-Brightness Switch -->
-                    <RelativeLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingVertical="8dp">
-
+                        <!-- Quick Font Size Controls -->
                         <LinearLayout
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_alignParentStart="true"
-                            android:layout_marginEnd="10dp"
-                            android:layout_toStartOf="@+id/switchAutoBrightness"
-                            android:orientation="vertical">
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
 
                             <TextView
-                                android:id="@+id/tvAutoBrightnessTitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/auto_brightness_title"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvAutoBrightnessDesc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/auto_brightness_desc"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchAutoBrightness"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentEnd="true"
-                            android:layout_centerVertical="true" />
-                    </RelativeLayout>
-
-                    <!-- Extra Dim Switch -->
-                    <RelativeLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingVertical="8dp">
-
-                        <LinearLayout
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentStart="true"
-                            android:layout_marginEnd="10dp"
-                            android:layout_toStartOf="@+id/switchExtraDim"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:id="@+id/tvExtraDimTitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/extra_dim_title"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvExtraDimDesc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/extra_dim_desc"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchExtraDim"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentEnd="true"
-                            android:layout_centerVertical="true" />
-                    </RelativeLayout>
-
-                    <!-- Extra Dim Intensity SeekBar -->
-                    <LinearLayout
-                        android:id="@+id/layoutExtraDimIntensity"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:paddingVertical="4dp">
-
-                        <RelativeLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
-
-                            <TextView
-                                android:id="@+id/tvExtraDimIntensityLabel"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentStart="true"
-                                android:text="@string/extra_dim_intensity"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="13sp" />
-
-                            <TextView
-                                android:id="@+id/tvExtraDimIntensityValue"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentEnd="true"
-                                android:text="40%"
+                                android:id="@+id/btnQuickFontMinus"
+                                android:layout_width="34dp"
+                                android:layout_height="32dp"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:text="A−"
                                 android:textColor="@color/text_primary"
                                 android:textSize="13sp"
                                 android:textStyle="bold" />
-                        </RelativeLayout>
-
-                        <SeekBar
-                            android:id="@+id/seekBarExtraDimIntensity"
-                            style="@style/CompactSeekBarStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="32dp"
-                            android:max="90" />
-                    </LinearLayout>
-                </LinearLayout>
-
-                <!-- ==================== SUBPAGE 2: TEXT & FONT ==================== -->
-                <LinearLayout
-                    android:id="@+id/pageTypography"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone">
-
-                    <!-- Font Selection -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="14dp"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:id="@+id/tvFontLabel"
-                            style="@style/SettingsLabelStyle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="@string/bs_font" />
-
-                        <LinearLayout
-                            android:id="@+id/layoutFontQuick"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:layout_marginBottom="8dp"
-                            android:orientation="horizontal"
-                            android:weightSum="3">
 
                             <TextView
-                                android:id="@+id/btnFontSans"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:fontFamily="sans-serif"
+                                android:id="@+id/tvQuickFontSize"
+                                android:layout_width="30dp"
+                                android:layout_height="wrap_content"
                                 android:gravity="center"
-                                android:text="Sans"
-                                android:textSize="12sp"
+                                android:text="16"
+                                android:textColor="@color/accent"
+                                android:textSize="13sp"
                                 android:textStyle="bold" />
 
                             <TextView
-                                android:id="@+id/btnFontSerif"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_marginEnd="6dp"
-                                android:layout_weight="1"
+                                android:id="@+id/btnQuickFontPlus"
+                                android:layout_width="34dp"
+                                android:layout_height="32dp"
                                 android:clickable="true"
                                 android:focusable="true"
-                                android:fontFamily="serif"
                                 android:gravity="center"
-                                android:text="Serif"
-                                android:textSize="12sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/btnFontMono"
-                                android:layout_width="0dp"
-                                android:layout_height="38dp"
-                                android:layout_weight="1"
-                                android:clickable="true"
-                                android:focusable="true"
-                                android:fontFamily="monospace"
-                                android:gravity="center"
-                                android:text="Mono"
-                                android:textSize="12sp"
+                                android:text="A+"
+                                android:textColor="@color/text_primary"
+                                android:textSize="13sp"
                                 android:textStyle="bold" />
                         </LinearLayout>
-
-                        <Spinner
-                            android:id="@+id/spinnerFont"
-                            style="@style/CompactSpinnerStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:background="@drawable/bg_glass_spinner"
-                            android:backgroundTint="@null"
-                            android:popupBackground="@drawable/bg_glass_dropdown_popup" />
                     </LinearLayout>
+                </androidx.cardview.widget.CardView>
 
-                    <!-- Font Size -->
+                <!-- Bedtime Mode Quick Action Card -->
+                <androidx.cardview.widget.CardView
+                    android:id="@+id/cardBedtimeMode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:foreground="?android:attr/selectableItemBackground"
+                    app:cardBackgroundColor="@color/bg_card"
+                    app:cardCornerRadius="12dp"
+                    app:cardElevation="0dp">
+
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="12dp"
-                        android:orientation="vertical">
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:padding="12dp">
 
-                        <RelativeLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="10dp"
+                            android:text="🌙"
+                            android:textSize="20sp" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
 
                             <TextView
-                                android:id="@+id/tvFontSizeLabel"
-                                style="@style/SettingsLabelStyle"
+                                android:id="@+id/tvBedtimeTitle"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_alignParentStart="true"
-                                android:text="@string/bs_font_size" />
+                                android:text="@string/bedtime_mode_title"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
 
                             <TextView
-                                android:id="@+id/tvFontSizeValue"
-                                style="@style/SettingsValueStyle"
+                                android:id="@+id/tvBedtimeDesc"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:layout_alignParentEnd="true"
-                                android:text="16 sp" />
-                        </RelativeLayout>
-
-                        <SeekBar
-                            android:id="@+id/seekBarFontSize"
-                            style="@style/CompactSeekBarStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="32dp"
-                            android:max="14" />
+                                android:layout_marginTop="2dp"
+                                android:text="@string/bedtime_mode_desc"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="11sp" />
+                        </LinearLayout>
                     </LinearLayout>
+                </androidx.cardview.widget.CardView>
 
-                    <!-- Font Weight -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="14dp"
-                        android:orientation="vertical">
+                <!-- Theme Selection -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
 
-                        <RelativeLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
-
-                            <TextView
-                                android:id="@+id/tvFontWeightLabel"
-                                style="@style/SettingsLabelStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentStart="true"
-                                android:text="@string/bs_font_weight" />
-
-                            <TextView
-                                android:id="@+id/tvFontWeightValue"
-                                style="@style/SettingsValueStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentEnd="true"
-                                android:text="Обычный" />
-                        </RelativeLayout>
-
-                        <SeekBar
-                            android:id="@+id/seekBarFontWeight"
-                            style="@style/CompactSeekBarStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="32dp"
-                            android:max="80" />
-                    </LinearLayout>
-
-                    <!-- Text Alignment Selection -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
+                    <TextView
+                        android:id="@+id/tvThemeLabel"
+                        style="@style/SettingsLabelStyle"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="4dp"
-                        android:orientation="vertical">
+                        android:text="@string/bs_theme" />
 
-                        <TextView
-                            android:id="@+id/tvAlignmentLabel"
-                            style="@style/SettingsLabelStyle"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="4dp"
-                            android:text="@string/bs_text_alignment" />
-
-                        <Spinner
-                            android:id="@+id/spinnerAlignment"
-                            style="@style/CompactSpinnerStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:background="@drawable/bg_glass_spinner"
-                            android:backgroundTint="@null"
-                            android:popupBackground="@drawable/bg_glass_dropdown_popup" />
-                    </LinearLayout>
+                    <Spinner
+                        android:id="@+id/spinnerTheme"
+                        style="@style/CompactSpinnerStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:background="@drawable/bg_glass_spinner"
+                        android:backgroundTint="@null"
+                        android:popupBackground="@drawable/bg_glass_dropdown_popup" />
                 </LinearLayout>
 
-                <!-- ==================== SUBPAGE 3: LAYOUT & PAGE ==================== -->
-                <LinearLayout
-                    android:id="@+id/pageLayout"
+                <!-- Auto-Brightness Switch -->
+                <RelativeLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone">
+                    android:paddingVertical="6dp">
 
-                    <!-- Line Spacing -->
                     <LinearLayout
-                        android:layout_width="match_parent"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="12dp"
-                        android:orientation="vertical">
-
-                        <RelativeLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
-
-                            <TextView
-                                android:id="@+id/tvLineSpacingLabel"
-                                style="@style/SettingsLabelStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentStart="true"
-                                android:text="@string/bs_line_spacing" />
-
-                            <TextView
-                                android:id="@+id/tvLineSpacingValue"
-                                style="@style/SettingsValueStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentEnd="true"
-                                android:text="1.2" />
-                        </RelativeLayout>
-
-                        <SeekBar
-                            android:id="@+id/seekBarLineSpacing"
-                            style="@style/CompactSeekBarStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="32dp"
-                            android:max="10" />
-                    </LinearLayout>
-
-                    <!-- Side Margins -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="12dp"
-                        android:orientation="vertical">
-
-                        <RelativeLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
-
-                            <TextView
-                                android:id="@+id/tvSideMarginsLabel"
-                                style="@style/SettingsLabelStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentStart="true"
-                                android:text="Боковые поля" />
-
-                            <TextView
-                                android:id="@+id/tvSideMarginsValue"
-                                style="@style/SettingsValueStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentEnd="true"
-                                android:text="12 dp" />
-                        </RelativeLayout>
-
-                        <SeekBar
-                            android:id="@+id/seekBarSideMargins"
-                            style="@style/CompactSeekBarStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="32dp"
-                            android:max="36" />
-                    </LinearLayout>
-
-                    <!-- Paragraph Indent -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="12dp"
-                        android:orientation="vertical">
-
-                        <RelativeLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
-
-                            <TextView
-                                android:id="@+id/tvParagraphIndentLabel"
-                                style="@style/SettingsLabelStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentStart="true"
-                                android:text="Красная строка" />
-
-                            <TextView
-                                android:id="@+id/tvParagraphIndentValue"
-                                style="@style/SettingsValueStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentEnd="true"
-                                android:text="12 dp" />
-                        </RelativeLayout>
-
-                        <SeekBar
-                            android:id="@+id/seekBarParagraphIndent"
-                            style="@style/CompactSeekBarStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="32dp"
-                            android:max="32" />
-                    </LinearLayout>
-
-                    <!-- Letter Spacing -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="12dp"
-                        android:orientation="vertical">
-
-                        <RelativeLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
-
-                            <TextView
-                                android:id="@+id/tvLetterSpacingLabel"
-                                style="@style/SettingsLabelStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentStart="true"
-                                android:text="Межбуквенный интервал" />
-
-                            <TextView
-                                android:id="@+id/tvLetterSpacingValue"
-                                style="@style/SettingsValueStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentEnd="true"
-                                android:text="0.00 em" />
-                        </RelativeLayout>
-
-                        <SeekBar
-                            android:id="@+id/seekBarLetterSpacing"
-                            style="@style/CompactSeekBarStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="32dp"
-                            android:max="30" />
-                    </LinearLayout>
-
-                    <!-- Word Spacing -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="10dp"
-                        android:orientation="vertical">
-
-                        <RelativeLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
-
-                            <TextView
-                                android:id="@+id/tvWordSpacingLabel"
-                                style="@style/SettingsLabelStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentStart="true"
-                                android:text="Межсловный интервал" />
-
-                            <TextView
-                                android:id="@+id/tvWordSpacingValue"
-                                style="@style/SettingsValueStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentEnd="true"
-                                android:text="0.00 em" />
-                        </RelativeLayout>
-
-                        <SeekBar
-                            android:id="@+id/seekBarWordSpacing"
-                            style="@style/CompactSeekBarStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="32dp"
-                            android:max="35" />
-                    </LinearLayout>
-
-                    <!-- Hyphenation Switch -->
-                    <RelativeLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingVertical="8dp">
-
-                        <LinearLayout
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentStart="true"
-                            android:layout_marginEnd="10dp"
-                            android:layout_toStartOf="@+id/switchHyphenation"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:id="@+id/tvHyphenationTitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Переносы слов"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvHyphenationDesc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Автоматический перенос по слогам"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchHyphenation"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentEnd="true"
-                            android:layout_centerVertical="true" />
-                    </RelativeLayout>
-
-                    <View
-                        android:id="@+id/dividerLayoutAnim"
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:layout_marginVertical="10dp"
-                        android:background="@color/divider" />
-
-                    <!-- Page Flip Animation Selection -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="4dp"
+                        android:layout_alignParentStart="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchAutoBrightness"
                         android:orientation="vertical">
 
                         <TextView
-                            android:id="@+id/tvAnimationLabel"
-                            style="@style/SettingsLabelStyle"
+                            android:id="@+id/tvAutoBrightnessTitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginBottom="4dp"
-                            android:text="@string/bs_page_animation" />
-
-                        <Spinner
-                            android:id="@+id/spinnerAnimation"
-                            style="@style/CompactSpinnerStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:background="@drawable/bg_glass_spinner"
-                            android:backgroundTint="@null"
-                            android:popupBackground="@drawable/bg_glass_dropdown_popup" />
-                    </LinearLayout>
-                </LinearLayout>
-
-                <!-- ==================== SUBPAGE 4: READING & STATUS ==================== -->
-                <LinearLayout
-                    android:id="@+id/pageReading"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:visibility="gone">
-
-                    <!-- Reading Time & Status Bar Quick-Access Card -->
-                    <androidx.cardview.widget.CardView
-                        android:id="@+id/cardReadingInfo"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="12dp"
-                        app:cardBackgroundColor="@color/bg_card"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="0dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical"
-                            android:padding="12dp">
-
-                            <RelativeLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:layout_marginBottom="8dp">
-
-                                <LinearLayout
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_alignParentStart="true"
-                                    android:layout_marginEnd="8dp"
-                                    android:layout_toStartOf="@+id/btnResetReadingPace"
-                                    android:orientation="vertical">
-
-                                    <TextView
-                                        android:id="@+id/tvCardReadingInfoTitle"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:text="@string/card_reading_info_title"
-                                        android:textColor="@color/text_primary"
-                                        android:textSize="14sp"
-                                        android:textStyle="bold" />
-
-                                    <TextView
-                                        android:id="@+id/tvReadingPaceValue"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:layout_marginTop="2dp"
-                                        android:text="Темп: ~183 сл/мин"
-                                        android:textColor="@color/accent"
-                                        android:textSize="11sp"
-                                        android:textStyle="bold" />
-                                </LinearLayout>
-
-                                <TextView
-                                    android:id="@+id/btnResetReadingPace"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_alignParentEnd="true"
-                                    android:layout_centerVertical="true"
-                                    android:clickable="true"
-                                    android:focusable="true"
-                                    android:paddingHorizontal="10dp"
-                                    android:paddingVertical="5dp"
-                                    android:text="@string/reading_pace_reset"
-                                    android:textColor="@color/text_secondary"
-                                    android:textSize="11sp"
-                                    android:textStyle="bold" />
-                            </RelativeLayout>
-
-                            <View
-                                android:id="@+id/dividerReadingInfoCard"
-                                android:layout_width="match_parent"
-                                android:layout_height="1dp"
-                                android:layout_marginBottom="6dp"
-                                android:background="@color/divider" />
-
-                            <RelativeLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:paddingVertical="4dp">
-
-                                <TextView
-                                    android:id="@+id/tvStatusBarQuickTitle"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_alignParentStart="true"
-                                    android:layout_centerVertical="true"
-                                    android:layout_marginEnd="10dp"
-                                    android:layout_toStartOf="@+id/switchStatusBarQuick"
-                                    android:text="Нижний статус-бар"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="13sp" />
-
-                                <androidx.appcompat.widget.SwitchCompat
-                                    android:id="@+id/switchStatusBarQuick"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_alignParentEnd="true"
-                                    android:layout_centerVertical="true" />
-                            </RelativeLayout>
-
-                            <RelativeLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:paddingVertical="4dp">
-
-                                <LinearLayout
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_alignParentStart="true"
-                                    android:layout_marginEnd="10dp"
-                                    android:layout_toStartOf="@+id/switchStatusBarTimeLeft"
-                                    android:orientation="vertical">
-
-                                    <TextView
-                                        android:id="@+id/tvStatusBarTimeLeftTitle"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:text="@string/status_bar_time_left_title"
-                                        android:textColor="@color/text_primary"
-                                        android:textSize="13sp" />
-
-                                    <TextView
-                                        android:id="@+id/tvStatusBarTimeLeftDesc"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:text="@string/status_bar_time_left_desc"
-                                        android:textColor="@color/text_secondary"
-                                        android:textSize="11sp" />
-                                </LinearLayout>
-
-                                <androidx.appcompat.widget.SwitchCompat
-                                    android:id="@+id/switchStatusBarTimeLeft"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_alignParentEnd="true"
-                                    android:layout_centerVertical="true" />
-                            </RelativeLayout>
-                        </LinearLayout>
-                    </androidx.cardview.widget.CardView>
-
-                    <!-- Smooth Auto-Scroll Switch -->
-                    <RelativeLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingVertical="8dp">
-
-                        <LinearLayout
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentStart="true"
-                            android:layout_marginEnd="10dp"
-                            android:layout_toStartOf="@+id/switchAutoScroll"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:id="@+id/tvAutoScrollTitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Автолистание"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvAutoScrollDesc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Плавное автоматическое перелистывание страниц"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchAutoScroll"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentEnd="true"
-                            android:layout_centerVertical="true" />
-                    </RelativeLayout>
-
-                    <!-- Auto-Scroll Speed SeekBar -->
-                    <LinearLayout
-                        android:id="@+id/layoutAutoScrollSpeed"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="6dp"
-                        android:orientation="vertical"
-                        android:paddingVertical="4dp">
-
-                        <RelativeLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
-
-                            <TextView
-                                android:id="@+id/tvAutoScrollSpeedLabel"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentStart="true"
-                                android:text="Время на страницу"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="13sp" />
-
-                            <TextView
-                                android:id="@+id/tvAutoScrollSpeedValue"
-                                style="@style/SettingsValueStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentEnd="true"
-                                android:text="18 с" />
-                        </RelativeLayout>
-
-                        <SeekBar
-                            android:id="@+id/seekBarAutoScrollSpeed"
-                            style="@style/CompactSeekBarStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="32dp"
-                            android:max="85" />
-                    </LinearLayout>
-
-                    <View
-                        android:id="@+id/dividerReadingMisc"
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:layout_marginVertical="8dp"
-                        android:background="@color/divider" />
-
-                    <!-- Haptic Feedback Switch -->
-                    <RelativeLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingVertical="8dp">
-
-                        <LinearLayout
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentStart="true"
-                            android:layout_marginEnd="10dp"
-                            android:layout_toStartOf="@+id/switchHapticFeedback"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:id="@+id/tvHapticFeedbackTitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/bs_haptic_feedback"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvHapticFeedbackDesc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/bs_haptic_feedback_desc"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchHapticFeedback"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentEnd="true"
-                            android:layout_centerVertical="true" />
-                    </RelativeLayout>
-
-                    <!-- Silent Mode Switch -->
-                    <RelativeLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingVertical="8dp">
-
-                        <LinearLayout
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentStart="true"
-                            android:layout_marginEnd="10dp"
-                            android:layout_toStartOf="@+id/switchSilentMode"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:id="@+id/tvSilentModeTitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/silent_mode_title"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvSilentModeDesc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/silent_mode_desc"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchSilentMode"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentEnd="true"
-                            android:layout_centerVertical="true" />
-                    </RelativeLayout>
-
-                    <View
-                        android:id="@+id/dividerReadingTapZones"
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:layout_marginVertical="8dp"
-                        android:background="@color/divider" />
-
-                    <!-- Tap Zone Scheme Selector -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="6dp"
-                        android:orientation="vertical">
+                            android:text="@string/auto_brightness_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
 
                         <TextView
-                            android:id="@+id/tvTapZoneLabel"
-                            style="@style/SettingsLabelStyle"
+                            android:id="@+id/tvAutoBrightnessDesc"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginBottom="4dp"
-                            android:text="@string/bs_tap_zone_scheme" />
-
-                        <Spinner
-                            android:id="@+id/spinnerTapZoneScheme"
-                            style="@style/CompactSpinnerStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:background="@drawable/bg_glass_spinner"
-                            android:backgroundTint="@null"
-                            android:popupBackground="@drawable/bg_glass_dropdown_popup" />
-
-                        <TextView
-                            android:id="@+id/tvTapZoneDesc"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="5dp"
-                            android:text="@string/tap_zone_classic_desc"
+                            android:text="@string/auto_brightness_desc"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
                     </LinearLayout>
 
-                    <View
-                        android:id="@+id/dividerReadingMedia"
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:layout_marginVertical="8dp"
-                        android:background="@color/divider" />
-
-                    <TextView
-                        android:id="@+id/tvReadingMediaSectionLabel"
-                        style="@style/SettingsLabelStyle"
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchAutoBrightness"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="4dp"
-                        android:text="@string/bs_section_footnotes_media" />
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
 
-                    <!-- Footnote Popup Switch -->
-                    <RelativeLayout
-                        android:layout_width="match_parent"
+                <!-- Extra Dim Switch -->
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:paddingVertical="8dp">
+                        android:layout_alignParentStart="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchExtraDim"
+                        android:orientation="vertical">
 
-                        <LinearLayout
+                        <TextView
+                            android:id="@+id/tvExtraDimTitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_alignParentStart="true"
-                            android:layout_marginEnd="10dp"
-                            android:layout_toStartOf="@+id/switchFootnotePopup"
-                            android:orientation="vertical">
+                            android:text="@string/extra_dim_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
 
-                            <TextView
-                                android:id="@+id/tvFootnotePopupTitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/footnote_popup_title"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvFootnotePopupDesc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/footnote_popup_desc"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchFootnotePopup"
+                        <TextView
+                            android:id="@+id/tvExtraDimDesc"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_alignParentEnd="true"
-                            android:layout_centerVertical="true" />
-                    </RelativeLayout>
+                            android:text="@string/extra_dim_desc"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
-                    <!-- Image Zoom Switch -->
-                    <RelativeLayout
-                        android:layout_width="match_parent"
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchExtraDim"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:paddingVertical="8dp">
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
 
-                        <LinearLayout
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentStart="true"
-                            android:layout_marginEnd="10dp"
-                            android:layout_toStartOf="@+id/switchImageZoom"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:id="@+id/tvImageZoomTitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/image_zoom_title"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvImageZoomDesc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/image_zoom_desc"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchImageZoom"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentEnd="true"
-                            android:layout_centerVertical="true" />
-                    </RelativeLayout>
-                </LinearLayout>
-
-                <!-- ==================== SUBPAGE 5: AUDIO (TTS) & SLEEP ==================== -->
+                <!-- Extra Dim Intensity SeekBar -->
                 <LinearLayout
-                    android:id="@+id/pageAudioSleep"
+                    android:id="@+id/layoutExtraDimIntensity"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:visibility="gone">
+                    android:paddingVertical="4dp">
 
-                    <TextView
-                        android:id="@+id/tvTtsSectionLabel"
-                        style="@style/SettingsLabelStyle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
-                        android:text="Озвучка (TTS)" />
-
-                    <!-- Smart TTS Sleep & Chapter Stop Card -->
-                    <androidx.cardview.widget.CardView
-                        android:id="@+id/cardTtsSleepControls"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="12dp"
-                        app:cardBackgroundColor="@color/bg_card"
-                        app:cardCornerRadius="12dp"
-                        app:cardElevation="0dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:orientation="vertical"
-                            android:padding="12dp">
-
-                            <TextView
-                                android:id="@+id/tvCardTtsSleepTitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginBottom="8dp"
-                                android:text="@string/card_tts_sleep_title"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <RelativeLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:paddingVertical="4dp">
-
-                                <LinearLayout
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_alignParentStart="true"
-                                    android:layout_marginEnd="10dp"
-                                    android:layout_toStartOf="@+id/switchTtsFadeOut"
-                                    android:orientation="vertical">
-
-                                    <TextView
-                                        android:id="@+id/tvTtsFadeOutTitle"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:text="@string/tts_fade_out_title"
-                                        android:textColor="@color/text_primary"
-                                        android:textSize="13sp" />
-
-                                    <TextView
-                                        android:id="@+id/tvTtsFadeOutDesc"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:text="@string/tts_fade_out_desc"
-                                        android:textColor="@color/text_secondary"
-                                        android:textSize="11sp" />
-                                </LinearLayout>
-
-                                <androidx.appcompat.widget.SwitchCompat
-                                    android:id="@+id/switchTtsFadeOut"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_alignParentEnd="true"
-                                    android:layout_centerVertical="true" />
-                            </RelativeLayout>
-
-                            <View
-                                android:id="@+id/dividerTtsSleepCard"
-                                android:layout_width="match_parent"
-                                android:layout_height="1dp"
-                                android:layout_marginVertical="6dp"
-                                android:background="@color/divider" />
-
-                            <RelativeLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:paddingVertical="4dp">
-
-                                <LinearLayout
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_alignParentStart="true"
-                                    android:layout_marginEnd="10dp"
-                                    android:layout_toStartOf="@+id/switchTtsStopChapterEnd"
-                                    android:orientation="vertical">
-
-                                    <TextView
-                                        android:id="@+id/tvTtsStopChapterEndTitle"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:text="@string/tts_stop_chapter_end_title"
-                                        android:textColor="@color/text_primary"
-                                        android:textSize="13sp" />
-
-                                    <TextView
-                                        android:id="@+id/tvTtsStopChapterEndDesc"
-                                        android:layout_width="wrap_content"
-                                        android:layout_height="wrap_content"
-                                        android:text="@string/tts_stop_chapter_end_desc"
-                                        android:textColor="@color/text_secondary"
-                                        android:textSize="11sp" />
-                                </LinearLayout>
-
-                                <androidx.appcompat.widget.SwitchCompat
-                                    android:id="@+id/switchTtsStopChapterEnd"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:layout_alignParentEnd="true"
-                                    android:layout_centerVertical="true" />
-                            </RelativeLayout>
-                        </LinearLayout>
-                    </androidx.cardview.widget.CardView>
-
-                    <!-- TTS Voice Selector -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="12dp"
-                        android:orientation="vertical">
-
-                        <TextView
-                            android:id="@+id/tvTtsVoiceLabel"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="4dp"
-                            android:text="Голос"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="13sp" />
-
-                        <Spinner
-                            android:id="@+id/spinnerTtsVoice"
-                            style="@style/CompactSpinnerStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="42dp"
-                            android:background="@drawable/bg_glass_spinner"
-                            android:backgroundTint="@null"
-                            android:popupBackground="@drawable/bg_glass_dropdown_popup" />
-                    </LinearLayout>
-
-                    <!-- TTS Speech Rate SeekBar -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="12dp"
-                        android:orientation="vertical">
-
-                        <RelativeLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
-
-                            <TextView
-                                android:id="@+id/tvTtsSpeedLabel"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentStart="true"
-                                android:text="Темп речи"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="13sp" />
-
-                            <TextView
-                                android:id="@+id/tvTtsSpeedValue"
-                                style="@style/SettingsValueStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentEnd="true"
-                                android:text="1×" />
-                        </RelativeLayout>
-
-                        <SeekBar
-                            android:id="@+id/seekBarTtsSpeed"
-                            style="@style/CompactSeekBarStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="32dp"
-                            android:max="25" />
-                    </LinearLayout>
-
-                    <!-- TTS Pitch SeekBar -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
-                        android:orientation="vertical">
-
-                        <RelativeLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
-
-                            <TextView
-                                android:id="@+id/tvTtsPitchLabel"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentStart="true"
-                                android:text="Высота тона"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="13sp" />
-
-                            <TextView
-                                android:id="@+id/tvTtsPitchValue"
-                                style="@style/SettingsValueStyle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentEnd="true"
-                                android:text="1.0×" />
-                        </RelativeLayout>
-
-                        <SeekBar
-                            android:id="@+id/seekBarTtsPitch"
-                            style="@style/CompactSeekBarStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="32dp"
-                            android:max="14" />
-                    </LinearLayout>
-
-                    <!-- TTS Highlight Switch -->
                     <RelativeLayout
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingVertical="8dp">
+                        android:layout_height="wrap_content">
 
-                        <LinearLayout
+                        <TextView
+                            android:id="@+id/tvExtraDimIntensityLabel"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_alignParentStart="true"
-                            android:layout_marginEnd="10dp"
-                            android:layout_toStartOf="@+id/switchTtsHighlight"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:id="@+id/tvTtsHighlightTitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Подсветка фразы"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvTtsHighlightDesc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Выделять озвучиваемый текст"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchTtsHighlight"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_alignParentEnd="true"
-                            android:layout_centerVertical="true" />
-                    </RelativeLayout>
-
-                    <!-- TTS Highlight Color Swatches -->
-                    <LinearLayout
-                        android:id="@+id/layoutTtsHighlightColors"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:paddingTop="4dp">
-
-                        <TextView
-                            android:id="@+id/tvTtsHighlightColorLabel"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginBottom="4dp"
-                            android:text="Цвет подсветки"
+                            android:text="@string/extra_dim_intensity"
                             android:textColor="@color/text_secondary"
                             android:textSize="13sp" />
 
-                        <LinearLayout
-                            android:layout_width="match_parent"
+                        <TextView
+                            android:id="@+id/tvExtraDimIntensityValue"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingVertical="4dp">
+                            android:layout_alignParentEnd="true"
+                            android:text="40%"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </RelativeLayout>
 
-                            <FrameLayout
-                                android:id="@+id/btnTtsColorGold"
-                                android:layout_width="40dp"
-                                android:layout_height="40dp"
-                                android:layout_marginEnd="10dp"
-                                android:background="?android:attr/selectableItemBackgroundBorderless"
-                                android:clickable="true"
-                                android:contentDescription="Золотой"
-                                android:focusable="true">
-
-                                <View
-                                    android:id="@+id/ringTtsColorGold"
-                                    android:layout_width="34dp"
-                                    android:layout_height="34dp"
-                                    android:layout_gravity="center"
-                                    android:background="@drawable/bg_selection_ring" />
-
-                                <View
-                                    android:id="@+id/dotTtsColorGold"
-                                    android:layout_width="24dp"
-                                    android:layout_height="24dp"
-                                    android:layout_gravity="center" />
-                            </FrameLayout>
-
-                            <FrameLayout
-                                android:id="@+id/btnTtsColorBlue"
-                                android:layout_width="40dp"
-                                android:layout_height="40dp"
-                                android:layout_marginEnd="10dp"
-                                android:background="?android:attr/selectableItemBackgroundBorderless"
-                                android:clickable="true"
-                                android:contentDescription="Голубой"
-                                android:focusable="true">
-
-                                <View
-                                    android:id="@+id/ringTtsColorBlue"
-                                    android:layout_width="34dp"
-                                    android:layout_height="34dp"
-                                    android:layout_gravity="center"
-                                    android:background="@drawable/bg_selection_ring" />
-
-                                <View
-                                    android:id="@+id/dotTtsColorBlue"
-                                    android:layout_width="24dp"
-                                    android:layout_height="24dp"
-                                    android:layout_gravity="center" />
-                            </FrameLayout>
-
-                            <FrameLayout
-                                android:id="@+id/btnTtsColorGreen"
-                                android:layout_width="40dp"
-                                android:layout_height="40dp"
-                                android:layout_marginEnd="10dp"
-                                android:background="?android:attr/selectableItemBackgroundBorderless"
-                                android:clickable="true"
-                                android:contentDescription="Зелёный"
-                                android:focusable="true">
-
-                                <View
-                                    android:id="@+id/ringTtsColorGreen"
-                                    android:layout_width="34dp"
-                                    android:layout_height="34dp"
-                                    android:layout_gravity="center"
-                                    android:background="@drawable/bg_selection_ring" />
-
-                                <View
-                                    android:id="@+id/dotTtsColorGreen"
-                                    android:layout_width="24dp"
-                                    android:layout_height="24dp"
-                                    android:layout_gravity="center" />
-                            </FrameLayout>
-
-                            <FrameLayout
-                                android:id="@+id/btnTtsColorPurple"
-                                android:layout_width="40dp"
-                                android:layout_height="40dp"
-                                android:background="?android:attr/selectableItemBackgroundBorderless"
-                                android:clickable="true"
-                                android:contentDescription="Фиолетовый"
-                                android:focusable="true">
-
-                                <View
-                                    android:id="@+id/ringTtsColorPurple"
-                                    android:layout_width="34dp"
-                                    android:layout_height="34dp"
-                                    android:layout_gravity="center"
-                                    android:background="@drawable/bg_selection_ring" />
-
-                                <View
-                                    android:id="@+id/dotTtsColorPurple"
-                                    android:layout_width="24dp"
-                                    android:layout_height="24dp"
-                                    android:layout_gravity="center" />
-                            </FrameLayout>
-                        </LinearLayout>
-                    </LinearLayout>
-
-                    <View
-                        android:id="@+id/dividerSleepTimer"
+                    <SeekBar
+                        android:id="@+id/seekBarExtraDimIntensity"
+                        style="@style/CompactSeekBarStyle"
                         android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:layout_marginVertical="12dp"
-                        android:background="@color/divider" />
+                        android:layout_height="32dp"
+                        android:max="90" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginVertical="10dp"
+                    android:background="@color/divider" />
+
+                <!-- Font Selection -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
 
                     <TextView
-                        android:id="@+id/tvSleepTimerSectionLabel"
+                        android:id="@+id/tvFontLabel"
+                        style="@style/SettingsLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/bs_font" />
+
+                    <LinearLayout
+                        android:id="@+id/layoutFontQuick"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:layout_marginBottom="8dp"
+                        android:orientation="horizontal"
+                        android:weightSum="3">
+
+                        <TextView
+                            android:id="@+id/btnFontSans"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:fontFamily="sans-serif"
+                            android:gravity="center"
+                            android:text="Sans"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnFontSerif"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:fontFamily="serif"
+                            android:gravity="center"
+                            android:text="Serif"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnFontMono"
+                            android:layout_width="0dp"
+                            android:layout_height="38dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:fontFamily="monospace"
+                            android:gravity="center"
+                            android:text="Mono"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <Spinner
+                        android:id="@+id/spinnerFont"
+                        style="@style/CompactSpinnerStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:background="@drawable/bg_glass_spinner"
+                        android:backgroundTint="@null"
+                        android:popupBackground="@drawable/bg_glass_dropdown_popup" />
+                </LinearLayout>
+
+                <!-- Font Size -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
+
+                    <RelativeLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <TextView
+                            android:id="@+id/tvFontSizeLabel"
+                            style="@style/SettingsLabelStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentStart="true"
+                            android:text="@string/bs_font_size" />
+
+                        <TextView
+                            android:id="@+id/tvFontSizeValue"
+                            style="@style/SettingsValueStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentEnd="true"
+                            android:text="16 sp" />
+                    </RelativeLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekBarFontSize"
+                        style="@style/CompactSeekBarStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="32dp"
+                        android:max="14" />
+                </LinearLayout>
+
+                <!-- Font Weight -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
+
+                    <RelativeLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <TextView
+                            android:id="@+id/tvFontWeightLabel"
+                            style="@style/SettingsLabelStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentStart="true"
+                            android:text="@string/bs_font_weight" />
+
+                        <TextView
+                            android:id="@+id/tvFontWeightValue"
+                            style="@style/SettingsValueStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentEnd="true"
+                            android:text="Обычный" />
+                    </RelativeLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekBarFontWeight"
+                        style="@style/CompactSeekBarStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="32dp"
+                        android:max="80" />
+                </LinearLayout>
+
+                <!-- Text Alignment Selection -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvAlignmentLabel"
                         style="@style/SettingsLabelStyle"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="4dp"
-                        android:text="@string/bs_section_sleep_timer" />
+                        android:text="@string/bs_text_alignment" />
 
-                    <!-- Sleep Timer Switch -->
+                    <Spinner
+                        android:id="@+id/spinnerAlignment"
+                        style="@style/CompactSpinnerStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:background="@drawable/bg_glass_spinner"
+                        android:backgroundTint="@null"
+                        android:popupBackground="@drawable/bg_glass_dropdown_popup" />
+                </LinearLayout>
+
+                <!-- Page Animation Selection -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvAnimationLabel"
+                        style="@style/SettingsLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="4dp"
+                        android:text="@string/bs_page_animation" />
+
+                    <Spinner
+                        android:id="@+id/spinnerAnimation"
+                        style="@style/CompactSpinnerStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:background="@drawable/bg_glass_spinner"
+                        android:backgroundTint="@null"
+                        android:popupBackground="@drawable/bg_glass_dropdown_popup" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginVertical="10dp"
+                    android:background="@color/divider" />
+
+                <!-- Line Spacing -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
+
                     <RelativeLayout
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingVertical="8dp">
+                        android:layout_height="wrap_content">
 
-                        <LinearLayout
+                        <TextView
+                            android:id="@+id/tvLineSpacingLabel"
+                            style="@style/SettingsLabelStyle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_alignParentStart="true"
-                            android:layout_marginEnd="10dp"
-                            android:layout_toStartOf="@+id/switchSleepTimer"
-                            android:orientation="vertical">
+                            android:text="@string/bs_line_spacing" />
 
-                            <TextView
-                                android:id="@+id/tvSleepTimerTitle"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/sleep_timer_title"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvSleepTimerDesc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/sleep_timer_desc"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchSleepTimer"
+                        <TextView
+                            android:id="@+id/tvLineSpacingValue"
+                            style="@style/SettingsValueStyle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_alignParentEnd="true"
-                            android:layout_centerVertical="true" />
+                            android:text="1.2" />
                     </RelativeLayout>
 
-                    <!-- Sleep Timer Duration SeekBar -->
-                    <LinearLayout
-                        android:id="@+id/layoutSleepTimerDuration"
+                    <SeekBar
+                        android:id="@+id/seekBarLineSpacing"
+                        style="@style/CompactSeekBarStyle"
                         android:layout_width="match_parent"
+                        android:layout_height="32dp"
+                        android:max="10" />
+                </LinearLayout>
+
+                <!-- Side Margins -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
+
+                    <RelativeLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <TextView
+                            android:id="@+id/tvSideMarginsLabel"
+                            style="@style/SettingsLabelStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentStart="true"
+                            android:text="Боковые поля" />
+
+                        <TextView
+                            android:id="@+id/tvSideMarginsValue"
+                            style="@style/SettingsValueStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentEnd="true"
+                            android:text="12 dp" />
+                    </RelativeLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekBarSideMargins"
+                        style="@style/CompactSeekBarStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="32dp"
+                        android:max="36" />
+                </LinearLayout>
+
+                <!-- Paragraph Indent -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
+
+                    <RelativeLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <TextView
+                            android:id="@+id/tvParagraphIndentLabel"
+                            style="@style/SettingsLabelStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentStart="true"
+                            android:text="Красная строка" />
+
+                        <TextView
+                            android:id="@+id/tvParagraphIndentValue"
+                            style="@style/SettingsValueStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentEnd="true"
+                            android:text="16 dp" />
+                    </RelativeLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekBarParagraphIndent"
+                        style="@style/CompactSeekBarStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="32dp"
+                        android:max="32" />
+                </LinearLayout>
+
+                <!-- Letter Spacing -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
+
+                    <RelativeLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <TextView
+                            android:id="@+id/tvLetterSpacingLabel"
+                            style="@style/SettingsLabelStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentStart="true"
+                            android:text="Межбуквенный интервал" />
+
+                        <TextView
+                            android:id="@+id/tvLetterSpacingValue"
+                            style="@style/SettingsValueStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentEnd="true"
+                            android:text="0.00 em" />
+                    </RelativeLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekBarLetterSpacing"
+                        style="@style/CompactSeekBarStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="32dp"
+                        android:max="30" />
+                </LinearLayout>
+
+                <!-- Word Spacing -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
+
+                    <RelativeLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <TextView
+                            android:id="@+id/tvWordSpacingLabel"
+                            style="@style/SettingsLabelStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentStart="true"
+                            android:text="Межсловный интервал" />
+
+                        <TextView
+                            android:id="@+id/tvWordSpacingValue"
+                            style="@style/SettingsValueStyle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentEnd="true"
+                            android:text="0.00 em" />
+                    </RelativeLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekBarWordSpacing"
+                        style="@style/CompactSeekBarStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="32dp"
+                        android:max="35" />
+                </LinearLayout>
+
+                <!-- Hyphenation Switch -->
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:paddingVertical="4dp">
+                        android:layout_alignParentStart="true"
+                        android:layout_centerVertical="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchHyphenation"
+                        android:text="Автоматические переносы"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
 
-                        <RelativeLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content">
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchHyphenation"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
 
-                            <TextView
-                                android:id="@+id/tvSleepTimerDurationLabel"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentStart="true"
-                                android:text="@string/sleep_timer_duration"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="13sp" />
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginVertical="10dp"
+                    android:background="@color/divider" />
 
-                            <TextView
-                                android:id="@+id/tvSleepTimerValue"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_alignParentEnd="true"
-                                android:text="30 мин"
-                                android:textColor="@color/text_primary"
-                                android:textSize="13sp"
-                                android:textStyle="bold" />
-                        </RelativeLayout>
+                <!-- Status Bar & Time Left Switches -->
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
 
-                        <SeekBar
-                            android:id="@+id/seekBarSleepTimer"
-                            style="@style/CompactSeekBarStyle"
-                            android:layout_width="match_parent"
-                            android:layout_height="32dp"
-                            android:max="120" />
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchStatusBarQuick"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Нижняя строка состояния"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Часы, батарея, страница и прогресс"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
                     </LinearLayout>
 
-                    <!-- Shake to Extend Switch -->
-                    <RelativeLayout
-                        android:id="@+id/layoutShakeToExtend"
-                        android:layout_width="match_parent"
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchStatusBarQuick"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:paddingVertical="8dp">
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
+
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchStatusBarTimeLeft"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Прогноз времени до конца"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
 
                         <LinearLayout
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_alignParentStart="true"
-                            android:layout_marginEnd="10dp"
-                            android:layout_toStartOf="@+id/switchShakeToExtend"
-                            android:orientation="vertical">
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
 
                             <TextView
-                                android:id="@+id/tvShakeToExtendTitle"
+                                android:id="@+id/tvReadingPaceValue"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="@string/shake_to_extend_title"
-                                android:textColor="@color/text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvShakeToExtendDesc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="@string/shake_to_extend_desc"
+                                android:text="Темп: ~183 сл/мин"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="11sp" />
-                        </LinearLayout>
 
-                        <androidx.appcompat.widget.SwitchCompat
-                            android:id="@+id/switchShakeToExtend"
+                            <TextView
+                                android:id="@+id/btnResetReadingPace"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:background="?android:attr/selectableItemBackground"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:paddingHorizontal="6dp"
+                                android:paddingVertical="2dp"
+                                android:text="@string/reading_pace_reset"
+                                android:textColor="#E5C07B"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchStatusBarTimeLeft"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
+
+                <!-- Footnote Popup Switch -->
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
+                        android:layout_centerVertical="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchFootnotePopup"
+                        android:text="Всплывающие сноски"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchFootnotePopup"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
+
+                <!-- Image Zoom Switch -->
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
+                        android:layout_centerVertical="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchImageZoom"
+                        android:text="Зум иллюстраций по нажатию"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchImageZoom"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
+
+                <!-- Tap Zone Scheme -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/SettingsLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Схема тап-зон" />
+
+                    <Spinner
+                        android:id="@+id/spinnerTapZoneScheme"
+                        style="@style/CompactSpinnerStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_glass_spinner"
+                        android:backgroundTint="@null"
+                        android:popupBackground="@drawable/bg_glass_dropdown_popup" />
+
+                    <TextView
+                        android:id="@+id/tvTapZoneDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <!-- Auto-Scroll Switch & Speed -->
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
+                        android:layout_centerVertical="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchAutoScroll"
+                        android:text="Плавное автолистание"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchAutoScroll"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
+
+                <LinearLayout
+                    android:id="@+id/layoutAutoScrollSpeed"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingVertical="4dp">
+
+                    <RelativeLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentStart="true"
+                            android:text="Скорость автолистания"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/tvAutoScrollSpeedValue"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_alignParentEnd="true"
-                            android:layout_centerVertical="true" />
+                            android:text="15 с"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
                     </RelativeLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekBarAutoScrollSpeed"
+                        style="@style/CompactSeekBarStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="32dp"
+                        android:max="85" />
                 </LinearLayout>
-            </FrameLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginVertical="10dp"
+                    android:background="@color/divider" />
+
+                <!-- Audio & Sleep -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
+
+                    <TextView
+                        style="@style/SettingsLabelStyle"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Голос озвучки (TTS)" />
+
+                    <Spinner
+                        android:id="@+id/spinnerTtsVoice"
+                        style="@style/CompactSpinnerStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="42dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_glass_spinner"
+                        android:backgroundTint="@null"
+                        android:popupBackground="@drawable/bg_glass_dropdown_popup" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:orientation="vertical">
+
+                    <RelativeLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentStart="true"
+                            android:text="Скорость речи"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/tvTtsSpeedValue"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentEnd="true"
+                            android:text="1.0×"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </RelativeLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekBarTtsSpeed"
+                        style="@style/CompactSeekBarStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="32dp"
+                        android:max="25" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:orientation="vertical">
+
+                    <RelativeLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentStart="true"
+                            android:text="Высота тона"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/tvTtsPitchValue"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentEnd="true"
+                            android:text="1.0"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </RelativeLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekBarTtsPitch"
+                        style="@style/CompactSeekBarStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="32dp"
+                        android:max="14" />
+                </LinearLayout>
+
+                <!-- TTS Highlight Switch & Color Swatches -->
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchTtsHighlight"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Подсветка читаемого текста"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvTtsHighlightDesc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Выделять текущий абзац во время озвучки"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchTtsHighlight"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
+
+                <LinearLayout
+                    android:id="@+id/layoutTtsHighlightColors"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingVertical="4dp">
+
+                    <TextView
+                        android:id="@+id/tvTtsHighlightColorLabel"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Цвет подсветки"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp" />
+
+                    <FrameLayout
+                        android:id="@+id/btnTtsColorGold"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:clickable="true"
+                        android:focusable="true">
+
+                        <View
+                            android:id="@+id/ringTtsColorGold"
+                            android:layout_width="30dp"
+                            android:layout_height="30dp"
+                            android:layout_gravity="center"
+                            android:background="@drawable/bg_selection_ring" />
+
+                        <View
+                            android:id="@+id/dotTtsColorGold"
+                            android:layout_width="22dp"
+                            android:layout_height="22dp"
+                            android:layout_gravity="center" />
+                    </FrameLayout>
+
+                    <FrameLayout
+                        android:id="@+id/btnTtsColorBlue"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:clickable="true"
+                        android:focusable="true">
+
+                        <View
+                            android:id="@+id/ringTtsColorBlue"
+                            android:layout_width="30dp"
+                            android:layout_height="30dp"
+                            android:layout_gravity="center"
+                            android:background="@drawable/bg_selection_ring" />
+
+                        <View
+                            android:id="@+id/dotTtsColorBlue"
+                            android:layout_width="22dp"
+                            android:layout_height="22dp"
+                            android:layout_gravity="center" />
+                    </FrameLayout>
+
+                    <FrameLayout
+                        android:id="@+id/btnTtsColorGreen"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:clickable="true"
+                        android:focusable="true">
+
+                        <View
+                            android:id="@+id/ringTtsColorGreen"
+                            android:layout_width="30dp"
+                            android:layout_height="30dp"
+                            android:layout_gravity="center"
+                            android:background="@drawable/bg_selection_ring" />
+
+                        <View
+                            android:id="@+id/dotTtsColorGreen"
+                            android:layout_width="22dp"
+                            android:layout_height="22dp"
+                            android:layout_gravity="center" />
+                    </FrameLayout>
+
+                    <FrameLayout
+                        android:id="@+id/btnTtsColorPurple"
+                        android:layout_width="34dp"
+                        android:layout_height="34dp"
+                        android:background="?android:attr/selectableItemBackgroundBorderless"
+                        android:clickable="true"
+                        android:focusable="true">
+
+                        <View
+                            android:id="@+id/ringTtsColorPurple"
+                            android:layout_width="30dp"
+                            android:layout_height="30dp"
+                            android:layout_gravity="center"
+                            android:background="@drawable/bg_selection_ring" />
+
+                        <View
+                            android:id="@+id/dotTtsColorPurple"
+                            android:layout_width="22dp"
+                            android:layout_height="22dp"
+                            android:layout_gravity="center" />
+                    </FrameLayout>
+                </LinearLayout>
+
+                <!-- TTS Fade-Out Switch -->
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchTtsFadeOut"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/tts_fade_out_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvTtsFadeOutDesc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/tts_fade_out_desc"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchTtsFadeOut"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
+
+                <!-- TTS Stop at Chapter End Switch -->
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchTtsStopChapterEnd"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/tts_stop_chapter_end_title"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvTtsStopChapterEndDesc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/tts_stop_chapter_end_desc"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchTtsStopChapterEnd"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
+
+                <!-- Sleep Timer Switch & Controls -->
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
+                        android:layout_centerVertical="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchSleepTimer"
+                        android:text="Таймер сна"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchSleepTimer"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
+
+                <LinearLayout
+                    android:id="@+id/layoutSleepTimerDuration"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingVertical="4dp">
+
+                    <RelativeLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentStart="true"
+                            android:text="Длительность таймера"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/tvSleepTimerValue"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_alignParentEnd="true"
+                            android:text="30 мин"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </RelativeLayout>
+
+                    <SeekBar
+                        android:id="@+id/seekBarSleepTimer"
+                        style="@style/CompactSeekBarStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="32dp"
+                        android:max="120"
+                        android:min="5" />
+                </LinearLayout>
+
+                <!-- Shake to Extend -->
+                <RelativeLayout
+                    android:id="@+id/layoutShakeToExtend"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchShakeToExtend"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Продление встряхиванием"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Плюс 10 минут при встряхивании телефона"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchShakeToExtend"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
+
+                <!-- Haptic & Silent -->
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
+                        android:layout_centerVertical="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchHapticFeedback"
+                        android:text="Тактильный отклик (вибрация)"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchHapticFeedback"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
+
+                <RelativeLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="6dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentStart="true"
+                        android:layout_centerVertical="true"
+                        android:layout_marginEnd="10dp"
+                        android:layout_toStartOf="@+id/switchSilentMode"
+                        android:text="Тихий режим"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switchSilentMode"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_alignParentEnd="true"
+                        android:layout_centerVertical="true" />
+                </RelativeLayout>
+
+            </LinearLayout>
         </ScrollView>
     </LinearLayout>
 </androidx.cardview.widget.CardView>

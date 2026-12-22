@@ -1190,32 +1190,6 @@ private fun GlassSeriesCard(
                         )
                     }
 
-                    // Book count pill (top-left)
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(5.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xCC0D1320))
-                            .border(0.8.dp, goldAccent.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CollectionsBookmark,
-                            contentDescription = null,
-                            tint = goldAccent,
-                            modifier = Modifier.size(10.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.library_series_count_short, group.books.size),
-                            color = Color.White,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
                     if (seriesProgress > 0f) {
                         Box(
                             modifier = Modifier
@@ -1812,8 +1786,7 @@ private fun GlassSeriesRowItem(
                         }
                         append(
                             stringResource(
-                                R.string.library_series_row_meta,
-                                group.books.size,
+                                R.string.library_series_card_subtitle,
                                 group.finishedCount,
                                 group.books.size
                             )

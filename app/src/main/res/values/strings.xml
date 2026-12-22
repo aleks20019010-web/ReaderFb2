@@ -411,4 +411,24 @@
     <string name="recommended_open_library">Перейти в библиотеку</string>
     <string name="recommended_untitled">Без названия</string>
     <string name="recommended_unknown_author">Неизвестный автор</string>
+
+    <!-- Book Metadata & Cover Editor -->
+    <string name="book_edit_action">Редактировать книгу</string>
+    <string name="book_edit_title">Редактирование книги</string>
+    <string name="book_edit_cover_label">Обложка</string>
+    <string name="book_edit_cover_pick">Выбрать обложку</string>
+    <string name="book_edit_cover_reset">Сбросить</string>
+    <string name="book_edit_cover_selected">Новая обложка выбрана</string>
+    <string name="book_edit_cover_reset_hint">Обложка будет сброшена</string>
+    <string name="book_edit_field_title">Название</string>
+    <string name="book_edit_field_author">Автор</string>
+    <string name="book_edit_field_series">Серия</string>
+    <string name="book_edit_field_series_index">Том №</string>
+    <string name="book_edit_field_language">Язык (ru, en…)</string>
+    <string name="book_edit_field_annotation">Аннотация</string>
+    <string name="book_edit_auto_series">Автоопределить серию</string>
+    <string name="book_edit_auto_series_not_found">Серия в названии не распознана</string>
+    <string name="book_edit_empty_title_error">Название книги не может быть пустым</string>
+    <string name="book_edit_saved_toast">Данные книги обновлены</string>
+    <string name="book_edit_save_error_toast">Не удалось сохранить изменения</string>
 </resources>

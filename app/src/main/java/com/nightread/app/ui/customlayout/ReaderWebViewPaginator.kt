@@ -116,6 +116,14 @@ object ReaderWebViewPaginator {
                         box-decoration-break: clone;
                         -webkit-box-decoration-break: clone;
                     }
+                    mark.nr-search-active {
+                        background-color: rgba(229, 192, 123, 0.44) !important;
+                        color: inherit !important;
+                        border-radius: 3px;
+                        box-shadow: 0 0 0 1.5px rgba(229, 192, 123, 0.85);
+                        box-decoration-break: clone;
+                        -webkit-box-decoration-break: clone;
+                    }
                     #page-viewport {
                         position: fixed;
                         top: ${safeTopPadding}px;
@@ -925,6 +933,7 @@ object ReaderWebViewPaginator {
                             '#page-viewport, #content-container { padding-left: 0 !important; padding-right: 0 !important; text-indent: 0 !important; } ' +
                             'p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, li, div, span { color: ' + textColor + ' !important; } ' +
                             'mark.nr-tts-active { background-color: ' + ttsBgNow + ' !important; color: inherit !important; box-shadow: 0 0 0 1px ' + ttsOutlineNow + ' !important; } ' +
+                            'mark.nr-search-active { background-color: rgba(229, 192, 123, 0.44) !important; color: inherit !important; box-shadow: 0 0 0 1.5px rgba(229, 192, 123, 0.85) !important; } ' +
                             'h1, h2, h3, h4, h5, h6, .chapter-title, .prologue-title, .annotation-title { text-align: center !important; text-indent: 0 !important; } ' +
                             'h1, h2, h3, h4, h5, h6, .chapter-title, .prologue-title, .annotation-title, b, strong { font-weight: 700 !important; font-variation-settings: "wght" 700 !important; -webkit-text-stroke: 0px transparent !important; } ' +
                             'img { max-width: calc(100% - ' + (leftPaddingDp + rightPaddingDp) + 'px) !important; max-height: calc(100vh - ' + (topPaddingDp + bottomPaddingDp + 28) + 'px) !important; } ' +
@@ -1605,6 +1614,121 @@ object ReaderWebViewPaginator {
                                     applyPageScroll(targetPage, false, dir);
                                     reportCurrentPosition(targetPage);
                                 }
+                            }
+                            return true;
+                        } catch (e) {
+                            return false;
+                        }
+                    };
+
+                    window.clearSearchHighlight = function() {
+                        try {
+                            var container = getContainer();
+                            if (!container) return;
+                            var marks = container.querySelectorAll('mark.nr-search-active');
+                            var parents = [];
+                            for (var i = 0; i < marks.length; i++) {
+                                var mark = marks[i];
+                                var parent = mark.parentNode;
+                                if (!parent) continue;
+                                while (mark.firstChild) {
+                                    parent.insertBefore(mark.firstChild, mark);
+                                }
+                                parent.removeChild(mark);
+                                if (parents.indexOf(parent) === -1) {
+                                    parents.push(parent);
+                                }
+                            }
+                            for (var j = 0; j < parents.length; j++) {
+                                try {
+                                    parents[j].normalize();
+                                } catch (eNorm) {}
+                            }
+                        } catch (e) {}
+                    };
+
+                    window.highlightSearchMatch = function(query, approxOffset, contextSnippet) {
+                        try {
+                            window.clearSearchHighlight();
+                            var needle = normalizeForTtsMatch(query);
+                            if (!needle || needle.length < 1) return false;
+                            var contextNeedle = normalizeForTtsMatch(contextSnippet || '');
+
+                            var blocks = document.querySelectorAll('#content-container p, #content-container h1, #content-container h2, #content-container h3, #content-container h4, #content-container h5, #content-container h6, #content-container blockquote, #content-container li');
+                            if (!blocks || !blocks.length) return false;
+
+                            var targetOffset = Number(approxOffset) || 0;
+                            var bestIdx = 0;
+                            var minDiff = Infinity;
+                            for (var i = 0; i < blocks.length; i++) {
+                                var offAttr = blocks[i].getAttribute('data-offset');
+                                if (offAttr !== null) {
+                                    var offVal = parseInt(offAttr, 10) || 0;
+                                    var diff = Math.abs(offVal - targetOffset);
+                                    if (diff < minDiff) {
+                                        minDiff = diff;
+                                        bestIdx = i;
+                                    }
+                                }
+                            }
+
+                            var orderedIndices = [];
+                            var maxRadius = Math.min(blocks.length, 40);
+                            orderedIndices.push(bestIdx);
+                            for (var r = 1; r <= maxRadius; r++) {
+                                if (bestIdx + r < blocks.length) orderedIndices.push(bestIdx + r);
+                                if (bestIdx - r >= 0) orderedIndices.push(bestIdx - r);
+                            }
+
+                            var needleLower = needle.toLowerCase();
+                            var firstMark = null;
+                            for (var k = 0; k < orderedIndices.length; k++) {
+                                var el = blocks[orderedIndices[k]];
+                                var map = collectNormalizedTextMap(el);
+                                if (!map.text) continue;
+                                var hayLower = map.text.toLowerCase();
+                                var matchStart = -1;
+
+                                if (contextNeedle && contextNeedle.length >= needle.length) {
+                                    var ctxLower = contextNeedle.toLowerCase();
+                                    var ctxPos = hayLower.indexOf(ctxLower);
+                                    if (ctxPos !== -1) {
+                                        var relPos = ctxLower.indexOf(needleLower);
+                                        if (relPos !== -1) {
+                                            matchStart = ctxPos + relPos;
+                                        }
+                                    }
+                                }
+
+                                if (matchStart === -1) {
+                                    matchStart = hayLower.indexOf(needleLower);
+                                }
+
+                                if (matchStart !== -1) {
+                                    firstMark = wrapMapSpanWithMark(map, matchStart, matchStart + needle.length, {
+                                        className: 'nr-search-active'
+                                    });
+                                    if (firstMark) break;
+                                }
+                            }
+
+                            if (!firstMark) return false;
+
+                            syncViewportMetrics();
+                            var vp = getViewport();
+                            var vw = getPageWidth();
+                            var totalPages = getTotalPages();
+                            if (vp && vw > 0) {
+                                var vpRect = vp.getBoundingClientRect();
+                                var rects = firstMark.getClientRects ? firstMark.getClientRects() : null;
+                                var mRect = (rects && rects.length > 0) ? rects[0] : firstMark.getBoundingClientRect();
+                                var absLeft = (mRect.left - vpRect.left) + vp.scrollLeft;
+                                var targetPage = Math.max(0, Math.min(totalPages - 1, Math.floor((absLeft + 4) / vw)));
+                                if (targetPage !== currentLogicalPage) {
+                                    var dir = targetPage > currentLogicalPage ? 1 : -1;
+                                    applyPageScroll(targetPage, false, dir);
+                                }
+                                reportCurrentPosition(targetPage);
                             }
                             return true;
                         } catch (e) {
