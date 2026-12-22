@@ -1,20 +1,24 @@
 package com.nightread.app.data
 
 import android.content.Context
+import android.util.Log
 import com.nightread.app.service.*
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import com.nightread.app.util.AppScopes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipInputStream
 
 object BookPreloader {
 
+    private const val TAG = "BookPreloader"
     private const val MAX_PRELOAD_FILE_BYTES = 30L * 1024L * 1024L
     private const val MAX_PRELOAD_TEXT_BYTES = 8L * 1024L * 1024L
+    private val activePreloads: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     fun preload(context: Context, sha1: String, filePath: String?) {
         if (filePath.isNullOrEmpty() || sha1.isEmpty()) return
@@ -23,8 +27,9 @@ object BookPreloader {
         val contentCacheFile = File(appContext.cacheDir, "$sha1.content")
 
         if (cacheHtmlFile.exists() && contentCacheFile.exists()) return
+        if (!activePreloads.add(sha1)) return
 
-        CoroutineScope(Dispatchers.IO).launch {
+        AppScopes.io.launch {
             try {
                 val file = File(filePath)
                 if (!file.exists()) return@launch
@@ -65,7 +70,11 @@ object BookPreloader {
                         }
                         return@launch
                     }
-                    try { contentCacheFile.writeText(parsed) } catch (e: Exception) {}
+                    try {
+                        contentCacheFile.writeText(parsed)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to write content preload cache for $sha1", e)
+                    }
                     parsed
                 }
 
@@ -104,13 +113,21 @@ object BookPreloader {
                             paragraphIndent = paragraphIndent
                         )
                     }
-                    try { cacheHtmlFile.writeText(converted) } catch (e: Exception) {}
+                    try {
+                        cacheHtmlFile.writeText(converted)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed to write HTML preload cache for $sha1", e)
+                    }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: OutOfMemoryError) {
-                android.util.Log.e("BookPreloader", "Out of memory while preloading $filePath", e)
+                Log.e(TAG, "Out of memory while preloading $filePath", e)
                 System.gc()
             } catch (e: Throwable) {
-                android.util.Log.e("BookPreloader", "Preloading failed for $filePath", e)
+                Log.e(TAG, "Preloading failed for $filePath", e)
+            } finally {
+                activePreloads.remove(sha1)
             }
         }
     }

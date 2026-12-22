@@ -21,7 +21,6 @@ abstract class BookmarkDatabase : RoomDatabase() {
                     BookmarkDatabase::class.java,
                     dbFile.absolutePath
                 )
-                .fallbackToDestructiveMigration()
                 .build()
                 INSTANCE = instance
                 instance

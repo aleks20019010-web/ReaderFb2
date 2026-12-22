@@ -962,14 +962,15 @@ class YandexSyncFragment : Fragment() {
         }
         CustomToast.show(ctx, "Запрос на отмену отправлен")
 
-        // Detached IO scope so cleanup completes even if user navigates away immediately
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+        // Detached supervised IO scope so cleanup completes even if user navigates away immediately
+        com.nightread.app.util.AppScopes.io.launch {
             var active = true
             repeat(12) {
                 kotlinx.coroutines.delay(250)
                 active = try {
                     isAnySyncWorkerActive(wm)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    android.util.Log.w("YandexSyncFragment", "Failed checking active sync workers during cancel", e)
                     false
                 }
                 if (!active) return@repeat

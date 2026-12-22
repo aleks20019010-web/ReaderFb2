@@ -74,7 +74,9 @@ class CleanupManager(
         if (nonBookZipCacheDirty) {
             try {
                 scanPrefs.saveNonBookZipCache(nonBookZipCache)
-            } catch (_: Throwable) {}
+            } catch (e: Throwable) {
+                Log.w(TAG, "Failed saving non-book zip cache", e)
+            }
         }
 
         val totalFiles = filesToProcess.size
@@ -96,7 +98,9 @@ class CleanupManager(
             booksByPath[p] = b
             try {
                 booksByPath[File(p).canonicalPath] = b
-            } catch (_: Throwable) {}
+            } catch (e: Throwable) {
+                Log.w(TAG, "Failed resolving canonical path for book: $p", e)
+            }
         }
 
         fun findDbBook(file: File): BookEntity? {

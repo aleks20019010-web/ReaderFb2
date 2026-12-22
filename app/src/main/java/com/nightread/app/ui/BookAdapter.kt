@@ -33,7 +33,7 @@ class BookAdapter(
     fun startEmptySelectionMode() {
         isSelectionMode = true
         selectedSha1s.clear()
-        notifyDataSetChanged()
+        if (books.isNotEmpty()) notifyItemRangeChanged(0, books.size)
         onSelectionModeChanged?.invoke(true)
         onSelectionCountChanged?.invoke(0)
     }
@@ -42,7 +42,7 @@ class BookAdapter(
         isSelectionMode = true
         selectedSha1s.clear()
         selectedSha1s.add(initialBook.sha1)
-        notifyDataSetChanged()
+        if (books.isNotEmpty()) notifyItemRangeChanged(0, books.size)
         onSelectionModeChanged?.invoke(true)
         onSelectionCountChanged?.invoke(selectedSha1s.size)
     }
@@ -51,7 +51,7 @@ class BookAdapter(
         if (!isSelectionMode && selectedSha1s.isEmpty()) return
         isSelectionMode = false
         selectedSha1s.clear()
-        notifyDataSetChanged()
+        if (books.isNotEmpty()) notifyItemRangeChanged(0, books.size)
         onSelectionModeChanged?.invoke(false)
         onSelectionCountChanged?.invoke(0)
     }
@@ -68,7 +68,7 @@ class BookAdapter(
         } else {
             books.forEach { selectedSha1s.add(it.sha1) }
         }
-        notifyDataSetChanged()
+        notifyItemRangeChanged(0, books.size)
         onSelectionCountChanged?.invoke(selectedSha1s.size)
     }
 
@@ -223,6 +223,11 @@ class BookAdapter(
                     val old = oldList.getOrNull(oldItemPosition) ?: return false
                     val new = newBooksList.getOrNull(newItemPosition) ?: return false
                     return old.title == new.title &&
+                           old.author == new.author &&
+                           old.series == new.series &&
+                           old.seriesIndex == new.seriesIndex &&
+                           old.isFavorite == new.isFavorite &&
+                           old.isWantToRead == new.isWantToRead &&
                            old.currentProgressChar == new.currentProgressChar &&
                            old.currentPageIndex == new.currentPageIndex &&
                            old.totalCharacters == new.totalCharacters &&

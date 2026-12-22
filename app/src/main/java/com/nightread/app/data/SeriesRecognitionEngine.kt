@@ -12,11 +12,11 @@ object SeriesRecognitionEngine {
 
     private val SERIES_PATTERNS = listOf(
         // e.g. "Series Name #3" or "Series Name 3"
-        Pattern.compile("^(.*?)\\s+(?:book|volume|vol|том|книга|часть|part)\\s*#?([0-9]+(?:\\.[0-9]+)?)$", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("^(.*?)\\s+(?:book|volume|vol|том|книга|часть|part)\\s*#?([0-9]+(?:\\.[0-9]+)?)$", Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE),
         // e.g. "Series Name (3)" or "Series Name [3]"
-        Pattern.compile("^(.*?)\\s*[\\(\\[](?:book|volume|vol|том|книга|часть|part)?\\s*#?([0-9]+(?:\\.[0-9]+)?)[\\)\\]]$", Pattern.CASE_INSENSITIVE),
+        Pattern.compile("^(.*?)\\s*[\\(\\[](?:book|volume|vol|том|книга|часть|part)?\\s*#?([0-9]+(?:\\.[0-9]+)?)[\\)\\]]$", Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE),
         // e.g. "Series Name - 03" or "Series Name #3"
-        Pattern.compile("^(.*?)\\s*[-#]\\s*([0-9]+(?:\\.[0-9]+)?)$", Pattern.CASE_INSENSITIVE)
+        Pattern.compile("^(.*?)\\s*[-#]\\s*([0-9]+(?:\\.[0-9]+)?)$", Pattern.CASE_INSENSITIVE or Pattern.UNICODE_CASE)
     )
 
     fun extractSeries(title: String, filename: String? = null): SeriesMatch? {

@@ -14,8 +14,9 @@ import com.nightread.app.R
 import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.SafeProgressManager
 import com.nightread.app.data.SyncSettingsManager
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import android.util.Log
+import com.nightread.app.util.AppScopes
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -28,12 +29,16 @@ class ContinueReadingWidgetProvider : AppWidgetProvider() {
     ) {
         val pendingResult = goAsync()
         val appContext = context.applicationContext
-        CoroutineScope(Dispatchers.IO).launch {
+        AppScopes.io.launch {
             try {
                 val views = buildRemoteViews(appContext)
                 appWidgetIds.forEach { widgetId ->
                     appWidgetManager.updateAppWidget(widgetId, views)
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to update widgets on broadcast", e)
             } finally {
                 pendingResult.finish()
             }
@@ -41,6 +46,7 @@ class ContinueReadingWidgetProvider : AppWidgetProvider() {
     }
 
     companion object {
+        private const val TAG = "ContinueReadingWidget"
         private const val REQUEST_CODE_WIDGET_CLICK = 4102
 
         fun updateAllWidgets(context: Context) {
@@ -50,10 +56,16 @@ class ContinueReadingWidgetProvider : AppWidgetProvider() {
             val ids = manager.getAppWidgetIds(component)
             if (ids.isEmpty()) return
 
-            CoroutineScope(Dispatchers.IO).launch {
-                val views = buildRemoteViews(appContext)
-                ids.forEach { widgetId ->
-                    manager.updateAppWidget(widgetId, views)
+            AppScopes.io.launch {
+                try {
+                    val views = buildRemoteViews(appContext)
+                    ids.forEach { widgetId ->
+                        manager.updateAppWidget(widgetId, views)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to refresh widgets", e)
                 }
             }
         }

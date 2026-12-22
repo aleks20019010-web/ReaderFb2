@@ -522,7 +522,9 @@ class LibraryScanner(
                                     )
                                 )
                             }
-                        } catch (_: Throwable) {}
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "Failed recording deduplicated book in cache: ${book.filePath}", e)
+                        }
                     }
                     Log.d(
                         TAG,
@@ -1100,7 +1102,9 @@ class LibraryScanner(
                     val resolved = com.nightread.app.data.SyncSettingsManager.resolveUriToPath(context, Uri.parse(customUriStr))
                     if (resolved != null) addDirectory(File(resolved))
                 }
-            } catch (_: Throwable) {}
+            } catch (e: Throwable) {
+                Log.w(TAG, "Failed resolving custom download folder URI", e)
+            }
 
             // Only walk the entire storage root during explicit full scans
             if (includeRootStorage) {

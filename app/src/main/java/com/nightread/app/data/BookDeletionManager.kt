@@ -140,7 +140,9 @@ object BookDeletionManager {
         // Чистим кэш документов, временные HTML/content и обложки
         try {
             ReaderDocumentCache.clear()
-        } catch (_: Throwable) {}
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed clearing ReaderDocumentCache", e)
+        }
 
         val filesRoot = runCatching { appContext.filesDir.canonicalPath }.getOrDefault(appContext.filesDir.absolutePath)
         val cacheRoot = runCatching { appContext.cacheDir.canonicalPath }.getOrDefault(appContext.cacheDir.absolutePath)
@@ -160,7 +162,9 @@ object BookDeletionManager {
                     if (coverCanonical.startsWith(filesRoot) || coverCanonical.startsWith(cacheRoot)) {
                         deleteQuietly(coverFile)
                     }
-                } catch (_: Throwable) {}
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Failed cleaning cover file: $coverPath", e)
+                }
             }
         }
 

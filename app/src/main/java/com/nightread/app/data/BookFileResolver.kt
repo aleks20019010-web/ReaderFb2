@@ -12,6 +12,15 @@ import java.io.File
 object BookFileResolver {
     private const val TAG = "BookFileResolver"
 
+    private suspend fun persistResolvedPath(db: AppDatabase?, sha1: String, resolvedPath: String) {
+        if (db == null) return
+        try {
+            db.bookDao().updateFilePath(sha1, resolvedPath)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to persist resolved file path for sha1=$sha1 path=$resolvedPath", e)
+        }
+    }
+
     suspend fun resolveBookFile(context: Context, book: BookEntity, db: AppDatabase? = null): File? = withContext(Dispatchers.IO) {
         val rawPath = book.filePath
         if (rawPath.isNullOrBlank()) return@withContext null
@@ -23,16 +32,19 @@ object BookFileResolver {
             rawPath
         }
 
-        var file = File(cleanPath)
+        val file = File(cleanPath)
         if (file.exists() && file.length() > 0) {
-            if (cleanPath != rawPath && db != null) {
-                try { db.bookDao().updateFilePath(book.sha1, file.absolutePath) } catch (e: Exception) {}
+            if (cleanPath != rawPath) {
+                persistResolvedPath(db, book.sha1, file.absolutePath)
             }
             return@withContext file
         }
 
         // 2. URI resolution (content:// or SAF)
-        val uri = try { Uri.parse(rawPath) } catch (e: Exception) { null }
+        val uri = try { Uri.parse(rawPath) } catch (e: Exception) {
+            Log.w(TAG, "Invalid book URI: $rawPath", e)
+            null
+        }
         if (uri != null && uri.scheme == "content") {
             // Try MediaStore _data column
             try {
@@ -44,9 +56,7 @@ object BookFileResolver {
                             if (!mediaPath.isNullOrBlank()) {
                                 val mediaFile = File(mediaPath)
                                 if (mediaFile.exists() && mediaFile.length() > 0) {
-                                    if (db != null) {
-                                        try { db.bookDao().updateFilePath(book.sha1, mediaFile.absolutePath) } catch (e: Exception) {}
-                                    }
+                                    persistResolvedPath(db, book.sha1, mediaFile.absolutePath)
                                     return@withContext mediaFile
                                 }
                             }
@@ -80,9 +90,7 @@ object BookFileResolver {
                         }
                     }
                     if (localFile.exists() && localFile.length() > 0) {
-                        if (db != null) {
-                            try { db.bookDao().updateFilePath(book.sha1, localFile.absolutePath) } catch (e: Exception) {}
-                        }
+                        persistResolvedPath(db, book.sha1, localFile.absolutePath)
                         return@withContext localFile
                     }
                 }
@@ -106,9 +114,7 @@ object BookFileResolver {
                     f.isFile && f.length() > 0 && (f.name == fileName || f.name.contains(book.sha1) || f.name.equals(book.title, ignoreCase = true))
                 }
                 if (matchingFile != null && matchingFile.exists() && matchingFile.length() > 0) {
-                    if (db != null) {
-                        try { db.bookDao().updateFilePath(book.sha1, matchingFile.absolutePath) } catch (e: Exception) {}
-                    }
+                    persistResolvedPath(db, book.sha1, matchingFile.absolutePath)
                     return@withContext matchingFile
                 }
             }

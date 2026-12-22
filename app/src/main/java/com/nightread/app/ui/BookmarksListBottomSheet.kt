@@ -373,16 +373,23 @@ class BookmarksListBottomSheet : DialogFragment() {
         val strokeSilver = Color.parseColor("#59B0BEC5")
         val dividerColor = Color.parseColor("#33B0BEC5")
         val handleColor = Color.parseColor("#73B0BEC5")
-        val insetGlass = Color.parseColor("#990E1526")
+        val cardBgColor = Color.parseColor("#F5141B2D")
+        val insetGlass = Color.parseColor("#E60E1526")
+        val strokePx = (1f * density).toInt().coerceAtLeast(1)
 
         val cardRoot = rootView.findViewById<androidx.cardview.widget.CardView>(R.id.bookmarksCardRoot)
-        cardRoot?.setCardBackgroundColor(Color.TRANSPARENT)
+        cardRoot?.setCardBackgroundColor(cardBgColor)
         cardRoot?.cardElevation = 0f
-        cardRoot?.background = androidx.core.content.ContextCompat.getDrawable(requireContext(), R.drawable.bg_dialog_glass)
+        cardRoot?.foreground = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 20f * density
+            setColor(Color.TRANSPARENT)
+            setStroke(strokePx, strokeSilver)
+        }
         if (cardRoot != null && cardRoot.findViewWithTag<View>("liquid_wave_bg") == null) {
             val waveBg = LiquidWaveBackgroundView(requireContext()).apply {
                 tag = "liquid_wave_bg"
-                alpha = 0.22f
+                alpha = 0.14f
                 layoutParams = android.widget.FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT

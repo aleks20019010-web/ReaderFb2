@@ -10,12 +10,13 @@ import com.nightread.app.R
 import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.SyncSettingsManager
 import com.nightread.app.ui.ContinueReadingWidgetProvider
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 object LauncherShortcutHelper {
 
+    private const val TAG = "LauncherShortcutHelper"
     private const val SHORTCUT_ID_CONTINUE = "continue_reading"
 
     fun refresh(context: Context) {
@@ -25,7 +26,7 @@ object LauncherShortcutHelper {
     }
 
     private fun updateDynamicShortcut(context: Context) {
-        CoroutineScope(Dispatchers.IO).launch {
+        AppScopes.io.launch {
             try {
                 val sha1 = SyncSettingsManager.getLastReadBookSha1(context)
                 if (sha1.isNullOrBlank()) {
@@ -54,8 +55,10 @@ object LauncherShortcutHelper {
                     .build()
 
                 ShortcutManagerCompat.setDynamicShortcuts(context, listOf(shortcut))
-            } catch (_: Exception) {
-                // Ignore launcher shortcut failures on unsupported ROMs
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to update dynamic shortcut", e)
             }
         }
     }

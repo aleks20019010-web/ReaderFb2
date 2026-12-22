@@ -50,7 +50,6 @@ class DatabaseProvider(private val context: Context) {
             })
             .setQueryExecutor(DatabaseExecutors.queryExecutor)
             .setTransactionExecutor(DatabaseExecutors.transactionExecutor)
-            .fallbackToDestructiveMigration()
             .build()
     }
 }

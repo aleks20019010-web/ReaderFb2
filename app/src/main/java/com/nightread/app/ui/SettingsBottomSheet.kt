@@ -905,8 +905,8 @@ class SettingsBottomSheet : DialogFragment() {
     private fun applyThemeColors(themeKey: String, rootView: View) {
         val context = requireContext()
         // Unified Modern Dark Glass + Gold palette matching Top/Bottom reader bars
-        val cardBgHex = "#D9141B2D"
-        val itemBgHex = "#B8192236"
+        val cardBgHex = "#F5141B2D"
+        val itemBgHex = "#F21C253B"
         val dividerHex = "#33B0BEC5"
         val strokeHex = "#59B0BEC5"
         val textPrimaryHex = "#F1F5F9"
@@ -914,6 +914,7 @@ class SettingsBottomSheet : DialogFragment() {
         val accentHex = "#E5C07B"
 
         val density = resources.displayMetrics.density
+        val strokePx = (1f * density).toInt().coerceAtLeast(1)
         val cardBgColor = Color.parseColor(cardBgHex)
         val itemBgColor = Color.parseColor(itemBgHex)
         val accentColor = Color.parseColor(accentHex)
@@ -922,15 +923,20 @@ class SettingsBottomSheet : DialogFragment() {
         val dividerColor = Color.parseColor(dividerHex)
         val strokeColor = Color.parseColor(strokeHex)
 
-        // 1. Root CardView frosted glass background + subtle LiquidWave shimmer
+        // 1. Root CardView dense frosted glass background + subtle LiquidWave shimmer
         val cardRoot = rootView.findViewById<androidx.cardview.widget.CardView>(R.id.settingsCardRoot)
-        cardRoot?.setCardBackgroundColor(Color.TRANSPARENT)
+        cardRoot?.setCardBackgroundColor(cardBgColor)
         cardRoot?.cardElevation = 0f
-        cardRoot?.background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.bg_dialog_glass)
+        cardRoot?.foreground = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 20f * density
+            setColor(Color.TRANSPARENT)
+            setStroke(strokePx, strokeColor)
+        }
         if (cardRoot != null && cardRoot.findViewWithTag<View>("liquid_wave_bg") == null) {
             val waveBg = LiquidWaveBackgroundView(context).apply {
                 tag = "liquid_wave_bg"
-                alpha = 0.22f
+                alpha = 0.14f
                 layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
@@ -939,19 +945,19 @@ class SettingsBottomSheet : DialogFragment() {
             cardRoot.addView(waveBg, 0)
         }
 
-        // Quick-access & category cards frosted glass morphing
+        // Quick-access & category cards dense frosted glass morphing
         listOf(
             R.id.cardQuickControls,
             R.id.cardBedtimeMode
         ).forEach { id ->
             rootView.findViewById<androidx.cardview.widget.CardView>(id)?.apply {
-                setCardBackgroundColor(Color.TRANSPARENT)
+                setCardBackgroundColor(itemBgColor)
                 cardElevation = 0f
-                background = GradientDrawable().apply {
+                getChildAt(0)?.background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 14f * density
-                    setColor(itemBgColor)
-                    setStroke((1f * density).toInt().coerceAtLeast(1), strokeColor)
+                    cornerRadius = 12f * density
+                    setColor(Color.TRANSPARENT)
+                    setStroke(strokePx, strokeColor)
                 }
             }
         }

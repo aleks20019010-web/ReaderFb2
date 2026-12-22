@@ -3525,8 +3525,19 @@ private fun ReaderImageZoomOverlay(
                 try {
                     val b64 = imageState.src.substring(comma + 1)
                     val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
-                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                } catch (_: Throwable) {
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    var sampleSize = 1
+                    val maxEdge = maxOf(bounds.outWidth, bounds.outHeight)
+                    while (maxEdge / sampleSize > 2048) {
+                        sampleSize *= 2
+                    }
+                    val decodeOpts = android.graphics.BitmapFactory.Options().apply {
+                        inSampleSize = sampleSize
+                    }
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)?.asImageBitmap()
+                } catch (e: Throwable) {
+                    android.util.Log.w("ReaderComposeScreen", "Failed decoding inline illustration", e)
                     null
                 }
             } else null
