@@ -149,6 +149,7 @@ class SelectionBottomSheet : BottomSheetDialogFragment() {
             latestResult = result
             tvDictBadge.text = "ОФЛАЙН-СЛОВАРЬ • ${DictionaryDownloader.directionLabel(result.direction)}"
             if (!result.translation.isNullOrBlank()) {
+                cardTranslation.visibility = View.VISIBLE
                 tvInstantTranslation.text = result.translation
                 if (!result.matchedLemma.isNullOrBlank() &&
                     !result.matchedLemma.equals(result.normalizedQuery, ignoreCase = true)
@@ -183,10 +184,10 @@ class SelectionBottomSheet : BottomSheetDialogFragment() {
                 }
                 btnDownloadDict.visibility = View.GONE
             } else {
+                cardTranslation.visibility = View.GONE
                 tvLemmaBadge.visibility = View.GONE
                 tvWordBreakdown.visibility = View.GONE
-                tvInstantTranslation.text = "Нет точного перевода в локальном словаре. Можно открыть онлайн-переводчик ниже или обновить базу словаря."
-                btnDownloadDict.visibility = View.VISIBLE
+                btnDownloadDict.visibility = View.GONE
             }
         }
 
@@ -223,7 +224,7 @@ class SelectionBottomSheet : BottomSheetDialogFragment() {
 
         btnSaveNote.setOnClickListener {
             val noteText = latestResult?.translation?.takeIf { it.isNotBlank() }
-                ?: "Выделено при чтении"
+                ?: selectedText
             val act = activity as? BookReaderActivity
             act?.saveNoteForBook(selectedText, noteText, selectedNoteColor)
             dismiss()

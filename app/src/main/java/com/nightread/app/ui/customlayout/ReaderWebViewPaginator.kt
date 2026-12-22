@@ -98,8 +98,8 @@ object ReaderWebViewPaginator {
                         -webkit-touch-callout: default !important;
                     }
                     ::selection {
-                        background-color: rgba(229, 192, 123, 0.38);
-                        color: inherit;
+                        background-color: rgba(229, 192, 123, 0.85);
+                        color: #12141A !important;
                     }
                     mark.nr-tts-active {
                         background-color: $ttsHighlightBg;

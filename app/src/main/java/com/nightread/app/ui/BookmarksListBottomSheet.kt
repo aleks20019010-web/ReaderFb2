@@ -46,6 +46,8 @@ class BookmarksListBottomSheet : DialogFragment() {
     private lateinit var tabBookmarks: TextView
     private lateinit var tabNotes: TextView
     private lateinit var etSearchBookmarks: android.widget.EditText
+    private lateinit var scrollColorFilters: android.widget.HorizontalScrollView
+    private lateinit var containerColorFilters: LinearLayout
 
     private lateinit var bookmarkAdapter: BookBookmarkAdapter
     private lateinit var noteAdapter: BookNoteAdapter
@@ -53,6 +55,7 @@ class BookmarksListBottomSheet : DialogFragment() {
     private var allBookmarks: List<BookmarkEntity> = emptyList()
     private var allNotes: List<NoteEntity> = emptyList()
     private var selectedTab: Int = TAB_BOOKMARKS
+    private var selectedColorFilter: Int? = null
     private var bookSha1: String = ""
     private var activeTheme: String = "dark"
 
@@ -106,6 +109,8 @@ class BookmarksListBottomSheet : DialogFragment() {
         tabBookmarks = view.findViewById(R.id.tabBookmarks)
         tabNotes = view.findViewById(R.id.tabNotes)
         etSearchBookmarks = view.findViewById(R.id.etSearchBookmarks)
+        scrollColorFilters = view.findViewById(R.id.scrollColorFilters)
+        containerColorFilters = view.findViewById(R.id.containerColorFilters)
 
         btnClose.setOnClickListener { dismiss() }
 
@@ -247,12 +252,65 @@ class BookmarksListBottomSheet : DialogFragment() {
             tabNotes.background = null
             tabNotes.setTextColor(unselectedTextColor)
             etSearchBookmarks.hint = "Поиск по закладкам"
+            scrollColorFilters.visibility = View.GONE
         } else {
             tabNotes.background = selectedBg
             tabNotes.setTextColor(selectedTextColor)
             tabBookmarks.background = null
             tabBookmarks.setTextColor(unselectedTextColor)
             etSearchBookmarks.hint = "Поиск по заметкам"
+            scrollColorFilters.visibility = View.VISIBLE
+            setupColorFilters()
+        }
+    }
+
+    private fun setupColorFilters() {
+        containerColorFilters.removeAllViews()
+        val context = requireContext()
+        val density = resources.displayMetrics.density
+
+        val allChip = TextView(context).apply {
+            text = "Все цвета"
+            textSize = 12f
+            setPadding((12 * density).toInt(), (6 * density).toInt(), (12 * density).toInt(), (6 * density).toInt())
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 14f * density
+                setColor(if (selectedColorFilter == null) Color.parseColor("#E5C07B") else Color.parseColor("#202A42"))
+            }
+            setTextColor(if (selectedColorFilter == null) Color.parseColor("#12141A") else Color.parseColor("#F1F5F9"))
+            setOnClickListener {
+                selectedColorFilter = null
+                setupColorFilters()
+                refreshVisibleList()
+            }
+        }
+        containerColorFilters.addView(allChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = (8 * density).toInt()
+        })
+
+        com.nightread.app.data.NoteColorHelper.PALETTE.forEach { tag ->
+            val isSelected = selectedColorFilter == tag.colorInt
+            val tagChip = TextView(context).apply {
+                text = tag.label
+                textSize = 12f
+                setPadding((12 * density).toInt(), (6 * density).toInt(), (12 * density).toInt(), (6 * density).toInt())
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 14f * density
+                    setColor(if (isSelected) tag.colorInt else Color.parseColor("#202A42"))
+                    setStroke((1f * density).toInt(), tag.colorInt)
+                }
+                setTextColor(if (isSelected) Color.parseColor("#12141A") else Color.parseColor("#F1F5F9"))
+                setOnClickListener {
+                    selectedColorFilter = tag.colorInt
+                    setupColorFilters()
+                    refreshVisibleList()
+                }
+            }
+            containerColorFilters.addView(tagChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = (8 * density).toInt()
+            })
         }
     }
 
@@ -277,17 +335,19 @@ class BookmarksListBottomSheet : DialogFragment() {
             }
         } else {
             rvBookmarks.visibility = View.GONE
-            val filtered = allNotes.filter {
-                query.isEmpty() ||
-                    it.selectedText.lowercase().contains(query) ||
-                    it.noteText.lowercase().contains(query)
+            val filtered = allNotes.filter { note ->
+                val matchesColor = (selectedColorFilter == null || note.color == selectedColorFilter)
+                val matchesQuery = query.isEmpty() ||
+                    note.selectedText.lowercase().contains(query) ||
+                    note.noteText.lowercase().contains(query)
+                matchesColor && matchesQuery
             }
             noteAdapter.submitList(filtered)
             if (filtered.isEmpty()) {
                 rvNotesSheet.visibility = View.GONE
                 layoutEmptyState.visibility = View.VISIBLE
                 tvEmptyTitle.text = "Заметок нет"
-                tvEmptyMessage.text = "Выделите слово или фразу во время чтения, чтобы сохранить перевод или заметку."
+                tvEmptyMessage.text = "Выделите текст во время чтения, чтобы сохранить цитату или заметку."
             } else {
                 rvNotesSheet.visibility = View.VISIBLE
                 layoutEmptyState.visibility = View.GONE

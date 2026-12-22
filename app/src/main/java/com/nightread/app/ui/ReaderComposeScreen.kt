@@ -3,6 +3,7 @@ package com.nightread.app.ui
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import com.nightread.app.R
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -2115,6 +2116,23 @@ fun ReaderComposeScreen(
                                         imageVector = if (isDistractionFreeMode) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
                                         contentDescription = "Полноэкранный режим",
                                         tint = if (isDistractionFreeMode) accentGold else panelTextColor.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        val themes = listOf("light", "sepia", "dark", "amoled")
+                                        val currentIdx = themes.indexOf(readingThemeStr).coerceAtLeast(0)
+                                        val nextTheme = themes[(currentIdx + 1) % themes.size]
+                                        SettingsManager.setReadingTheme(context, nextTheme)
+                                    },
+                                    modifier = Modifier.size(31.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_theme),
+                                        contentDescription = "Быстрое переключение темы",
+                                        tint = accentGold,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
