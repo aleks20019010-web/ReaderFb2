@@ -238,7 +238,7 @@
                         android:layout_height="wrap_content"
                         app:strokeWidth="1dp"
                         app:strokeColor="@color/glass_stroke"
-                        app:cardBackgroundColor="@color/bg_card"
+                        app:cardBackgroundColor="@color/glass_bg_90"
                         android:layout_marginBottom="24dp">
 
                         <LinearLayout
@@ -417,7 +417,7 @@
                         android:layout_height="wrap_content"
                         app:strokeWidth="1dp"
                         app:strokeColor="@color/glass_stroke"
-                        app:cardBackgroundColor="@color/bg_card"
+                        app:cardBackgroundColor="@color/glass_bg_90"
                         android:layout_marginBottom="24dp">
 
                         <LinearLayout
@@ -485,7 +485,7 @@
                         android:layout_height="wrap_content"
                         app:strokeWidth="1dp"
                         app:strokeColor="@color/glass_stroke"
-                        app:cardBackgroundColor="@color/bg_card"
+                        app:cardBackgroundColor="@color/glass_bg_90"
                         android:layout_marginBottom="24dp">
 
                         <LinearLayout

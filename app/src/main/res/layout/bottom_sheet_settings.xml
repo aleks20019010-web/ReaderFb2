@@ -291,6 +291,15 @@
                         android:background="@drawable/bg_glass_spinner"
                         android:backgroundTint="@null"
                         android:popupBackground="@drawable/bg_glass_dropdown_popup" />
+
+                    <TextView
+                        android:id="@+id/tvThemeDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Цветовая схема страницы и панелей"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- Auto-Brightness Switch -->
@@ -411,6 +420,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="32dp"
                         android:max="90" />
+
+                    <TextView
+                        android:id="@+id/tvExtraDimIntensityDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Степень приглушения экрана поверх яркости"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <View
@@ -492,6 +509,15 @@
                         android:background="@drawable/bg_glass_spinner"
                         android:backgroundTint="@null"
                         android:popupBackground="@drawable/bg_glass_dropdown_popup" />
+
+                    <TextView
+                        android:id="@+id/tvFontDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Семейство и гарнитура основного текста"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- Font Size -->
@@ -528,6 +554,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="32dp"
                         android:max="14" />
+
+                    <TextView
+                        android:id="@+id/tvFontSizeDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Крупность букв на странице"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- Font Weight -->
@@ -564,6 +598,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="32dp"
                         android:max="80" />
+
+                    <TextView
+                        android:id="@+id/tvFontWeightDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Толщина начертания букв"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- Text Alignment Selection -->
@@ -589,6 +631,15 @@
                         android:background="@drawable/bg_glass_spinner"
                         android:backgroundTint="@null"
                         android:popupBackground="@drawable/bg_glass_dropdown_popup" />
+
+                    <TextView
+                        android:id="@+id/tvAlignmentDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Выравнивание строк по ширине или краю"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- Page Animation Selection -->
@@ -614,6 +665,15 @@
                         android:background="@drawable/bg_glass_spinner"
                         android:backgroundTint="@null"
                         android:popupBackground="@drawable/bg_glass_dropdown_popup" />
+
+                    <TextView
+                        android:id="@+id/tvAnimationDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Эффект перехода при листании страниц"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <View
@@ -656,6 +716,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="32dp"
                         android:max="10" />
+
+                    <TextView
+                        android:id="@+id/tvLineSpacingDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Расстояние между строками текста"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- Side Margins -->
@@ -692,6 +760,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="32dp"
                         android:max="36" />
+
+                    <TextView
+                        android:id="@+id/tvSideMarginsDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Отступы текста слева и справа"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- Paragraph Indent -->
@@ -728,6 +804,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="32dp"
                         android:max="32" />
+
+                    <TextView
+                        android:id="@+id/tvParagraphIndentDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Отступ первой строки каждого абзаца"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- Letter Spacing -->
@@ -764,6 +848,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="32dp"
                         android:max="30" />
+
+                    <TextView
+                        android:id="@+id/tvLetterSpacingDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Расстояние между соседними буквами"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- Word Spacing -->
@@ -800,6 +892,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="32dp"
                         android:max="35" />
+
+                    <TextView
+                        android:id="@+id/tvWordSpacingDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Ширина пробелов между словами"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- Hyphenation Switch -->
@@ -808,17 +908,32 @@
                     android:layout_height="wrap_content"
                     android:paddingVertical="6dp">
 
-                    <TextView
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_alignParentStart="true"
                         android:layout_centerVertical="true"
                         android:layout_marginEnd="10dp"
                         android:layout_toStartOf="@+id/switchHyphenation"
-                        android:text="Автоматические переносы"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Автоматические переносы"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHyphenationDesc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Переносить длинные слова по слогам"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/switchHyphenation"
@@ -857,8 +972,10 @@
                             android:textStyle="bold" />
 
                         <TextView
+                            android:id="@+id/tvStatusBarQuickDesc"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
                             android:text="Часы, батарея, страница и прогресс"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
@@ -938,17 +1055,32 @@
                     android:layout_height="wrap_content"
                     android:paddingVertical="6dp">
 
-                    <TextView
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_alignParentStart="true"
                         android:layout_centerVertical="true"
                         android:layout_marginEnd="10dp"
                         android:layout_toStartOf="@+id/switchFootnotePopup"
-                        android:text="Всплывающие сноски"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Всплывающие сноски"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvFootnotePopupDesc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Открывать примечания поверх страницы"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/switchFootnotePopup"
@@ -964,17 +1096,32 @@
                     android:layout_height="wrap_content"
                     android:paddingVertical="6dp">
 
-                    <TextView
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_alignParentStart="true"
                         android:layout_centerVertical="true"
                         android:layout_marginEnd="10dp"
                         android:layout_toStartOf="@+id/switchImageZoom"
-                        android:text="Зум иллюстраций по нажатию"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Зум иллюстраций по нажатию"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvImageZoomDesc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Открывать картинки на весь экран с зумом"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/switchImageZoom"
@@ -1023,17 +1170,32 @@
                     android:layout_height="wrap_content"
                     android:paddingVertical="6dp">
 
-                    <TextView
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_alignParentStart="true"
                         android:layout_centerVertical="true"
                         android:layout_marginEnd="10dp"
                         android:layout_toStartOf="@+id/switchAutoScroll"
-                        android:text="Плавное автолистание"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Плавное автолистание"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvAutoScrollDesc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Автоматически прокручивать страницу вниз"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/switchAutoScroll"
@@ -1079,6 +1241,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="32dp"
                         android:max="85" />
+
+                    <TextView
+                        android:id="@+id/tvAutoScrollSpeedDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Время показа одной страницы"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <View
@@ -1109,6 +1279,15 @@
                         android:background="@drawable/bg_glass_spinner"
                         android:backgroundTint="@null"
                         android:popupBackground="@drawable/bg_glass_dropdown_popup" />
+
+                    <TextView
+                        android:id="@+id/tvTtsVoiceDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="Диктор и язык для чтения вслух"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -1146,6 +1325,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="32dp"
                         android:max="25" />
+
+                    <TextView
+                        android:id="@+id/tvTtsSpeedDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Темп произношения текста"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -1183,6 +1370,14 @@
                         android:layout_width="match_parent"
                         android:layout_height="32dp"
                         android:max="14" />
+
+                    <TextView
+                        android:id="@+id/tvTtsPitchDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Выше или ниже звучание голоса"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- TTS Highlight Switch & Color Swatches -->
@@ -1232,14 +1427,29 @@
                     android:orientation="horizontal"
                     android:paddingVertical="4dp">
 
-                    <TextView
-                        android:id="@+id/tvTtsHighlightColorLabel"
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Цвет подсветки"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="13sp" />
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/tvTtsHighlightColorLabel"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Цвет подсветки"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/tvTtsHighlightColorDesc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Оттенок выделения абзаца"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
                     <FrameLayout
                         android:id="@+id/btnTtsColorGold"
@@ -1417,17 +1627,32 @@
                     android:layout_height="wrap_content"
                     android:paddingVertical="6dp">
 
-                    <TextView
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_alignParentStart="true"
                         android:layout_centerVertical="true"
                         android:layout_marginEnd="10dp"
                         android:layout_toStartOf="@+id/switchSleepTimer"
-                        android:text="Таймер сна"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Таймер сна"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvSleepTimerDesc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Автоостановка озвучки и автолистания"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/switchSleepTimer"
@@ -1474,6 +1699,14 @@
                         android:layout_height="32dp"
                         android:max="120"
                         android:min="5" />
+
+                    <TextView
+                        android:id="@+id/tvSleepTimerDurationDesc"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Через сколько минут сработает таймер"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <!-- Shake to Extend -->
@@ -1500,8 +1733,10 @@
                             android:textStyle="bold" />
 
                         <TextView
+                            android:id="@+id/tvShakeToExtendDesc"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
                             android:text="Плюс 10 минут при встряхивании телефона"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp" />
@@ -1521,17 +1756,32 @@
                     android:layout_height="wrap_content"
                     android:paddingVertical="6dp">
 
-                    <TextView
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_alignParentStart="true"
                         android:layout_centerVertical="true"
                         android:layout_marginEnd="10dp"
                         android:layout_toStartOf="@+id/switchHapticFeedback"
-                        android:text="Тактильный отклик (вибрация)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Тактильный отклик (вибрация)"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvHapticFeedbackDesc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Лёгкая вибрация при листании и нажатиях"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/switchHapticFeedback"
@@ -1546,17 +1796,32 @@
                     android:layout_height="wrap_content"
                     android:paddingVertical="6dp">
 
-                    <TextView
+                    <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_alignParentStart="true"
                         android:layout_centerVertical="true"
                         android:layout_marginEnd="10dp"
                         android:layout_toStartOf="@+id/switchSilentMode"
-                        android:text="Тихий режим"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Тихий режим"
+                            android:textColor="@color/text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvSilentModeDesc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Без звуков нажатий и с активным экраном"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
 
                     <androidx.appcompat.widget.SwitchCompat
                         android:id="@+id/switchSilentMode"

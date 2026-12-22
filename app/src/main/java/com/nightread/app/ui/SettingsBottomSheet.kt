@@ -905,24 +905,28 @@ class SettingsBottomSheet : DialogFragment() {
     private fun applyThemeColors(themeKey: String, rootView: View) {
         val context = requireContext()
         // Unified Modern Dark Glass + Gold palette matching Top/Bottom reader bars
-        val cardBgHex = "#12141A"
-        val itemBgHex = "#1C2029"
-        val dividerHex = "#282D38"
-        val textPrimaryHex = "#F4F5F7"
-        val textSecondaryHex = "#9BA1AE"
+        val cardBgHex = "#D9141B2D"
+        val itemBgHex = "#B8192236"
+        val dividerHex = "#33B0BEC5"
+        val strokeHex = "#59B0BEC5"
+        val textPrimaryHex = "#F1F5F9"
+        val textSecondaryHex = "#94A3B8"
         val accentHex = "#E5C07B"
 
+        val density = resources.displayMetrics.density
         val cardBgColor = Color.parseColor(cardBgHex)
         val itemBgColor = Color.parseColor(itemBgHex)
         val accentColor = Color.parseColor(accentHex)
         val textPrimaryColor = Color.parseColor(textPrimaryHex)
         val textSecondaryColor = Color.parseColor(textSecondaryHex)
         val dividerColor = Color.parseColor(dividerHex)
+        val strokeColor = Color.parseColor(strokeHex)
 
-
-        // 1. Root CardView background color morphing + subtle LiquidWave shimmer
+        // 1. Root CardView frosted glass background + subtle LiquidWave shimmer
         val cardRoot = rootView.findViewById<androidx.cardview.widget.CardView>(R.id.settingsCardRoot)
-        cardRoot?.setCardBackgroundColor(cardBgColor)
+        cardRoot?.setCardBackgroundColor(Color.TRANSPARENT)
+        cardRoot?.cardElevation = 0f
+        cardRoot?.background = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.bg_dialog_glass)
         if (cardRoot != null && cardRoot.findViewWithTag<View>("liquid_wave_bg") == null) {
             val waveBg = LiquidWaveBackgroundView(context).apply {
                 tag = "liquid_wave_bg"
@@ -935,19 +939,28 @@ class SettingsBottomSheet : DialogFragment() {
             cardRoot.addView(waveBg, 0)
         }
 
-        // Quick-access & category cards background morphing
+        // Quick-access & category cards frosted glass morphing
         listOf(
             R.id.cardQuickControls,
             R.id.cardBedtimeMode
         ).forEach { id ->
-            rootView.findViewById<androidx.cardview.widget.CardView>(id)?.setCardBackgroundColor(itemBgColor)
+            rootView.findViewById<androidx.cardview.widget.CardView>(id)?.apply {
+                setCardBackgroundColor(Color.TRANSPARENT)
+                cardElevation = 0f
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 14f * density
+                    setColor(itemBgColor)
+                    setStroke((1f * density).toInt().coerceAtLeast(1), strokeColor)
+                }
+            }
         }
         val quickBtnBg: () -> GradientDrawable = {
             GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 8f * resources.displayMetrics.density
+                cornerRadius = 8f * density
                 setColor(cardBgColor)
-                setStroke((1f * resources.displayMetrics.density).toInt().coerceAtLeast(1), dividerColor)
+                setStroke((1f * density).toInt().coerceAtLeast(1), strokeColor)
             }
         }
         rootView.findViewById<TextView>(R.id.btnQuickFontMinus)?.apply {
@@ -986,24 +999,51 @@ class SettingsBottomSheet : DialogFragment() {
         // 3. Secondary Labels and Descriptions
         listOf(
             R.id.tvFontLabel,
+            R.id.tvFontDesc,
             R.id.tvFontSizeLabel,
+            R.id.tvFontSizeDesc,
             R.id.tvFontWeightLabel,
+            R.id.tvFontWeightDesc,
             R.id.tvThemeLabel,
+            R.id.tvThemeDesc,
             R.id.tvAnimationLabel,
+            R.id.tvAnimationDesc,
             R.id.tvAlignmentLabel,
+            R.id.tvAlignmentDesc,
             R.id.tvAutoBrightnessDesc,
             R.id.tvExtraDimDesc,
             R.id.tvExtraDimIntensityLabel,
+            R.id.tvExtraDimIntensityDesc,
             R.id.tvLineSpacingLabel,
+            R.id.tvLineSpacingDesc,
             R.id.tvSideMarginsLabel,
+            R.id.tvSideMarginsDesc,
             R.id.tvParagraphIndentLabel,
+            R.id.tvParagraphIndentDesc,
             R.id.tvLetterSpacingLabel,
+            R.id.tvLetterSpacingDesc,
             R.id.tvWordSpacingLabel,
+            R.id.tvWordSpacingDesc,
+            R.id.tvHyphenationDesc,
+            R.id.tvStatusBarQuickDesc,
+            R.id.tvFootnotePopupDesc,
+            R.id.tvImageZoomDesc,
+            R.id.tvAutoScrollDesc,
+            R.id.tvAutoScrollSpeedDesc,
+            R.id.tvTtsVoiceDesc,
+            R.id.tvTtsSpeedDesc,
+            R.id.tvTtsPitchDesc,
             R.id.tvBedtimeDesc,
             R.id.tvTtsHighlightDesc,
             R.id.tvTtsHighlightColorLabel,
+            R.id.tvTtsHighlightColorDesc,
             R.id.tvTtsFadeOutDesc,
             R.id.tvTtsStopChapterEndDesc,
+            R.id.tvSleepTimerDesc,
+            R.id.tvSleepTimerDurationDesc,
+            R.id.tvShakeToExtendDesc,
+            R.id.tvHapticFeedbackDesc,
+            R.id.tvSilentModeDesc,
             R.id.tvTapZoneDesc
         ).forEach { id ->
             rootView.findViewById<TextView>(id)?.setTextColor(textSecondaryColor)
@@ -1129,7 +1169,6 @@ class SettingsBottomSheet : DialogFragment() {
 
         // 9c. TTS Highlight Color Swatches
         val activeTtsColor = SettingsManager.getTtsHighlightColor(context)
-        val density = resources.displayMetrics.density
         val swatchStrokePx = (1.2f * density).toInt().coerceAtLeast(1)
         listOf(
             Triple("gold", R.id.ringTtsColorGold to R.id.dotTtsColorGold, "#E5C07B"),

@@ -12,7 +12,7 @@
         android:id="@+id/widget_cover"
         android:layout_width="48dp"
         android:layout_height="68dp"
-        android:background="#1C2029"
+        android:background="#141B2D"
         android:contentDescription="@string/widget_continue_reading_label"
         android:scaleType="centerCrop"
         android:src="@drawable/ic_nav_reading" />

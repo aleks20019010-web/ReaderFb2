@@ -671,6 +671,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 bookDao.deleteAllScannedFiles()
+                database.bookCacheDao().deleteAll()
                 database.deletedBookDao().deleteAllDeletedBooks()
                 ScannerPreferences(getApplication<Application>().applicationContext).clearDuplicateSkippedCache()
             } catch (e: Exception) {
@@ -684,6 +685,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 bookDao.deleteAllBooks()
                 bookDao.deleteAllScannedFiles()
+                database.bookCacheDao().deleteAll()
                 database.deletedBookDao().deleteAllDeletedBooks()
                 ScannerPreferences(getApplication<Application>().applicationContext).clearDuplicateSkippedCache()
             } catch (e: Exception) {

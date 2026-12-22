@@ -403,7 +403,7 @@ class BookDetailActivity : BaseActivity() {
             ivFavorite.setColorFilter(Color.parseColor("#FF5C5C"))
         } else {
             ivFavorite.setImageResource(android.R.drawable.btn_star_big_off)
-            ivFavorite.setColorFilter(Color.parseColor("#8E8E93"))
+            ivFavorite.setColorFilter(Color.parseColor("#94A3B8"))
         }
     }
 
@@ -413,7 +413,7 @@ class BookDetailActivity : BaseActivity() {
             ivWantToRead.setColorFilter(Color.parseColor("#FF5C5C"))
         } else {
             ivWantToRead.setImageResource(R.drawable.ic_pin)
-            ivWantToRead.setColorFilter(Color.parseColor("#8E8E93"))
+            ivWantToRead.setColorFilter(Color.parseColor("#94A3B8"))
         }
     }
 
@@ -758,8 +758,8 @@ class BookDetailActivity : BaseActivity() {
 
     private fun renderFilesList(copies: List<BookEntity>) {
         llFilesContainer.removeAllViews()
-        val textPrimaryColor = Color.WHITE
-        val textSecondaryColor = Color.parseColor("#B8A0C8")
+        val textPrimaryColor = Color.parseColor("#F1F5F9")
+        val textSecondaryColor = Color.parseColor("#94A3B8")
 
         val outValue = TypedValue()
         theme.resolveAttribute(android.R.attr.selectableItemBackground, outValue, true)
@@ -1397,8 +1397,8 @@ class BookDetailActivity : BaseActivity() {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dpToPx(10).toFloat()
-                setColor(Color.parseColor("#221E2B"))
-                setStroke(dpToPx(1), Color.parseColor("#38E5C07B"))
+                setColor(Color.parseColor("#CC141B2D"))
+                setStroke(dpToPx(1), Color.parseColor("#55E5C07B"))
             }
             clipToOutline = true
         }

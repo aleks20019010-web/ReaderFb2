@@ -66,11 +66,11 @@ class StarryNightDrawable : Drawable() {
             // 5. Добавить логирование ошибок с тегом "StarryNight".
             Log.e(TAG, "Error drawing background: ${e.message}", e)
             
-            // 6. В случае любой ошибки — рисовать простой тёмный фон (#1A0D2A).
+            // 6. В случае любой ошибки — рисовать простой тёмный фон (#0F1523).
             // 4. Добавить fallback (чёрный или тёмный фон), если рисование не удалось.
             try {
                 // Draw a solid dark color if something goes wrong
-                canvas.drawColor(Color.parseColor("#1A0D2A"))
+                canvas.drawColor(Color.parseColor("#0F1523"))
             } catch (fallbackEx: Exception) {
                 canvas.drawColor(Color.BLACK)
             }

@@ -141,7 +141,9 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_alignParentEnd="true"
-                    android:layout_centerVertical="true" />
+                    android:layout_centerVertical="true"
+                    app:trackTint="@color/switch_track_tint"
+                    app:thumbTint="@color/switch_thumb_tint" />
             </RelativeLayout>
 
             <!-- Sync Period Selector (Spinner) -->
@@ -292,7 +294,9 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_alignParentEnd="true"
-                    android:layout_centerVertical="true" />
+                    android:layout_centerVertical="true"
+                    app:trackTint="@color/switch_track_tint"
+                    app:thumbTint="@color/switch_thumb_tint" />
             </RelativeLayout>
 
             <!-- KaraDAV Sync Period Selector -->
@@ -413,6 +417,15 @@
                 app:cornerRadius="12dp"
                 app:iconTint="@color/text_primary" />
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:paddingHorizontal="4dp"
+                android:text="Проверить папки устройства и добавить новые книги"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp" />
+
             <!-- Manual Import -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnManualImport"
@@ -432,6 +445,15 @@
                 app:cornerRadius="12dp"
                 app:iconTint="@color/text_primary" />
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:paddingHorizontal="4dp"
+                android:text="Выбрать отдельные файлы книг вручную из проводника"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp" />
+
             <!-- Find & Delete Duplicates -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnDeleteDuplicates"
@@ -450,6 +472,15 @@
                 app:icon="@android:drawable/ic_menu_search"
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:paddingHorizontal="4dp"
+                android:text="Найти одинаковые копии книг и освободить место"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp" />
 
             <!-- ================= ОЧИСТКА И ВОССТАНОВЛЕНИЕ ================= -->
             <TextView
@@ -482,13 +513,22 @@
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:paddingHorizontal="4dp"
+                android:text="Сохранить прогресс, полки, закладки и заметки в файл"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp" />
+
             <!-- Import Backup -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnImportBackup"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="12dp"
                 android:textColor="@color/text_primary"
                 android:textSize="15sp"
                 android:textStyle="bold"
@@ -501,13 +541,22 @@
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
 
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:paddingHorizontal="4dp"
+                android:text="Загрузить ранее сохранённый JSON-файл резервной копии"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp" />
+
             <!-- Reset Cache -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnResetCache"
                 style="@style/Widget.Material3.Button.OutlinedButton"
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="12dp"
                 android:textColor="@color/text_primary"
                 android:textSize="15sp"
                 android:textStyle="bold"
@@ -519,6 +568,15 @@
                 app:icon="@android:drawable/stat_notify_sync"
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:paddingHorizontal="4dp"
+                android:text="Сбросить историю сканирования без удаления книг и прогресса"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp" />
 
             <!-- Clear Library -->
             <com.google.android.material.button.MaterialButton
@@ -532,12 +590,21 @@
                 android:textStyle="bold"
                 android:text="@string/settings_clear_library"
                 app:backgroundTint="@color/glass_bg_90"
-                app:strokeColor="@color/accent"
+                app:strokeColor="@color/status_error"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="12dp"
                 app:icon="@android:drawable/ic_menu_delete"
                 app:iconGravity="textStart"
-                app:iconTint="@color/text_primary" />
+                app:iconTint="@color/status_error" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:paddingHorizontal="4dp"
+                android:text="Удалить все книги из списка приложения (файлы на телефоне останутся)"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp" />
 
             <!-- Bug Report / Feedback -->
             <com.google.android.material.button.MaterialButton
@@ -557,6 +624,15 @@
                 app:icon="@android:drawable/ic_dialog_email"
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:paddingHorizontal="4dp"
+                android:text="Отправить разработчику описание проблемы или предложение"
+                android:textColor="@color/text_secondary"
+                android:textSize="11.5sp" />
 
             <!-- Info -->
             <TextView

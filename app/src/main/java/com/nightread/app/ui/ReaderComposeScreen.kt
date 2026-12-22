@@ -1844,7 +1844,7 @@ fun ReaderComposeScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(22.dp),
-                            color = Color(0xFF12141A).copy(alpha = 0.97f),
+                            color = Color(0xFF141B2D).copy(alpha = 0.94f),
                             border = BorderStroke(1.dp, Color(0xFFE5C07B).copy(alpha = 0.45f)),
                             shadowElevation = 16.dp,
                             modifier = Modifier
@@ -1913,7 +1913,7 @@ fun ReaderComposeScreen(
                                         }
                                     }
                                 }
-                                HorizontalDivider(color = Color(0xFF282D38))
+                                HorizontalDivider(color = Color(0x33B0BEC5))
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1933,8 +1933,8 @@ fun ReaderComposeScreen(
                 }
             }
 
-            val glassBgColor = Color(0xFF12141A).copy(alpha = 0.96f)
-            val glassBorder = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.12f))
+            val glassBgColor = Color(0xFF141B2D).copy(alpha = 0.90f)
+            val glassBorder = BorderStroke(0.9.dp, Color(0x47B0BEC5))
             val panelTextColor = Color(0xFFF4F5F7)
             val accentGold = Color(0xFFE5C07B)
 
@@ -3172,7 +3172,7 @@ fun ReaderComposeScreen(
             ModalBottomSheet(
                 onDismissRequest = { showTocSheet = false },
                 sheetState = sheetState,
-                containerColor = Color(0xFF12141A),
+                containerColor = Color(0xF0141B2D),
                 contentColor = Color(0xFFF4F5F7),
                 tonalElevation = 8.dp,
                 dragHandle = { BottomSheetDefaults.DragHandle(color = Color(0xFFE5C07B).copy(alpha = 0.5f)) }
@@ -3219,7 +3219,7 @@ fun ReaderComposeScreen(
                                 },
                                 colors = ListItemDefaults.colors(containerColor = Color.Transparent)
                             )
-                            HorizontalDivider(color = Color(0xFF282D38))
+                            HorizontalDivider(color = Color(0x33B0BEC5))
                         }
                     }
                 }
@@ -3294,7 +3294,7 @@ fun ReaderComposeScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = Color(0xFF12141A).copy(alpha = 0.98f),
+                    color = Color(0xFF141B2D).copy(alpha = 0.94f),
                     border = BorderStroke(1.dp, accentGold.copy(alpha = 0.45f)),
                     shadowElevation = 20.dp,
                     modifier = Modifier
@@ -3614,7 +3614,7 @@ private fun ReaderImageZoomOverlay(
                         offset = Offset.Zero
                     },
                     shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFF12141A).copy(alpha = 0.88f),
+                    color = Color(0xFF141B2D).copy(alpha = 0.86f),
                     border = BorderStroke(1.dp, Color(0xFFE5C07B).copy(alpha = 0.55f))
                 ) {
                     Text(
@@ -3632,7 +3632,7 @@ private fun ReaderImageZoomOverlay(
             Surface(
                 onClick = onDismiss,
                 shape = CircleShape,
-                color = Color(0xFF12141A).copy(alpha = 0.88f),
+                color = Color(0xFF141B2D).copy(alpha = 0.86f),
                 border = BorderStroke(1.dp, Color(0xFFE5C07B).copy(alpha = 0.45f)),
                 modifier = Modifier.size(40.dp)
             ) {
@@ -3651,8 +3651,8 @@ private fun ReaderImageZoomOverlay(
         val bottomText = imageState.alt.ifBlank { "Двойное касание или сведение пальцев для масштаба" }
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color(0xFF12141A).copy(alpha = 0.82f),
-            border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.14f)),
+            color = Color(0xFF141B2D).copy(alpha = 0.84f),
+            border = BorderStroke(0.8.dp, Color(0x47B0BEC5)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()

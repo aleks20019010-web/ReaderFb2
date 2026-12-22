@@ -5,7 +5,7 @@
     <color name="bg_gradient_start">#0F1523</color>
     <color name="bg_gradient_end">#080B12</color>
     
-    <color name="bg_card">#A6192236</color>
+    <color name="bg_card">#C4192236</color>
     <color name="glass_card_stroke">#73B0BEC5</color>
     
     <color name="text_primary">#F1F5F9</color>
@@ -33,9 +33,9 @@
     <color name="divider">#334155</color>
 
     <!-- Glass Panel Colors -->
-    <color name="bg_panel">#A6192236</color>
-    <color name="glass_bg_30">#4D192236</color>
-    <color name="glass_bg_60">#A6192236</color>
+    <color name="bg_panel">#C4192236</color>
+    <color name="glass_bg_30">#66192236</color>
+    <color name="glass_bg_60">#B8192236</color>
     <color name="glass_bg_90">#E6192236</color>
     <color name="glass_stroke">#73B0BEC5</color>
 
@@ -62,7 +62,7 @@
     <color name="teal_700">#94A3B8</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
-    <color name="status_error">#EF4444</color>
+    <color name="status_error">#D94A4A</color>
     <color name="color_bookmark_blue">#3498DB</color>
     <color name="color_bookmark_yellow">#F1C40F</color>
     <color name="color_bookmark_red">#E74C3C</color>

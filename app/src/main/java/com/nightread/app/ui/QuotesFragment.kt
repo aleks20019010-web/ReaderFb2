@@ -236,11 +236,11 @@ class QuotesFragment : Fragment() {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 18f * density
                 if (isSelected) {
-                    setColor(Color.parseColor("#2EE5C07B"))
+                    setColor(Color.parseColor("#33E5C07B"))
                     setStroke((1.2f * density).toInt().coerceAtLeast(1), gold)
                 } else {
-                    setColor(Color.parseColor("#1C2029"))
-                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#282D38"))
+                    setColor(Color.parseColor("#BF192236"))
+                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#59B0BEC5"))
                 }
             }
             isClickable = true

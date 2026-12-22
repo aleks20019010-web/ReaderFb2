@@ -413,7 +413,7 @@ class MainActivity : BaseActivity() {
 
         if (!isSplashActive && hasStoragePermission()) {
             val now = System.currentTimeMillis()
-            if (now - lastResumeDiscoveryMs >= 15_000L) {
+            if (now - lastResumeDiscoveryMs >= 5 * 60 * 1000L) {
                 lastResumeDiscoveryMs = now
                 val bookViewModel = androidx.lifecycle.ViewModelProvider(this).get(com.nightread.app.ui.BookViewModel::class.java)
                 bookViewModel.startIncrementalBookScan(silent = true)

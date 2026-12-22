@@ -24,7 +24,7 @@ class ScannerPreferences(private val context: Context) {
         private const val KEY_NON_BOOK_ZIPS = "non_book_zip_cache"
         private const val KEY_DUPLICATE_SKIPPED_FILES = "duplicate_skipped_files_cache"
         private const val MAX_NON_BOOK_ZIP_CACHE = 2000
-        private const val MAX_DUPLICATE_SKIPPED_CACHE = 3000
+        private const val MAX_DUPLICATE_SKIPPED_CACHE = 20000
     }
     
     fun saveLastScanTime(time: Long) {

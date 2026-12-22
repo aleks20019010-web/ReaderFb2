@@ -56,9 +56,9 @@ class SelectionBottomSheet : BottomSheetDialogFragment() {
         val (bgHex, textHex, secondaryHex, cardHex, accentHex) = when (theme) {
             "light", "beige" -> listOf("#FFFBF0", "#1A1A1A", "#5A5A5A", "#F2ECE0", "#C62828")
             "sepia", "sepia_contrast" -> listOf("#F4ECD8", "#4E342E", "#795548", "#EAE0C8", "#B71C1C")
-            "dark", "contrast" -> listOf("#141720", "#EAECEF", "#9AA4B2", "#1E2433", "#E5C07B")
-            "amoled" -> listOf("#000000", "#FFFFFF", "#A0A8B8", "#12151C", "#B388FF")
-            else -> listOf("#141720", "#EAECEF", "#9AA4B2", "#1E2433", "#E5C07B")
+            "dark", "contrast" -> listOf("#EC141B2D", "#F1F5F9", "#94A3B8", "#BF192236", "#E5C07B")
+            "amoled" -> listOf("#F2000000", "#FFFFFF", "#94A3B8", "#CC10141E", "#E5C07B")
+            else -> listOf("#EC141B2D", "#F1F5F9", "#94A3B8", "#BF192236", "#E5C07B")
         }
 
         val bgColor = Color.parseColor(bgHex)
@@ -66,15 +66,34 @@ class SelectionBottomSheet : BottomSheetDialogFragment() {
         val secondaryColor = Color.parseColor(secondaryHex)
         val cardColor = Color.parseColor(cardHex)
         val accentColor = Color.parseColor(accentHex)
-        val btnTextColor = if (theme == "dark" || theme == "contrast") Color.parseColor("#12141A") else Color.WHITE
+        val isDarkUi = theme != "light" && theme != "beige" && theme != "sepia" && theme != "sepia_contrast"
+        val btnTextColor = if (isDarkUi) Color.parseColor("#12141A") else Color.WHITE
 
-        view.setBackgroundColor(bgColor)
+        val density = resources.displayMetrics.density
+        if (theme == "dark" || theme == "contrast" || (theme != "light" && theme != "beige" && theme != "sepia" && theme != "sepia_contrast" && theme != "amoled")) {
+            view.background = androidx.core.content.ContextCompat.getDrawable(requireContext(), R.drawable.bg_dark_purple_bottom_sheet)
+        } else {
+            val topRadius = 22f * density
+            view.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadii = floatArrayOf(topRadius, topRadius, topRadius, topRadius, 0f, 0f, 0f, 0f)
+                setColor(bgColor)
+                if (theme == "amoled") {
+                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#59B0BEC5"))
+                }
+            }
+        }
 
         val cardTranslation = view.findViewById<LinearLayout>(R.id.cardInstantTranslation)
         cardTranslation.background = GradientDrawable().apply {
             setColor(cardColor)
-            cornerRadius = 14f * resources.displayMetrics.density
-            setStroke((1 * resources.displayMetrics.density).toInt(), Color.argb(40, Color.red(textColor), Color.green(textColor), Color.blue(textColor)))
+            cornerRadius = 14f * density
+            val strokeColor = if (isDarkUi) {
+                Color.parseColor("#59B0BEC5")
+            } else {
+                Color.argb(40, Color.red(textColor), Color.green(textColor), Color.blue(textColor))
+            }
+            setStroke((1f * density).toInt().coerceAtLeast(1), strokeColor)
         }
 
         val tvSelected = view.findViewById<TextView>(R.id.tvSelectedText)

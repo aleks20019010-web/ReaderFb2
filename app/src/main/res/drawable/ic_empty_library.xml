@@ -51,7 +51,7 @@
 
     <!-- Cute Small Sparkles / Stars -->
     <path
-        android:fillColor="#E94560"
+        android:fillColor="#E5C07B"
         android:pathData="M 72,32 l 1,2 l 2,1 l -2,1 l -1,2 l -1,-2 l -2,-1 l 2,-1 z M 24,40 l 1.5,3 l 3,1.5 l -3,1.5 l -1.5,3 l -1.5,-3 l -3,-1.5 l 3,-1.5 z" />
 
     <!-- Stylized Scan Magnifying Glass handle -->
@@ -64,7 +64,7 @@
 
     <!-- Stylized Scan Magnifying Glass Lens -->
     <path
-        android:fillColor="#15E94560"
+        android:fillColor="#1FE5C07B"
         android:strokeColor="#3D2C1A"
         android:strokeWidth="3"
         android:pathData="M 50,50m-10,0a10,10 0,1 1,20 0a10,10 0,1 1,-20 0" />

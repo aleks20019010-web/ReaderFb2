@@ -36,6 +36,14 @@
         <item name="android:navigationBarColor">@color/bg_main</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
-        <item name="colorControlHighlight">#33FFFFFF</item>
+        <item name="colorControlHighlight">#33E5C07B</item>
+        <item name="android:colorControlHighlight">#33E5C07B</item>
+        <item name="android:colorActivatedHighlight">#33E5C07B</item>
+        <item name="colorControlActivated">@color/accent</item>
+        <item name="android:listSelector">@android:color/transparent</item>
+        <item name="dropDownListViewStyle">@style/NightReadDropDownListView</item>
+        <item name="android:dropDownListViewStyle">@style/NightReadDropDownListView</item>
+        <item name="android:spinnerItemStyle">@style/NightReadSpinnerItem</item>
+        <item name="android:spinnerDropDownItemStyle">@style/NightReadSpinnerDropdown</item>
     </style>
 </resources>

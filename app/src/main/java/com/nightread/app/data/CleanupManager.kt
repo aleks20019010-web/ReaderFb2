@@ -475,9 +475,27 @@ class CleanupManager(
             }
         }
 
-        try {
-            com.nightread.app.scanner.ScannerPreferences(context).clearDuplicateSkippedCache()
-        } catch (_: Throwable) {}
+        if (filesToDelete.isNotEmpty()) {
+            val pathsToUncache = filesToDelete
+                .map { it.filePath }
+                .flatMap { p ->
+                    val norm = if (p.startsWith("/sdcard/")) "/storage/emulated/0/" + p.removePrefix("/sdcard/") else p
+                    listOf(p, norm)
+                }
+                .distinct()
+            try {
+                val cacheDao = AppDatabase.getDatabase(context).bookCacheDao()
+                pathsToUncache.chunked(200).forEach { chunk ->
+                    try {
+                        cacheDao.deleteByPaths(chunk)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed cleaning book_cache chunk after cleanup", e)
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed accessing bookCacheDao after cleanup", e)
+            }
+        }
 
         Pair(deletedCount, freedSpace)
     }

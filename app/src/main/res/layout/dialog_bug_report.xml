@@ -37,7 +37,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:background="#1AFFFFFF"
+        android:background="@drawable/bg_dialog_stats"
         android:padding="10dp"
         android:text="Устройство: Android"
         android:textColor="@color/text_secondary"

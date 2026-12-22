@@ -233,7 +233,7 @@ class BookmarksListBottomSheet : DialogFragment() {
     private fun updateTabUi() {
         val accentColor = Color.parseColor("#E5C07B")
         val selectedTextColor = Color.parseColor("#12141A")
-        val unselectedTextColor = Color.parseColor("#9BA1AE")
+        val unselectedTextColor = Color.parseColor("#94A3B8")
 
         val selectedBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -366,14 +366,19 @@ class BookmarksListBottomSheet : DialogFragment() {
     }
 
     private fun applyThemeColors(rootView: View) {
-        val cardBgColor = Color.parseColor("#12141A")
+        val density = resources.displayMetrics.density
         val accentColor = Color.parseColor("#E5C07B")
-        val textPrimaryColor = Color.parseColor("#F4F5F7")
-        val textSecondaryColor = Color.parseColor("#9BA1AE")
-        val dividerColor = Color.parseColor("#282D38")
+        val textPrimaryColor = Color.parseColor("#F1F5F9")
+        val textSecondaryColor = Color.parseColor("#94A3B8")
+        val strokeSilver = Color.parseColor("#59B0BEC5")
+        val dividerColor = Color.parseColor("#33B0BEC5")
+        val handleColor = Color.parseColor("#73B0BEC5")
+        val insetGlass = Color.parseColor("#990E1526")
 
         val cardRoot = rootView.findViewById<androidx.cardview.widget.CardView>(R.id.bookmarksCardRoot)
-        cardRoot?.setCardBackgroundColor(cardBgColor)
+        cardRoot?.setCardBackgroundColor(Color.TRANSPARENT)
+        cardRoot?.cardElevation = 0f
+        cardRoot?.background = androidx.core.content.ContextCompat.getDrawable(requireContext(), R.drawable.bg_dialog_glass)
         if (cardRoot != null && cardRoot.findViewWithTag<View>("liquid_wave_bg") == null) {
             val waveBg = LiquidWaveBackgroundView(requireContext()).apply {
                 tag = "liquid_wave_bg"
@@ -388,9 +393,9 @@ class BookmarksListBottomSheet : DialogFragment() {
 
         llTabSwitcher.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 16f * resources.displayMetrics.density
-            setColor(Color.parseColor("#1C2029"))
-            setStroke(1, dividerColor)
+            cornerRadius = 16f * density
+            setColor(insetGlass)
+            setStroke((1f * density).toInt().coerceAtLeast(1), strokeSilver)
         }
 
         tvBookmarksTitle.setTextColor(textPrimaryColor)
@@ -402,8 +407,8 @@ class BookmarksListBottomSheet : DialogFragment() {
 
         dragHandle.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 4f
-            setColor(dividerColor)
+            cornerRadius = 4f * density
+            setColor(handleColor)
         }
         dividerTop.setBackgroundColor(dividerColor)
 
@@ -412,9 +417,9 @@ class BookmarksListBottomSheet : DialogFragment() {
         etSearchBookmarks.backgroundTintList = null
         etSearchBookmarks.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 20f
-            setColor(Color.parseColor("#1C2029"))
-            setStroke(2, dividerColor)
+            cornerRadius = 20f * density
+            setColor(insetGlass)
+            setStroke((1f * density).toInt().coerceAtLeast(1), strokeSilver)
         }
     }
 

@@ -83,23 +83,23 @@ class BookBookmarkAdapter(
                 "sepia", "sepia_contrast" -> {
                     cardBgHex = "#F4ECD8"
                     itemBgHex = "#EADCB9"
-                    accentHex = "#8E44AD"
+                    accentHex = "#B5893D"
                     textPrimaryHex = "#5B3A29"
                     textSecondaryHex = "#8F7365"
                 }
                 "contrast" -> {
                     cardBgHex = "#000000"
-                    itemBgHex = "#1A1A1A"
-                    accentHex = "#FFFFFF"
+                    itemBgHex = "#141A28"
+                    accentHex = "#E5C07B"
                     textPrimaryHex = "#FFFFFF"
-                    textSecondaryHex = "#AAAAAA"
+                    textSecondaryHex = "#94A3B8"
                 }
                 else -> { // "dark"
-                    cardBgHex = "#1A0D2A"
-                    itemBgHex = "#2A1A3E"
-                    accentHex = "#9B59B6"
-                    textPrimaryHex = "#E8D8F0"
-                    textSecondaryHex = "#B8A0C8"
+                    cardBgHex = "#141B2D"
+                    itemBgHex = "#CC192236"
+                    accentHex = "#E5C07B"
+                    textPrimaryHex = "#F1F5F9"
+                    textSecondaryHex = "#94A3B8"
                 }
             }
 
@@ -107,12 +107,16 @@ class BookBookmarkAdapter(
             val accentColor = Color.parseColor(accentHex)
             val textPrimaryColor = Color.parseColor(textPrimaryHex)
             val textSecondaryColor = Color.parseColor(textSecondaryHex)
+            val density = itemView.resources.displayMetrics.density
 
             // Stylize the item container with appropriate colors
             val containerBg = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = 16f
+                cornerRadius = 12f * density
                 setColor(itemBgColor)
+                if (themeKey != "light" && themeKey != "beige" && themeKey != "sepia" && themeKey != "sepia_contrast") {
+                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#59B0BEC5"))
+                }
             }
             itemView.background = containerBg
 

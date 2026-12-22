@@ -367,7 +367,7 @@ class BookAdapter(
                 }
             }
             
-            if (count == 0) return Color.parseColor("#E94560")
+            if (count == 0) return Color.parseColor("#2A3A5E")
             
             val r = (redSum / count).toInt()
             val g = (greenSum / count).toInt()
@@ -459,8 +459,8 @@ class BookAdapter(
             }
 
             // Set background gradient fallback
-            val startColorHex = if (book.coverGradientStart.startsWith("#")) book.coverGradientStart else "#E94560"
-            val endColorHex = if (book.coverGradientEnd.startsWith("#")) book.coverGradientEnd else "#1A1A2E"
+            val startColorHex = if (book.coverGradientStart.startsWith("#")) book.coverGradientStart else "#2A3A5E"
+            val endColorHex = if (book.coverGradientEnd.startsWith("#")) book.coverGradientEnd else "#0F1523"
             
             val fallbackColor = try {
                 val startColor = Color.parseColor(startColorHex)
@@ -473,8 +473,8 @@ class BookAdapter(
                 vCoverBackground.background = gradient
                 startColor
             } catch (e: Exception) {
-                vCoverBackground.setBackgroundColor(Color.LTGRAY)
-                Color.parseColor("#E94560")
+                vCoverBackground.setBackgroundColor(Color.parseColor("#192236"))
+                Color.parseColor("#2A3A5E")
             }
 
             // Load cover if present
@@ -555,10 +555,10 @@ class BookAdapter(
                 vSelectionOverlay?.visibility = if (isSelected) View.VISIBLE else View.GONE
                 if (cvBookCover is com.google.android.material.card.MaterialCardView) {
                     if (isSelected) {
-                        cvBookCover.strokeColor = Color.parseColor("#6C5CE7")
+                        cvBookCover.strokeColor = Color.parseColor("#E5C07B")
                         cvBookCover.strokeWidth = (2.5f * itemView.resources.displayMetrics.density).toInt()
                     } else {
-                        cvBookCover.strokeColor = Color.parseColor("#25FFFFFF")
+                        cvBookCover.strokeColor = Color.parseColor("#45B0BEC5")
                         cvBookCover.strokeWidth = (1f * itemView.resources.displayMetrics.density).toInt()
                     }
                 }

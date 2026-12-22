@@ -94,9 +94,9 @@ class BookNoteAdapter(
                     textSecondaryHex = "#CCCCCC"
                 }
                 else -> {
-                    itemBgHex = "#1C2029"
-                    textPrimaryHex = "#F4F5F7"
-                    textSecondaryHex = "#9BA1AE"
+                    itemBgHex = "#D4192236"
+                    textPrimaryHex = "#F1F5F9"
+                    textSecondaryHex = "#94A3B8"
                 }
             }
 
@@ -108,7 +108,7 @@ class BookNoteAdapter(
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 16f
                 setColor(itemBgColor)
-                setStroke(1, Color.parseColor("#282D38"))
+                setStroke(1, Color.parseColor("#59B0BEC5"))
             }
 
             viewNoteColor.background = GradientDrawable().apply {

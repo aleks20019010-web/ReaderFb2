@@ -25,8 +25,8 @@
 
     <!-- Switch Style for Glass Starry Theme -->
     <style name="SwitchStyle" parent="Widget.AppCompat.CompoundButton.Switch">
-        <item name="trackTint">@color/accent</item>
-        <item name="thumbTint">@color/white</item>
+        <item name="trackTint">@color/switch_track_tint</item>
+        <item name="thumbTint">@color/switch_thumb_tint</item>
     </style>
 
     <!-- Animation style for Settings dialog -->
@@ -42,6 +42,29 @@
         <item name="android:windowIsFloating">true</item>
         <item name="android:windowContentOverlay">@null</item>
         <item name="android:backgroundDimEnabled">false</item>
+        <item name="colorPrimary">@color/accent</item>
+        <item name="colorSecondary">@color/accent</item>
+        <item name="colorAccent">#E5C07B</item>
+        <item name="colorControlActivated">#E5C07B</item>
+        <item name="colorControlHighlight">#33E5C07B</item>
+        <item name="android:colorControlHighlight">#33E5C07B</item>
+        <item name="android:colorActivatedHighlight">#33E5C07B</item>
+        <item name="android:listSelector">@android:color/transparent</item>
+        <item name="dropDownListViewStyle">@style/NightReadDropDownListView</item>
+        <item name="android:dropDownListViewStyle">@style/NightReadDropDownListView</item>
+        <item name="android:spinnerItemStyle">@style/NightReadSpinnerItem</item>
+        <item name="android:spinnerDropDownItemStyle">@style/NightReadSpinnerDropdown</item>
+    </style>
+
+    <!-- Dropdown ListView style removing default bright system/OEM magenta selector -->
+    <style name="NightReadDropDownListView" parent="Widget.AppCompat.ListView.DropDown">
+        <item name="android:listSelector">@android:color/transparent</item>
+        <item name="android:drawSelectorOnTop">false</item>
+        <item name="android:cacheColorHint">@android:color/transparent</item>
+        <item name="android:divider">@android:color/transparent</item>
+        <item name="android:dividerHeight">0dp</item>
+        <item name="android:colorControlHighlight">#33E5C07B</item>
+        <item name="colorControlHighlight">#33E5C07B</item>
     </style>
 
     <!-- Style for settings section headings/labels (compact) -->

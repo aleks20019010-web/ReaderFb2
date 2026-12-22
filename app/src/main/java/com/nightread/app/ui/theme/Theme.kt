@@ -14,7 +14,7 @@ import androidx.compose.ui.graphics.Color
 
 private val DarkColorScheme = darkColorScheme(
     primary = AccentDark,
-    onPrimary = Color.White,
+    onPrimary = Color(0xFF12141A),
     background = BgMainDark,
     onBackground = TextPrimaryDark,
     surface = BgCardDark,
@@ -22,7 +22,7 @@ private val DarkColorScheme = darkColorScheme(
     secondary = TextSecondaryDark,
     onSecondary = BgMainDark,
     tertiary = SilverHighlight,
-    onTertiary = TextPrimaryDark,
+    onTertiary = BgMainDark,
     surfaceVariant = BgPanelDark,
     onSurfaceVariant = TextSecondaryDark,
     outline = SilverBorder,

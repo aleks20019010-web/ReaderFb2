@@ -126,9 +126,9 @@
             android:textAllCaps="false"
             android:textColor="@color/text_primary"
             android:textSize="14sp"
-            app:backgroundTint="#1AFFFFFF"
+            app:backgroundTint="@color/glass_bg_60"
             app:cornerRadius="12dp"
-            app:strokeColor="#2EFFFFFF"
+            app:strokeColor="@color/glass_stroke"
             app:strokeWidth="1dp" />
     </LinearLayout>
 </FrameLayout>

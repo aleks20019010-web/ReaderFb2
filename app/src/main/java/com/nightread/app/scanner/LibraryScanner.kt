@@ -30,7 +30,6 @@ class LibraryScanner(
         private const val TIMEOUT_PER_BOOK_MS = 15_000L
         private const val MAX_FILES_TO_SCAN = 10000
         private const val SCAN_COOLDOWN_MS = 3000L
-        private const val CACHE_CLEANUP_INTERVAL = 7 * 24 * 60 * 60 * 1000L // 7 дней
         private const val MAX_SCAN_DEPTH = 5
         private const val MAX_FILE_SIZE_BYTES = 100L * 1024 * 1024 // 100 MB
         private val PARALLEL_WORKERS: Int
@@ -97,23 +96,24 @@ class LibraryScanner(
             if (!hasSupportedBookExtension(file.name)) return@withContext false
 
             val normalizedPath = normalizePathFast(file.absolutePath)
+            val normalizedKey = normalizedPath.lowercase()
             val db = AppDatabase.getDatabase(context)
             val deletedDao = db.deletedBookDao()
             val deletedPaths = try {
-                deletedDao.getAllDeletedPaths().map { normalizePathFast(it) }.toHashSet()
+                deletedDao.getAllDeletedPaths().map { normalizePathKey(it) }.toHashSet()
             } catch (_: Throwable) {
                 emptySet()
             }
-            if (normalizedPath in deletedPaths || file.absolutePath in deletedPaths) {
+            if (normalizedKey in deletedPaths) {
                 return@withContext false
             }
 
             val existingPaths = try {
-                bookDao.getAllBookPaths().map { normalizePathFast(it) }.toHashSet()
+                bookDao.getAllBookPaths().map { normalizePathKey(it) }.toHashSet()
             } catch (_: Throwable) {
                 emptySet()
             }
-            if (normalizedPath in existingPaths || file.absolutePath in existingPaths) {
+            if (normalizedKey in existingPaths) {
                 return@withContext false
             }
 
@@ -268,10 +268,12 @@ class LibraryScanner(
         val existingPaths = withContext(Dispatchers.IO) {
             try {
                 val raw = bookDao.getAllBookPaths()
-                val set = HashSet<String>(raw.size * 2)
+                val set = HashSet<String>(raw.size * 3)
                 for (p in raw) {
+                    val norm = normalizePathFast(p)
                     set.add(p)
-                    set.add(normalizePathFast(p))
+                    set.add(norm)
+                    set.add(norm.lowercase())
                 }
                 set
             } catch (e: Throwable) {
@@ -285,20 +287,41 @@ class LibraryScanner(
         }
         val duplicateSkippedCache = if (force) emptySet<String>() else scanPrefs.getDuplicateSkippedCache()
 
+        val bookCacheByPath = if (force) {
+            emptyMap<String, BookCache>()
+        } else {
+            withContext(Dispatchers.IO) {
+                try {
+                    val allCached = AppDatabase.getDatabase(context).bookCacheDao().getAll()
+                    val map = HashMap<String, BookCache>(allCached.size)
+                    for (entry in allCached) {
+                        map[normalizePathKey(entry.path)] = entry
+                    }
+                    map
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Error reading book_cache", e)
+                    emptyMap<String, BookCache>()
+                }
+            }
+        }
+
         val discoveredFiles = scanFilesWithProgress(
             fullScan = force,
             silent = silent,
-            existingPaths = existingPaths
+            existingPaths = existingPaths,
+            bookCacheByPath = bookCacheByPath
         )
-        Log.d(TAG, "Discovered ${discoveredFiles.size} candidate files (existing DB paths: ${existingPaths.size / 2})")
+        Log.d(TAG, "Discovered ${discoveredFiles.size} candidate files (existing DB paths: ${existingPaths.size / 3}, cached: ${bookCacheByPath.size})")
 
         val deletedPathsSet = withContext(Dispatchers.IO) {
             try {
                 val rawDeleted = AppDatabase.getDatabase(context).deletedBookDao().getAllDeletedPaths()
-                val set = HashSet<String>(rawDeleted.size * 2)
+                val set = HashSet<String>(rawDeleted.size * 3)
                 for (p in rawDeleted) {
+                    val norm = normalizePathFast(p)
                     set.add(p)
-                    set.add(normalizePathFast(p))
+                    set.add(norm)
+                    set.add(norm.lowercase())
                 }
                 set
             } catch (_: Throwable) {
@@ -309,11 +332,21 @@ class LibraryScanner(
         val booksToProcess = discoveredFiles.filter { file ->
             val path = file.absolutePath
             val norm = normalizePathFast(path)
-            if (path in existingPaths || norm in existingPaths) return@filter false
-            if (path in deletedPathsSet || norm in deletedPathsSet) return@filter false
+            val key = norm.lowercase()
+            if (path in existingPaths || norm in existingPaths || key in existingPaths) return@filter false
+            if (path in deletedPathsSet || norm in deletedPathsSet || key in deletedPathsSet) return@filter false
+            val size = file.length()
+            val mod = file.lastModified()
             if (duplicateSkippedCache.isNotEmpty()) {
-                val sig = "$norm|${file.length()}|${file.lastModified()}"
-                if (sig in duplicateSkippedCache) return@filter false
+                val sig = "$norm|$size|$mod"
+                val keySig = "$key|$size|$mod"
+                if (sig in duplicateSkippedCache || keySig in duplicateSkippedCache) return@filter false
+            }
+            if (bookCacheByPath.isNotEmpty()) {
+                val cached = bookCacheByPath[key]
+                if (cached != null && cached.fileSize == size && mod <= cached.lastScanned) {
+                    return@filter false
+                }
             }
             true
         }
@@ -348,19 +381,20 @@ class LibraryScanner(
             return
         }
 
-        // Even in silent mode, if new books ARE found, show clean progress while importing them
-        progressManager.forceUpdate {
-            it.copy(
-                phase = ScanPhase.PROCESSING_BOOKS,
-                overallProgress = 25,
-                booksFound = booksToProcess.size,
-                booksProcessed = 0,
-                booksAdded = 0,
-                currentFile = "Добавление новых книг: ${booksToProcess.size}..."
-            )
+        if (!silent) {
+            progressManager.forceUpdate {
+                it.copy(
+                    phase = ScanPhase.PROCESSING_BOOKS,
+                    overallProgress = 25,
+                    booksFound = booksToProcess.size,
+                    booksProcessed = 0,
+                    booksAdded = 0,
+                    currentFile = "Добавление новых книг: ${booksToProcess.size}..."
+                )
+            }
         }
 
-        val addedCount = processBooksInBatches(booksToProcess)
+        val addedCount = processBooksInBatches(booksToProcess, silent = silent)
         val repairedCovers = if (force) cleanupInvalidEntriesAndBackfillCovers() else 0
 
         val duration = ((System.currentTimeMillis() - startTime) / 1000).coerceAtLeast(0)
@@ -372,25 +406,27 @@ class LibraryScanner(
             Log.e(TAG, "Error saving scan stats", e)
         }
 
-        val summaryEta = buildString {
-            if (addedCount > 0) {
-                append("Добавлено книг: $addedCount")
-                if (duration > 0) append(" (${duration}с)")
-            } else {
-                append("Завершено за ${duration}с")
+        if (!silent || addedCount > 0) {
+            val summaryEta = buildString {
+                if (addedCount > 0) {
+                    append("Добавлено книг: $addedCount")
+                    if (duration > 0) append(" (${duration}с)")
+                } else {
+                    append("Завершено за ${duration}с")
+                }
+                if (repairedCovers > 0) append(" • обложек: +$repairedCovers")
             }
-            if (repairedCovers > 0) append(" • обложек: +$repairedCovers")
-        }
 
-        progressManager.forceUpdate {
-            it.copy(
-                phase = ScanPhase.COMPLETED,
-                overallProgress = 100,
-                phaseProgress = 100,
-                booksAdded = addedCount,
-                eta = summaryEta,
-                speed = "Готово"
-            )
+            progressManager.forceUpdate {
+                it.copy(
+                    phase = ScanPhase.COMPLETED,
+                    overallProgress = 100,
+                    phaseProgress = 100,
+                    booksAdded = addedCount,
+                    eta = summaryEta,
+                    speed = "Готово"
+                )
+            }
         }
 
         Log.d(TAG, "Scan completed in ${duration}s. Added: $addedCount, Repaired covers: $repairedCovers")
@@ -451,6 +487,7 @@ class LibraryScanner(
             val survivorsToUpdate = LinkedHashMap<String, BookEntity>()
             val duplicateSha1sToDelete = ArrayList<String>()
             val skippedFileSignatures = ArrayList<String>()
+            val duplicateCacheEntries = ArrayList<BookCache>()
 
             for (book in prioritized) {
                 val match = index.findDuplicate(book)
@@ -469,7 +506,21 @@ class LibraryScanner(
                         try {
                             val f = File(dupPath)
                             if (f.exists() && f.isFile) {
-                                skippedFileSignatures.add("${normalizePathFast(f.absolutePath)}|${f.length()}|${f.lastModified()}")
+                                val size = f.length()
+                                val mod = f.lastModified()
+                                skippedFileSignatures.add("${normalizePathFast(f.absolutePath)}|$size|$mod")
+                                duplicateCacheEntries.add(
+                                    BookCache(
+                                        path = f.absolutePath,
+                                        fingerprint = book.sha1,
+                                        textHash = null,
+                                        author = book.author ?: "Неизвестен",
+                                        title = book.title,
+                                        fileSize = size,
+                                        lastScanned = System.currentTimeMillis(),
+                                        format = f.extension.lowercase()
+                                    )
+                                )
                             }
                         } catch (_: Throwable) {}
                     }
@@ -510,6 +561,16 @@ class LibraryScanner(
             if (duplicateSha1sToDelete.isNotEmpty()) {
                 if (skippedFileSignatures.isNotEmpty()) {
                     scanPrefs.addDuplicateSkippedEntries(skippedFileSignatures)
+                }
+                if (duplicateCacheEntries.isNotEmpty()) {
+                    try {
+                        val cacheDao = AppDatabase.getDatabase(context).bookCacheDao()
+                        duplicateCacheEntries.chunked(500).forEach { chunk ->
+                            cacheDao.insertAll(chunk)
+                        }
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "Failed persisting deduplicated files in book_cache", e)
+                    }
                 }
                 Log.d(TAG, "Existing library deduplication merged and removed ${duplicateSha1sToDelete.size} duplicate rows")
             }
@@ -687,12 +748,24 @@ class LibraryScanner(
     }
 
     private fun normalizePathFast(path: String): String {
-        return if (path.startsWith("/sdcard/")) {
-            "/storage/emulated/0/" + path.removePrefix("/sdcard/")
+        var result = if (path.startsWith("file://")) {
+            Uri.parse(path).path ?: path.removePrefix("file://")
         } else {
             path
         }
+        while (result.contains("//")) {
+            result = result.replace("//", "/")
+        }
+        result = when {
+            result.startsWith("/sdcard/") -> "/storage/emulated/0/" + result.removePrefix("/sdcard/")
+            result.startsWith("/mnt/sdcard/") -> "/storage/emulated/0/" + result.removePrefix("/mnt/sdcard/")
+            result.startsWith("/storage/self/primary/") -> "/storage/emulated/0/" + result.removePrefix("/storage/self/primary/")
+            else -> result
+        }
+        return result
     }
+
+    private fun normalizePathKey(path: String): String = normalizePathFast(path).lowercase()
 
     private fun hasSupportedBookExtension(fileName: String): Boolean {
         val dotIdx = fileName.lastIndexOf('.')
@@ -706,7 +779,8 @@ class LibraryScanner(
     private suspend fun scanFilesWithProgress(
         fullScan: Boolean,
         silent: Boolean,
-        existingPaths: Set<String>
+        existingPaths: Set<String>,
+        bookCacheByPath: Map<String, BookCache> = emptyMap()
     ): List<File> {
         val foundByPath = LinkedHashMap<String, File>()
         val nonBookZipCache = scanPrefs.getNonBookZipCache()
@@ -724,16 +798,24 @@ class LibraryScanner(
             if (!_isScanning.get()) throw CancellationException()
             if (foundByPath.size >= MAX_FILES_TO_SCAN) break
             val normPath = normalizePathFast(file.absolutePath)
-            if (foundByPath.containsKey(normPath)) continue
+            val normKey = normPath.lowercase()
+            if (foundByPath.containsKey(normKey)) continue
 
             // Already indexed in DB: include in total count without any stat/zip checks
-            if (normPath in existingPaths || file.absolutePath in existingPaths) {
-                foundByPath[normPath] = file
+            if (normPath in existingPaths || file.absolutePath in existingPaths || normKey in existingPaths) {
+                foundByPath[normKey] = file
+                continue
+            }
+
+            // Already cached as unchanged duplicate/skipped/error: skip expensive zip inspection
+            val cached = bookCacheByPath[normKey]
+            if (cached != null && file.length() == cached.fileSize && file.lastModified() <= cached.lastScanned) {
+                foundByPath[normKey] = file
                 continue
             }
 
             if (isValidBookCandidate(file, nonBookZipCache) { nonBookZipCacheDirty = true }) {
-                foundByPath[normPath] = file
+                foundByPath[normKey] = file
             }
         }
 
@@ -767,6 +849,7 @@ class LibraryScanner(
                     directory = rootDir,
                     foundByPath = foundByPath,
                     existingPaths = existingPaths,
+                    bookCacheByPath = bookCacheByPath,
                     nonBookZipCache = nonBookZipCache,
                     onZipCacheDirty = { nonBookZipCacheDirty = true },
                     depth = 0,
@@ -841,6 +924,7 @@ class LibraryScanner(
         directory: File,
         foundByPath: LinkedHashMap<String, File>,
         existingPaths: Set<String>,
+        bookCacheByPath: Map<String, BookCache>,
         nonBookZipCache: MutableSet<String>,
         onZipCacheDirty: () -> Unit,
         depth: Int = 0,
@@ -874,11 +958,17 @@ class LibraryScanner(
                     // Fast string extension check BEFORE expensive FUSE isFile/length/canRead syscalls
                     if (hasSupportedBookExtension(name)) {
                         val normPath = normalizePathFast(entry.absolutePath)
-                        if (!foundByPath.containsKey(normPath)) {
-                            if (normPath in existingPaths || entry.absolutePath in existingPaths) {
-                                foundByPath[normPath] = entry
-                            } else if (isValidBookCandidate(entry, nonBookZipCache, onZipCacheDirty)) {
-                                foundByPath[normPath] = entry
+                        val normKey = normPath.lowercase()
+                        if (!foundByPath.containsKey(normKey)) {
+                            if (normPath in existingPaths || entry.absolutePath in existingPaths || normKey in existingPaths) {
+                                foundByPath[normKey] = entry
+                            } else {
+                                val cached = bookCacheByPath[normKey]
+                                if (cached != null && entry.length() == cached.fileSize && entry.lastModified() <= cached.lastScanned) {
+                                    foundByPath[normKey] = entry
+                                } else if (isValidBookCandidate(entry, nonBookZipCache, onZipCacheDirty)) {
+                                    foundByPath[normKey] = entry
+                                }
                             }
                         }
                         continue
@@ -894,7 +984,7 @@ class LibraryScanner(
                     if (entry.isDirectory) {
                         val dirLower = name.lowercase()
                         if (!excludePaths.contains(dirLower)) {
-                            scanDirectory(entry, foundByPath, existingPaths, nonBookZipCache, onZipCacheDirty, depth + 1, visitedPaths)
+                            scanDirectory(entry, foundByPath, existingPaths, bookCacheByPath, nonBookZipCache, onZipCacheDirty, depth + 1, visitedPaths)
                         }
                     }
                 } catch (_: Throwable) {
@@ -1036,7 +1126,7 @@ class LibraryScanner(
         return dirs
     }
 
-    private suspend fun processBooksInBatches(books: List<File>): Int {
+    private suspend fun processBooksInBatches(books: List<File>, silent: Boolean = false): Int {
         val totalBooks = books.size
         var processedCount = 0
         var addedCount = 0
@@ -1049,7 +1139,7 @@ class LibraryScanner(
         }
         val deletedPaths = withContext(Dispatchers.IO) {
             try {
-                deletedDao.getAllDeletedPaths().map { normalizePathFast(it) }.toHashSet()
+                deletedDao.getAllDeletedPaths().map { normalizePathKey(it) }.toHashSet()
             } catch (_: Throwable) {
                 emptySet()
             }
@@ -1064,8 +1154,8 @@ class LibraryScanner(
             val fileByPath = batch.associateBy { it.absolutePath }
             val allParsedEntities = batchResults.mapNotNull { it.entity }
             val entities = allParsedEntities.filter { entity ->
-                val normPath = entity.filePath?.let { normalizePathFast(it) }
-                entity.sha1 !in deletedSha1s && (normPath == null || normPath !in deletedPaths)
+                val normKey = entity.filePath?.let { normalizePathKey(it) }
+                entity.sha1 !in deletedSha1s && (normKey == null || normKey !in deletedPaths)
             }
             skippedCount += (batch.size - entities.size)
 
@@ -1115,31 +1205,34 @@ class LibraryScanner(
                     }
                 }
 
-                try {
-                    updateCache(batchResults, batch)
-                } catch (e: Throwable) {
-                    Log.e(TAG, "Failed to update cache", e)
-                }
+            }
+
+            try {
+                updateCache(batchResults, batch)
+            } catch (e: Throwable) {
+                Log.e(TAG, "Failed to update cache", e)
             }
 
             processedCount += batch.size
 
             val overallProgress = 25 + ((processedCount.toFloat() / totalBooks) * 70).toInt()
 
-            progressManager.update { current ->
-                current.copy(
-                    phase = ScanPhase.PROCESSING_BOOKS,
-                    phaseProgress = ((processedCount.toFloat() / totalBooks) * 100).toInt(),
-                    overallProgress = overallProgress,
-                    booksFound = totalBooks,
-                    booksProcessed = processedCount,
-                    booksAdded = addedCount,
-                    booksSkipped = skippedCount,
-                    currentFile = batch.lastOrNull()?.name ?: "",
-                    eta = etaCalculator.calculate(processedCount, totalBooks),
-                    speed = etaCalculator.getSpeed(),
-                    memoryUsed = memoryMonitor.getMemoryStatus()
-                )
+            if (!silent || addedCount > 0) {
+                progressManager.update { current ->
+                    current.copy(
+                        phase = ScanPhase.PROCESSING_BOOKS,
+                        phaseProgress = ((processedCount.toFloat() / totalBooks) * 100).toInt(),
+                        overallProgress = overallProgress,
+                        booksFound = totalBooks,
+                        booksProcessed = processedCount,
+                        booksAdded = addedCount,
+                        booksSkipped = skippedCount,
+                        currentFile = batch.lastOrNull()?.name ?: "",
+                        eta = etaCalculator.calculate(processedCount, totalBooks),
+                        speed = etaCalculator.getSpeed(),
+                        memoryUsed = memoryMonitor.getMemoryStatus()
+                    )
+                }
             }
 
             if (memoryMonitor.isMemoryLow()) {
@@ -1269,18 +1362,62 @@ class LibraryScanner(
 
     private suspend fun updateCache(results: List<ProcessResult>, files: List<File>) {
         try {
+            val now = System.currentTimeMillis()
             val cacheList = results.zip(files).mapNotNull { (result, file) ->
-                val entity = result.entity ?: return@mapNotNull null
-                BookCache(
-                    path = file.absolutePath,
-                    fingerprint = entity.sha1,
-                    textHash = null,
-                    author = entity.author ?: "Неизвестен",
-                    title = entity.title,
-                    fileSize = file.length(),
-                    lastScanned = System.currentTimeMillis(),
-                    format = file.extension.lowercase()
-                )
+                if (!file.exists() || !file.isFile) return@mapNotNull null
+                val size = file.length()
+                val format = file.extension.lowercase()
+                when (result) {
+                    is ProcessResult.Success -> {
+                        val entity = result.entity
+                        BookCache(
+                            path = file.absolutePath,
+                            fingerprint = entity.sha1,
+                            textHash = null,
+                            author = entity.author ?: "Неизвестен",
+                            title = entity.title,
+                            fileSize = size,
+                            lastScanned = now,
+                            format = format
+                        )
+                    }
+                    is ProcessResult.Skipped -> {
+                        BookCache(
+                            path = file.absolutePath,
+                            fingerprint = "SKIPPED",
+                            textHash = null,
+                            author = "",
+                            title = file.name,
+                            fileSize = size,
+                            lastScanned = now,
+                            format = format
+                        )
+                    }
+                    is ProcessResult.Error -> {
+                        val ex = result.exception
+                        val cause = ex?.cause
+                        val isTransient = ex is SecurityException ||
+                            ex is OutOfMemoryError ||
+                            ex is CancellationException ||
+                            cause is SecurityException ||
+                            cause is OutOfMemoryError ||
+                            cause is CancellationException
+                        if (isTransient) {
+                            null
+                        } else {
+                            BookCache(
+                                path = file.absolutePath,
+                                fingerprint = "ERROR",
+                                textHash = null,
+                                author = "",
+                                title = file.name,
+                                fileSize = size,
+                                lastScanned = now,
+                                format = format
+                            )
+                        }
+                    }
+                }
             }
 
             if (cacheList.isNotEmpty()) {
@@ -1308,15 +1445,22 @@ class LibraryScanner(
         try {
             withContext(Dispatchers.IO) {
                 val db = AppDatabase.getDatabase(context)
-                val oldCache = db.bookCacheDao().getAll().filter {
-                    System.currentTimeMillis() - it.lastScanned > CACHE_CLEANUP_INTERVAL
+                val missingPaths = db.bookCacheDao().getAll().mapNotNull { entry ->
+                    val rawExists = try { File(entry.path).exists() } catch (_: Throwable) { false }
+                    val normPath = normalizePathFast(entry.path)
+                    val normExists = if (normPath != entry.path) {
+                        try { File(normPath).exists() } catch (_: Throwable) { false }
+                    } else {
+                        rawExists
+                    }
+                    if (!rawExists && !normExists) entry.path else null
                 }
 
-                if (oldCache.isNotEmpty()) {
-                    val paths = oldCache.map { it.path }
-                    paths.chunked(500).forEach { chunk ->
+                if (missingPaths.isNotEmpty()) {
+                    missingPaths.chunked(500).forEach { chunk ->
                         db.bookCacheDao().deleteByPaths(chunk)
                     }
+                    Log.d(TAG, "Cache cleanup removed ${missingPaths.size} missing file entries")
                 }
             }
         } catch (e: Exception) {

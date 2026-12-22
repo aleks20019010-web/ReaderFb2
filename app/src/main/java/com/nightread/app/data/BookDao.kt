@@ -151,8 +151,12 @@ interface BookDao {
                     index.addOrUpdate(merged)
                 }
                 val incomingPath = book.filePath
+                val previousExistingPath = match.existing.filePath
                 if (!incomingPath.isNullOrBlank() && incomingPath != merged.filePath) {
                     duplicateFilePaths.add(incomingPath)
+                }
+                if (!previousExistingPath.isNullOrBlank() && previousExistingPath != merged.filePath) {
+                    duplicateFilePaths.add(previousExistingPath)
                 }
                 android.util.Log.d(
                     "BookDao",

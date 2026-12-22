@@ -5,7 +5,6 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
-import com.nightread.app.scanner.ScannerPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -248,10 +247,6 @@ object BookDeletionManager {
                 }
             }
         }
-
-        try {
-            ScannerPreferences(appContext).clearDuplicateSkippedCache()
-        } catch (_: Throwable) {}
 
         Log.d(
             TAG,
