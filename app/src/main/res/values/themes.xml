@@ -80,9 +80,9 @@
         <item name="android:textColor">@color/text_primary</item>
         <item name="android:textColorPrimary">@color/text_primary</item>
         <item name="android:textColorSecondary">@color/text_secondary</item>
-        <item name="colorSurface">@color/glass_bg_60</item>
+        <item name="colorSurface">@color/glass_bg_90</item>
         <item name="android:colorBackground">@color/bg_main</item>
-        <item name="android:popupBackground">@drawable/bg_glass_panel_60</item>
+        <item name="android:popupBackground">@drawable/bg_popup_menu</item>
     </style>
 
     <style name="Theme.NightRead.BottomSheet" parent="Theme.Material3.DayNight.BottomSheetDialog">

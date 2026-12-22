@@ -708,7 +708,7 @@ private fun GlassBookGrid(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GlassBookCard(
+internal fun GlassBookCard(
     book: BookEntity,
     pulseScale: Float = 1.0f,
     glowAlpha: Float = 0.35f,
@@ -1518,7 +1518,7 @@ private fun GlassBookList(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GlassBookRowItem(
+internal fun GlassBookRowItem(
     book: BookEntity,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,

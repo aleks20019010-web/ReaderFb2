@@ -32,8 +32,8 @@ class GlassSpinnerAdapter<T>(
 
     var textColor: Int = Color.parseColor("#F4F5F7")
     var activeAccentColor: Int = Color.parseColor("#E5C07B")
-    var selectedFillColor: Int = Color.parseColor("#2BE5C07B")
-    var selectedStrokeColor: Int = Color.parseColor("#75E5C07B")
+    var selectedFillColor: Int = Color.parseColor("#33E5C07B")
+    var selectedStrokeColor: Int = Color.parseColor("#85E5C07B")
     var rippleColor: Int = Color.parseColor("#26FFFFFF")
     var spinnerRef: Spinner? = null
 

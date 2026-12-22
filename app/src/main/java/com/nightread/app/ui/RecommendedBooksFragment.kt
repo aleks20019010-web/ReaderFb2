@@ -1,11 +1,16 @@
 package com.nightread.app.ui
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,14 +21,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -33,15 +35,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ViewList
-import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,10 +54,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -67,14 +71,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.activityViewModels
-import coil.compose.AsyncImage
 import com.nightread.app.MainActivity
 import com.nightread.app.R
 import com.nightread.app.data.BookEntity
 import com.nightread.app.data.BookPreloader
 import com.nightread.app.data.BookReadingStatus
 import com.nightread.app.data.SettingsManager
-import java.io.File
 
 class RecommendedBooksFragment : Fragment() {
 
@@ -141,92 +143,112 @@ private fun RecommendedBooksScreen(
     onBookClicked: (BookEntity) -> Unit,
     onGoToLibrary: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val goldAccent = Color(0xFFE5C07B)
     val glassBorder = Color.White.copy(alpha = 0.16f)
 
+    // MainActivity already applies system bar insets to fragment_container,
+    // so we omit statusBarsPadding/navigationBarsPadding to match LibraryScreen.
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
+        modifier = Modifier.fillMaxSize()
     ) {
-        // Компактная стекломорфная шапка
+        // Стекломорфная шапка в стиле Библиотеки
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+                .height(64.dp)
+                .shadow(16.dp, RoundedCornerShape(20.dp), spotColor = colorScheme.outlineVariant)
+                .clip(RoundedCornerShape(20.dp))
                 .background(
-                    Brush.verticalGradient(
+                    brush = Brush.horizontalGradient(
                         colors = listOf(
-                            Color(0xFF1F2A44).copy(alpha = 0.80f),
-                            Color(0xFF121828).copy(alpha = 0.74f)
+                            Color(0xFF222B40).copy(alpha = 0.8f),
+                            Color(0xFF1A2234).copy(alpha = 0.7f),
+                            Color(0xFF25304A).copy(alpha = 0.8f)
                         )
                     )
                 )
-                .border(1.dp, glassBorder, RoundedCornerShape(18.dp))
-                .padding(horizontal = 10.dp, vertical = 6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onMenuClicked,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Menu,
-                        contentDescription = stringResource(R.string.drawer_recommended),
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
+                .drawBehind {
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                colorScheme.tertiary.copy(alpha = 0.7f),
+                                colorScheme.outline.copy(alpha = 0.2f),
+                                colorScheme.tertiary.copy(alpha = 0.5f)
+                            )
+                        ),
+                        cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
+                        size = Size(size.width - 2f, size.height - 2f),
+                        topLeft = Offset(1f, 1f),
+                        style = Stroke(width = 1.5f)
                     )
                 }
-
-                Spacer(modifier = Modifier.width(6.dp))
-
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Text(
-                        text = stringResource(R.string.recommended_title),
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (books.isNotEmpty()) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "· ${books.size}",
-                            color = goldAccent.copy(alpha = 0.9f),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF2A3754).copy(alpha = 0.6f))
+                            .clickable(onClick = onMenuClicked),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Menu,
+                            contentDescription = stringResource(R.string.drawer_recommended),
+                            tint = colorScheme.tertiary,
+                            modifier = Modifier.size(19.dp)
                         )
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Column {
+                        Text(
+                            text = stringResource(R.string.recommended_title),
+                            color = colorScheme.onSurface,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.1.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (books.isNotEmpty()) {
+                            Text(
+                                text = "${books.size} книг",
+                                color = colorScheme.secondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
 
                 if (books.isNotEmpty()) {
-                    IconButton(
-                        onClick = onToggleViewMode,
+                    Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(30.dp)
                             .clip(CircleShape)
+                            .background(Color(0xFF222C44).copy(alpha = 0.5f))
+                            .clickable(onClick = onToggleViewMode),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (isGridView) {
-                                Icons.AutoMirrored.Filled.ViewList
-                            } else {
-                                Icons.Default.GridView
-                            },
+                            imageVector = if (isGridView) Icons.Default.ViewAgenda else Icons.Default.GridView,
                             contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(21.dp)
+                            tint = colorScheme.tertiary.copy(alpha = 0.9f),
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -287,267 +309,59 @@ private fun RecommendedBooksScreen(
                 }
             }
         } else if (isGridView) {
+            val infiniteTransition = rememberInfiniteTransition(label = "recommended_cover_pulse")
+            val pulseScale by infiniteTransition.animateFloat(
+                initialValue = 1.0f,
+                targetValue = 1.03f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "recommended_pulse_scale"
+            )
+            val glowAlpha by infiniteTransition.animateFloat(
+                initialValue = 0.25f,
+                targetValue = 0.55f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "recommended_glow_alpha"
+            )
+
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
             ) {
                 items(books, key = { it.sha1 }) { book ->
-                    CompactRecommendedGridCard(
+                    GlassBookCard(
                         book = book,
-                        onClick = { onBookClicked(book) }
+                        pulseScale = pulseScale,
+                        glowAlpha = glowAlpha,
+                        onClicked = { onBookClicked(book) }
                     )
                 }
             }
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
             ) {
                 items(books, key = { it.sha1 }) { book ->
-                    CompactRecommendedRowCard(
+                    GlassBookRowItem(
                         book = book,
-                        onClick = { onBookClicked(book) }
+                        onClicked = { onBookClicked(book) }
                     )
                 }
             }
         }
     }
-}
-
-@Composable
-private fun CompactRecommendedGridCard(
-    book: BookEntity,
-    onClick: () -> Unit
-) {
-    val goldAccent = Color(0xFFE5C07B)
-    val coverUri = remember(book.coverPath) { resolveCoverUri(book.coverPath) }
-    val fallbackGradient = remember(book.coverGradientStart, book.coverGradientEnd) {
-        buildFallbackBrush(book.coverGradientStart, book.coverGradientEnd)
-    }
-    val progress = remember(book.currentProgressChar, book.currentPageIndex, book.totalCharacters) {
-        BookReadingStatus.progressFraction(book)
-    }
-    val initialLetter = remember(book.title) {
-        book.title.trim().firstOrNull()?.uppercase() ?: "К"
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(216.dp)
-            .shadow(8.dp, RoundedCornerShape(14.dp))
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF1E273D).copy(alpha = 0.80f),
-                        Color(0xFF111827).copy(alpha = 0.90f)
-                    )
-                )
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(144.dp)
-                    .padding(start = 7.dp, end = 7.dp, top = 7.dp, bottom = 5.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(fallbackGradient),
-                contentAlignment = Alignment.Center
-            ) {
-                if (coverUri != null) {
-                    AsyncImage(
-                        model = coverUri,
-                        contentDescription = book.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Text(
-                        text = initialLetter,
-                        color = Color.White.copy(alpha = 0.82f),
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .padding(horizontal = 8.dp)
-            ) {
-                Text(
-                    text = book.title.ifBlank { stringResource(R.string.recommended_untitled) },
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 14.5.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = book.author?.takeIf { it.isNotBlank() }
-                        ?: stringResource(R.string.recommended_unknown_author),
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 10.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            if (progress > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .background(Color.White.copy(alpha = 0.12f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(progress.coerceIn(0.03f, 1f))
-                            .background(goldAccent)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactRecommendedRowCard(
-    book: BookEntity,
-    onClick: () -> Unit
-) {
-    val goldAccent = Color(0xFFE5C07B)
-    val colorScheme = MaterialTheme.colorScheme
-    val coverUri = remember(book.coverPath) { resolveCoverUri(book.coverPath) }
-    val progress = remember(book.currentProgressChar, book.currentPageIndex, book.totalCharacters) {
-        BookReadingStatus.progressFraction(book)
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(78.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        Color(0xFF202A42).copy(alpha = 0.80f),
-                        Color(0xFF131A2B).copy(alpha = 0.90f)
-                    )
-                )
-            )
-            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(44.dp)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF2E3B55)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (coverUri != null) {
-                    AsyncImage(
-                        model = coverUri,
-                        contentDescription = book.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Book,
-                        contentDescription = null,
-                        tint = colorScheme.tertiary.copy(alpha = 0.7f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = book.title.ifBlank { stringResource(R.string.recommended_untitled) },
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = book.author?.takeIf { it.isNotBlank() }
-                        ?: stringResource(R.string.recommended_unknown_author),
-                    color = Color.White.copy(alpha = 0.68f),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        if (progress > 0f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(Color.White.copy(alpha = 0.1f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .fillMaxWidth(progress.coerceIn(0.03f, 1f))
-                        .background(goldAccent)
-                )
-            }
-        }
-    }
-}
-
-private fun resolveCoverUri(coverPath: String?): Uri? {
-    if (coverPath.isNullOrBlank()) return null
-    return try {
-        val file = File(coverPath)
-        if (file.exists() && file.length() > 0L) Uri.fromFile(file) else null
-    } catch (_: Exception) {
-        null
-    }
-}
-
-private fun buildFallbackBrush(startHex: String, endHex: String): Brush {
-    val start = try {
-        Color(android.graphics.Color.parseColor(startHex))
-    } catch (_: Exception) {
-        Color(0xFF1A233A)
-    }
-    val end = try {
-        Color(android.graphics.Color.parseColor(endHex))
-    } catch (_: Exception) {
-        Color(0xFF0D121F)
-    }
-    return Brush.linearGradient(listOf(start, end))
 }

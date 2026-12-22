@@ -50,7 +50,7 @@
                 android:layout_marginVertical="6dp"
                 android:orientation="vertical"
                 android:padding="12dp"
-                android:background="@drawable/bg_glass_panel">
+                android:background="@drawable/bg_glass_panel_90">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -98,7 +98,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginVertical="6dp"
                 android:padding="12dp"
-                android:background="@drawable/bg_glass_panel">
+                android:background="@drawable/bg_glass_panel_90">
 
                 <LinearLayout
                     android:layout_width="wrap_content"
@@ -152,7 +152,7 @@
                 android:layout_marginVertical="6dp"
                 android:orientation="vertical"
                 android:padding="12dp"
-                android:background="@drawable/bg_glass_panel">
+                android:background="@drawable/bg_glass_panel_90">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -189,7 +189,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginVertical="6dp"
                 android:padding="12dp"
-                android:background="@drawable/bg_glass_panel"
+                android:background="@drawable/bg_glass_panel_90"
                 android:clickable="true"
                 android:focusable="true"
                 android:foreground="?android:attr/selectableItemBackground">
@@ -250,7 +250,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginVertical="6dp"
                 android:padding="12dp"
-                android:background="@drawable/bg_glass_panel">
+                android:background="@drawable/bg_glass_panel_90">
 
                 <LinearLayout
                     android:layout_width="wrap_content"
@@ -302,7 +302,7 @@
                 android:layout_marginVertical="6dp"
                 android:orientation="vertical"
                 android:padding="12dp"
-                android:background="@drawable/bg_glass_panel">
+                android:background="@drawable/bg_glass_panel_90">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -339,7 +339,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginVertical="6dp"
                 android:padding="12dp"
-                android:background="@drawable/bg_glass_panel"
+                android:background="@drawable/bg_glass_panel_90"
                 android:clickable="true"
                 android:focusable="true"
                 android:foreground="?android:attr/selectableItemBackground">
@@ -407,6 +407,7 @@
                 app:icon="@drawable/ic_action_import"
                 app:iconGravity="textStart"
                 android:textColor="@color/text_primary"
+                app:backgroundTint="@color/glass_bg_90"
                 app:strokeColor="@color/accent"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="12dp"
@@ -425,6 +426,7 @@
                 app:icon="@drawable/ic_action_import"
                 app:iconGravity="textStart"
                 android:textColor="@color/text_primary"
+                app:backgroundTint="@color/glass_bg_90"
                 app:strokeColor="@color/accent"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="12dp"
@@ -441,6 +443,7 @@
                 android:textSize="15sp"
                 android:textStyle="bold"
                 android:text="@string/settings_delete_duplicates"
+                app:backgroundTint="@color/glass_bg_90"
                 app:strokeColor="@color/accent"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="12dp"
@@ -471,6 +474,7 @@
                 android:textSize="15sp"
                 android:textStyle="bold"
                 android:text="Создать резервную копию (JSON)"
+                app:backgroundTint="@color/glass_bg_90"
                 app:strokeColor="@color/accent"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="12dp"
@@ -489,6 +493,7 @@
                 android:textSize="15sp"
                 android:textStyle="bold"
                 android:text="Восстановить из копии"
+                app:backgroundTint="@color/glass_bg_90"
                 app:strokeColor="@color/accent"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="12dp"
@@ -507,6 +512,7 @@
                 android:textSize="15sp"
                 android:textStyle="bold"
                 android:text="@string/settings_reset_cache"
+                app:backgroundTint="@color/glass_bg_90"
                 app:strokeColor="@color/accent"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="12dp"
@@ -525,6 +531,7 @@
                 android:textSize="15sp"
                 android:textStyle="bold"
                 android:text="@string/settings_clear_library"
+                app:backgroundTint="@color/glass_bg_90"
                 app:strokeColor="@color/accent"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="12dp"
@@ -543,6 +550,7 @@
                 android:textSize="15sp"
                 android:textStyle="bold"
                 android:text="@string/settings_bug_report_btn"
+                app:backgroundTint="@color/glass_bg_90"
                 app:strokeColor="@color/accent"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="12dp"
