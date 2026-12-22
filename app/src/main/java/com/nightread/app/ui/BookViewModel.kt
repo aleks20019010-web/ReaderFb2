@@ -115,8 +115,8 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
             h = 31 * h + b.sha1.hashCode()
             h = 31 * h + b.title.hashCode()
             h = 31 * h + (b.author?.hashCode() ?: 0)
-            h = 31 * h + (b.annotation?.hashCode() ?: 0)
-            h = 31 * h + (b.summary?.hashCode() ?: 0)
+            h = 31 * h + (b.annotation?.length ?: 0)
+            h = 31 * h + (b.summary?.length ?: 0)
             h = 31 * h + (b.series?.hashCode() ?: 0)
             h = 31 * h + (b.seriesIndex ?: 0)
             h = 31 * h + b.category.hashCode()
@@ -132,7 +132,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
 
     val searchedBooks: Flow<List<BookEntity>> = _searchQuery.flatMapLatest { query ->
         if (query.isBlank()) {
-            bookDao.getAllBooks()
+            allBooks
         } else {
             bookDao.searchBooks("%$query%")
         }

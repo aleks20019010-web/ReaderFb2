@@ -18,6 +18,7 @@ object BookPreloader {
     private const val TAG = "BookPreloader"
     private const val MAX_PRELOAD_FILE_BYTES = 30L * 1024L * 1024L
     private const val MAX_PRELOAD_TEXT_BYTES = 8L * 1024L * 1024L
+    private val XML_ENCODING_REGEX = Regex("""encoding=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val activePreloads: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     fun preload(context: Context, sha1: String, filePath: String?) {
@@ -27,7 +28,7 @@ object BookPreloader {
         val contentCacheFile = File(appContext.cacheDir, "$sha1.content")
 
         if (cacheHtmlFile.exists() && contentCacheFile.exists()) return
-        if (!activePreloads.add(sha1)) return
+        if (activePreloads.isNotEmpty() || !activePreloads.add(sha1)) return
 
         AppScopes.io.launch {
             try {
@@ -207,7 +208,7 @@ object BookPreloader {
             try {
                 val headerSize = if (bytes.size > 1024) 1024 else bytes.size
                 val header = String(bytes, 0, headerSize, java.nio.charset.StandardCharsets.ISO_8859_1)
-                val match = """encoding=[\"']([^\"']+)[\"']""".toRegex(RegexOption.IGNORE_CASE).find(header)
+                val match = XML_ENCODING_REGEX.find(header)
                 if (match != null) {
                     val encName = match.groupValues[1].trim()
                     try {

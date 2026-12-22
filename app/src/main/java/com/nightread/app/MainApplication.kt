@@ -12,6 +12,7 @@ import com.nightread.app.data.SettingsManager
 import com.nightread.app.data.ThemeManager
 import java.io.PrintWriter
 import java.io.StringWriter
+import kotlinx.coroutines.launch
 
 class MainApplication : Application(), ImageLoaderFactory, androidx.work.Configuration.Provider {
     
@@ -78,47 +79,47 @@ class MainApplication : Application(), ImageLoaderFactory, androidx.work.Configu
         }
 
         Log.d("MainApplication", "MainApplication onCreate: Initializing app.")
-        
-        // Reset sync state and cancel pending sync tasks if they were interrupted
-        try {
-            // Cancel any pending sync work
-            androidx.work.WorkManager.getInstance(this).cancelAllWorkByTag("YandexSyncWork")
-            (getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager)?.cancel(2002)
 
-            if (com.nightread.app.data.SyncSettingsManager.isSyncing(this)) {
-                Log.w("SYNC_ERROR", "Detected interrupted sync during application startup. Resetting flag and cleaning cache.")
-                com.nightread.app.data.SyncSettingsManager.setSyncing(this, false)
-                com.nightread.app.data.SyncSettingsManager.setInterruptedFlag(this, true)
-                com.nightread.app.data.YandexSyncState.reset()
-                
-                // Cleanup temporary files
-                val cacheDir = this.cacheDir
-                cacheDir.listFiles()?.forEach { file ->
-                    if (file.name.startsWith("temp_sha_") || file.name.startsWith("temp_down_")) {
-                        file.delete()
+        // Apply theme immediately on startup before first frame
+        ThemeManager.applyTheme(this)
+
+        // Defer non-blocking startup housekeeping (cache cleanup, WorkManager scheduling) to background IO
+        val appCtx = applicationContext
+        com.nightread.app.util.AppScopes.io.launch {
+            try {
+                androidx.work.WorkManager.getInstance(appCtx).cancelAllWorkByTag("YandexSyncWork")
+                (appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager)?.cancel(2002)
+
+                if (com.nightread.app.data.SyncSettingsManager.isSyncing(appCtx)) {
+                    Log.w("SYNC_ERROR", "Detected interrupted sync during application startup. Resetting flag and cleaning cache.")
+                    com.nightread.app.data.SyncSettingsManager.setSyncing(appCtx, false)
+                    com.nightread.app.data.SyncSettingsManager.setInterruptedFlag(appCtx, true)
+                    com.nightread.app.data.YandexSyncState.reset()
+
+                    appCtx.cacheDir.listFiles()?.forEach { file ->
+                        if (file.name.startsWith("temp_sha_") || file.name.startsWith("temp_down_")) {
+                            file.delete()
+                        }
                     }
                 }
+            } catch (e: Throwable) {
+                Log.e("SYNC_ERROR", "Error during sync state cleanup on app startup", e)
             }
-        } catch (e: Throwable) {
-            Log.e("SYNC_ERROR", "Error during sync state cleanup on app startup", e)
-        }
 
-        runCatching { deleteDatabase("sync_progress.db") }
+            runCatching { appCtx.deleteDatabase("sync_progress.db") }
 
-        // Schedule automatic background book discovery (periodic + instant MediaStore watcher)
-        runCatching {
-            com.nightread.app.service.AutoDiscoveryWorker.schedule(this)
-            com.nightread.app.service.AutoDiscoveryWorker.scheduleContentTriggered(this)
-        }
+            // Schedule automatic background book discovery (periodic + instant MediaStore watcher)
+            runCatching {
+                com.nightread.app.service.AutoDiscoveryWorker.schedule(appCtx)
+                com.nightread.app.service.AutoDiscoveryWorker.scheduleContentTriggered(appCtx)
+            }
 
-        // Ensure scheduled auto-sync alarms/workers are active on app startup
-        runCatching {
-            if (SettingsManager.isAnyAutoSyncEnabled(this)) {
-                com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(this, forceReplace = false)
+            // Ensure scheduled auto-sync alarms/workers are active on app startup
+            runCatching {
+                if (SettingsManager.isAnyAutoSyncEnabled(appCtx)) {
+                    com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(appCtx, forceReplace = false)
+                }
             }
         }
-
-        // Apply theme immediately on startup
-        ThemeManager.applyTheme(this)
     }
 }

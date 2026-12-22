@@ -89,12 +89,22 @@ class MainActivity : BaseActivity() {
                         val syncSha1 = com.nightread.app.data.SyncSettingsManager.getLastReadBookSha1(this@MainActivity)
                         val settingsSha1 = com.nightread.app.data.SettingsManager.getLastReadBookSha1(this@MainActivity)
                         val db = com.nightread.app.data.AppDatabase.getDatabase(this@MainActivity)
+                        val bookDao = db.bookDao()
+                        val uniqueSha1s = listOfNotNull(syncSha1, settingsSha1, safeSha1)
+                            .filter { it.isNotEmpty() }
+                            .distinct()
 
-                        val syncBook = if (!syncSha1.isNullOrEmpty()) db.bookDao().getBookBySha1(syncSha1) else null
-                        val settingsBook = if (!settingsSha1.isNullOrEmpty()) db.bookDao().getBookBySha1(settingsSha1) else null
-                        val safeBook = if (!safeSha1.isNullOrEmpty()) db.bookDao().getBookBySha1(safeSha1) else null
-                        val dbLastActive = db.bookDao().getLastActiveReadingBook()
-                        val dbLastRead = db.bookDao().getLastReadBook()
+                        val booksBySha1Deferred = uniqueSha1s.associateWith { id ->
+                            async(Dispatchers.IO) { bookDao.getBookBySha1(id) }
+                        }
+                        val lastActiveDeferred = async(Dispatchers.IO) { bookDao.getLastActiveReadingBook() }
+                        val lastReadDeferred = async(Dispatchers.IO) { bookDao.getLastReadBook() }
+
+                        val syncBook = syncSha1?.let { booksBySha1Deferred[it]?.await() }
+                        val settingsBook = settingsSha1?.let { booksBySha1Deferred[it]?.await() }
+                        val safeBook = safeSha1?.let { booksBySha1Deferred[it]?.await() }
+                        val dbLastActive = lastActiveDeferred.await()
+                        val dbLastRead = lastReadDeferred.await()
 
                         // Собираем кандидатов в порядке приоритета источников, отбирая самую свежую активную (недочитанную) книгу
                         val orderedCandidates = listOfNotNull(
@@ -134,7 +144,7 @@ class MainActivity : BaseActivity() {
                             hasAutoOpenedInSession = true
                         }
                     } catch (e: Exception) {
-                        // Ignore
+                        android.util.Log.w("MainActivity", "Startup last-book lookup failed", e)
                     }
                 }
             }
@@ -144,12 +154,12 @@ class MainActivity : BaseActivity() {
                     taskLoadBooks.await()
                 }
             } catch (e: Exception) {
-                // Ignore
+                android.util.Log.w("MainActivity", "Startup splash wait interrupted", e)
             }
 
             val elapsed = System.currentTimeMillis() - startTime
-            if (elapsed < 1200L) {
-                delay(1200L - elapsed)
+            if (elapsed < 250L) {
+                delay(250L - elapsed)
             }
 
             if (shouldAutoOpen && lastReadBookSha1 != null) {

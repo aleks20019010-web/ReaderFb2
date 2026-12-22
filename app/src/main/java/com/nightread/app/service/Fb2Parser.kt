@@ -73,6 +73,58 @@ object Fb2Parser : BookParser {
         "encoding\\s*=\\s*[\"']([^\"']+)[\"']",
         RegexOption.IGNORE_CASE
     )
+    private val WHITESPACE_RUN_REGEX = Regex("\\s+")
+    private val HORIZONTAL_WS_REGEX = Regex("[ \\t\\r]+")
+    private val HORIZONTAL_WS_EXT_REGEX = Regex("[ \\t\\x0B\\f\\r]+")
+    private val SPACES_AROUND_NL_REGEX = Regex(" *\\n *")
+    private val MULTI_NL_REGEX = Regex("\\n{3,}")
+    private val BLANK_LINES_REGEX = Regex("\\n\\s*\\n")
+    private val ANY_TAG_REGEX = Regex("<[^>]+>")
+    private val NOTES_BODY_REGEX = Regex(
+        "<body\\b[^>]*name\\s*=\\s*[\"'](?:notes|comments)[\"'][^>]*>(.*?)</body>",
+        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+    )
+    private val NOTE_SECTION_REGEX = Regex(
+        "<section\\b[^>]*\\bid\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</section>",
+        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+    )
+    private val NOTE_BLOCK_CLOSE_REGEX = Regex("</(?:p|title|subtitle|v)>", RegexOption.IGNORE_CASE)
+    private val TITLE_BLOCK_REGEX = Regex(
+        "<title\\b[^>]*>(.*?)</title>",
+        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+    )
+    private val BODY_BLOCK_CLOSE_REGEX = Regex(
+        "</(?:p|v|subtitle|section|poem|stanza|epigraph|cite)>",
+        RegexOption.IGNORE_CASE
+    )
+    private val EMPTY_LINE_REGEX = Regex("<empty-line\\s*/?>", RegexOption.IGNORE_CASE)
+    private val EMPHASIS_OPEN_REGEX = Regex("<emphasis\\b[^>]*>", RegexOption.IGNORE_CASE)
+    private val EMPHASIS_CLOSE_REGEX = Regex("</emphasis>", RegexOption.IGNORE_CASE)
+    private val STRONG_OPEN_REGEX = Regex("<strong\\b[^>]*>", RegexOption.IGNORE_CASE)
+    private val STRONG_CLOSE_REGEX = Regex("</strong>", RegexOption.IGNORE_CASE)
+    private val STRIKE_OPEN_REGEX = Regex("<strikethrough\\b[^>]*>", RegexOption.IGNORE_CASE)
+    private val STRIKE_CLOSE_REGEX = Regex("</strikethrough>", RegexOption.IGNORE_CASE)
+    private val ALLOWED_STYLE_OPEN_REGEX = Regex("<(u|b|i|s|sup|sub|code)\\b[^>]*>", RegexOption.IGNORE_CASE)
+    private val STRIP_NON_STYLE_TAG_REGEX = Regex("<(?!/?(?:b|i|u|s|sup|sub|code)\\b)[^>]+>", RegexOption.IGNORE_CASE)
+    private val SEQ_NAME_ATTR_REGEX = Regex("name\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+    private val SEQ_NUMBER_ATTR_REGEX = Regex("number\\s*=\\s*[\"'](\\d+)[\"']", RegexOption.IGNORE_CASE)
+    private val DEC_ENTITY_REGEX = Regex("&#(\\d+);")
+    private val HEX_ENTITY_REGEX = Regex("&#x([0-9A-Fa-f]+);")
+    private val NAMED_ENTITIES = mapOf(
+        "&amp;" to "&",
+        "&lt;" to "<",
+        "&gt;" to ">",
+        "&quot;" to "\"",
+        "&apos;" to "'",
+        "&nbsp;" to " ",
+        "&mdash;" to "—",
+        "&ndash;" to "–",
+        "&ldquo;" to "\"",
+        "&rdquo;" to "\"",
+        "&lsquo;" to "'",
+        "&rsquo;" to "'",
+        "&hellip;" to "…"
+    )
 
     // Фабрика XmlPullParser
     private val parserFactory by lazy {
@@ -321,7 +373,7 @@ object Fb2Parser : BookParser {
                                         }
                                     } else {
                                         val t = currentSectionTitle.toString()
-                                            .replace(Regex("\\s+"), " ")
+                                            .replace(WHITESPACE_RUN_REGEX, " ")
                                             .trim()
                                         if (t.isNotEmpty()) {
                                             contentBuilder.append("[CHAPTER]").append(t).append("[/CHAPTER]\n\n")
@@ -397,9 +449,9 @@ object Fb2Parser : BookParser {
                             "section" -> {
                                 if (isNotesBody && currentNoteId.isNotEmpty()) {
                                     val cleanedNote = currentNoteText.toString()
-                                        .replace(Regex("[ \\t\\r]+"), " ")
-                                        .replace(Regex(" *\\n *"), "\n")
-                                        .replace(Regex("\\n{3,}"), "\n\n")
+                                        .replace(HORIZONTAL_WS_REGEX, " ")
+                                        .replace(SPACES_AROUND_NL_REGEX, "\n")
+                                        .replace(MULTI_NL_REGEX, "\n\n")
                                         .trim()
                                     if (cleanedNote.isNotEmpty()) {
                                         notes[currentNoteId] = cleanedNote
@@ -469,23 +521,16 @@ object Fb2Parser : BookParser {
     }
 
     private fun extractNotesFallback(rawXml: String, notesOut: MutableMap<String, String>) {
-        val notesBodyMatch = Regex(
-            "<body\\b[^>]*name\\s*=\\s*[\"'](?:notes|comments)[\"'][^>]*>(.*?)</body>",
-            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
-        ).find(rawXml) ?: return
-        val secRegex = Regex(
-            "<section\\b[^>]*\\bid\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</section>",
-            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
-        )
-        for (sec in secRegex.findAll(notesBodyMatch.groupValues[1])) {
+        val notesBodyMatch = NOTES_BODY_REGEX.find(rawXml) ?: return
+        for (sec in NOTE_SECTION_REGEX.findAll(notesBodyMatch.groupValues[1])) {
             val id = sec.groupValues[1].trim()
             val body = sec.groupValues[2]
-                .replace(Regex("</(?:p|title|subtitle|v)>", RegexOption.IGNORE_CASE), "\n")
-                .replace(Regex("<[^>]+>"), " ")
+                .replace(NOTE_BLOCK_CLOSE_REGEX, "\n")
+                .replace(ANY_TAG_REGEX, " ")
                 .let { decodeCommonEntities(decodeXmlEntities(it)) }
-                .replace(Regex("[ \\t\\r]+"), " ")
-                .replace(Regex(" *\\n *"), "\n")
-                .replace(Regex("\\n{3,}"), "\n\n")
+                .replace(HORIZONTAL_WS_REGEX, " ")
+                .replace(SPACES_AROUND_NL_REGEX, "\n")
+                .replace(MULTI_NL_REGEX, "\n\n")
                 .trim()
             if (id.isNotEmpty() && body.isNotEmpty()) {
                 notesOut[id] = body
@@ -577,31 +622,31 @@ object Fb2Parser : BookParser {
         val bodyChunk = rawXml.substring(bodyTagEnd + 1, bodyEnd)
 
         val withChapters = bodyChunk
-            .replace(Regex("<title\\b[^>]*>(.*?)</title>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))) { m ->
+            .replace(TITLE_BLOCK_REGEX) { m ->
                 val inner = cleanXmlText(m.groupValues[1])
                 if (inner.isNotBlank()) "\n[CHAPTER]$inner[/CHAPTER]\n\n" else ""
             }
-            .replace(Regex("</(?:p|v|subtitle|section|poem|stanza|epigraph|cite)>", RegexOption.IGNORE_CASE), "\n\n")
-            .replace(Regex("<empty-line\\s*/?>", RegexOption.IGNORE_CASE), "\n\n")
-            .replace(Regex("<emphasis\\b[^>]*>", RegexOption.IGNORE_CASE), "<i>")
-            .replace(Regex("</emphasis>", RegexOption.IGNORE_CASE), "</i>")
-            .replace(Regex("<strong\\b[^>]*>", RegexOption.IGNORE_CASE), "<b>")
-            .replace(Regex("</strong>", RegexOption.IGNORE_CASE), "</b>")
-            .replace(Regex("<strikethrough\\b[^>]*>", RegexOption.IGNORE_CASE), "<s>")
-            .replace(Regex("</strikethrough>", RegexOption.IGNORE_CASE), "</s>")
-            .replace(Regex("<(u|b|i|s|sup|sub|code)\\b[^>]*>", RegexOption.IGNORE_CASE), "<$1>")
-            .replace(Regex("<(?!/?(?:b|i|u|s|sup|sub|code)\\b)[^>]+>", RegexOption.IGNORE_CASE), "")
+            .replace(BODY_BLOCK_CLOSE_REGEX, "\n\n")
+            .replace(EMPTY_LINE_REGEX, "\n\n")
+            .replace(EMPHASIS_OPEN_REGEX, "<i>")
+            .replace(EMPHASIS_CLOSE_REGEX, "</i>")
+            .replace(STRONG_OPEN_REGEX, "<b>")
+            .replace(STRONG_CLOSE_REGEX, "</b>")
+            .replace(STRIKE_OPEN_REGEX, "<s>")
+            .replace(STRIKE_CLOSE_REGEX, "</s>")
+            .replace(ALLOWED_STYLE_OPEN_REGEX, "<$1>")
+            .replace(STRIP_NON_STYLE_TAG_REGEX, "")
 
         return decodeCommonEntities(withChapters)
-            .replace(Regex("[ \\t\\r]+"), " ")
-            .replace(Regex(" *\\n *"), "\n")
-            .replace(Regex("\\n{3,}"), "\n\n")
+            .replace(HORIZONTAL_WS_REGEX, " ")
+            .replace(SPACES_AROUND_NL_REGEX, "\n")
+            .replace(MULTI_NL_REGEX, "\n\n")
             .trim()
     }
 
     private fun cleanXmlText(text: String): String {
-        return decodeXmlEntities(text.replace(Regex("<[^>]+>"), " "))
-            .replace(Regex("\\s+"), " ")
+        return decodeXmlEntities(text.replace(ANY_TAG_REGEX, " "))
+            .replace(WHITESPACE_RUN_REGEX, " ")
             .trim()
     }
 
@@ -765,8 +810,8 @@ object Fb2Parser : BookParser {
         }
 
         return annotationText.toString()
-            .replace(Regex("[ \\t\\x0B\\f\\r]+"), " ")
-            .replace(Regex("\\n\\s*\\n"), "\n\n")
+            .replace(HORIZONTAL_WS_EXT_REGEX, " ")
+            .replace(BLANK_LINES_REGEX, "\n\n")
             .trim()
             .takeIf { it.isNotEmpty() }
     }
@@ -806,10 +851,10 @@ object Fb2Parser : BookParser {
 
             SEQUENCE_REGEX.find(content)?.let { seqMatch ->
                 val seqContent = seqMatch.value
-                val nameMatch = Regex("name\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(seqContent)
+                val nameMatch = SEQ_NAME_ATTR_REGEX.find(seqContent)
                 series = nameMatch?.groupValues?.get(1)?.trim()?.let { decodeXmlEntities(it) }
 
-                val indexMatch = Regex("number\\s*=\\s*[\"'](\\d+)[\"']", RegexOption.IGNORE_CASE).find(seqContent)
+                val indexMatch = SEQ_NUMBER_ATTR_REGEX.find(seqContent)
                 seriesIndex = indexMatch?.groupValues?.get(1)?.toIntOrNull()
             }
 
@@ -833,8 +878,8 @@ object Fb2Parser : BookParser {
 
         try {
             var result = text
-                .replace(Regex("<[^>]+>"), " ")
-                .replace(Regex("\\s+"), " ")
+                .replace(ANY_TAG_REGEX, " ")
+                .replace(WHITESPACE_RUN_REGEX, " ")
                 .trim()
 
             result = decodeXmlEntities(result)
@@ -847,31 +892,16 @@ object Fb2Parser : BookParser {
     }
 
     private fun decodeXmlEntities(text: String): String {
-        if (text.isEmpty()) return text
+        if (text.isEmpty() || !text.contains('&')) return text
         var result = text
-        val namedEntities = mapOf(
-            "&amp;" to "&",
-            "&lt;" to "<",
-            "&gt;" to ">",
-            "&quot;" to "\"",
-            "&apos;" to "'",
-            "&nbsp;" to " ",
-            "&mdash;" to "—",
-            "&ndash;" to "–",
-            "&ldquo;" to "\"",
-            "&rdquo;" to "\"",
-            "&lsquo;" to "'",
-            "&rsquo;" to "'",
-            "&hellip;" to "…"
-        )
-        for ((entity, char) in namedEntities) {
+        for ((entity, char) in NAMED_ENTITIES) {
             if (result.contains(entity)) {
                 result = result.replace(entity, char)
             }
         }
 
         if (result.contains("&#")) {
-            result = result.replace(Regex("&#(\\d+);")) {
+            result = result.replace(DEC_ENTITY_REGEX) {
                 val code = it.groupValues[1].toIntOrNull()
                 if (code != null && code in 32..0x10FFFF) {
                     String(Character.toChars(code))
@@ -880,7 +910,7 @@ object Fb2Parser : BookParser {
                 }
             }
 
-            result = result.replace(Regex("&#x([0-9A-Fa-f]+);")) {
+            result = result.replace(HEX_ENTITY_REGEX) {
                 val code = it.groupValues[1].toIntOrNull(16)
                 if (code != null && code in 32..0x10FFFF) {
                     String(Character.toChars(code))

@@ -113,21 +113,29 @@ class BookReaderActivity : FragmentActivity() {
                                         com.nightread.app.data.BookFileResolver.resolveBookFile(applicationContext, book, db)
                                     }
 
+                                    var cachedContent: String? = null
                                     if (contentFile.exists()) {
-                                        val cached = try { contentFile.readText() } catch (_: Throwable) { "" }
+                                        val cached = try { contentFile.readText() } catch (e: Throwable) {
+                                            android.util.Log.w("BookReaderActivity", "Failed to read cached content for $sha1", e)
+                                            ""
+                                        }
                                         val diskLen = diskFile?.takeIf { it.exists() }?.length() ?: 0L
                                         val looksTruncated = diskLen > 8000L && cached.length < 1500 && !cached.contains("[CHAPTER]")
                                         val missingParagraphBreaks = cached.length > 2000 && !cached.contains("\n")
                                         val hasUnresolvedMarkers = cached.contains("[[NR_IMG:")
                                         if (cached.isBlank() || cached.contains("\ufffd") || cached.startsWith("[sGv") || looksTruncated || missingParagraphBreaks || hasUnresolvedMarkers) {
                                             contentFile.delete()
+                                        } else {
+                                            cachedContent = cached
                                         }
                                     }
 
                                     var loadErrorMessage: String? = null
                                     var parsedText = ""
-                                    if (contentFile.exists()) {
-                                        val fromCache = cleanHtmlContent(contentFile.readText())
+                                    var pendingCacheText: String? = null
+                                    var pendingNotesToSave: Map<String, String>? = null
+                                    if (cachedContent != null) {
+                                        val fromCache = cleanHtmlContent(cachedContent)
                                         if (fromCache.isNotBlank()) {
                                             parsedText = fromCache
                                             val diskNotes = com.nightread.app.data.BookMediaHelper.loadNotes(applicationContext, sha1)
@@ -185,10 +193,10 @@ class BookReaderActivity : FragmentActivity() {
                                             }
                                             val cleaned = cleanHtmlContent(rawText)
                                             if (cleaned.isNotBlank()) {
-                                                try { contentFile.writeText(cleaned) } catch (_: Exception) {}
+                                                pendingCacheText = cleaned
                                             }
                                             bookNotesMap = parsedNotes
-                                            com.nightread.app.data.BookMediaHelper.saveNotes(applicationContext, sha1, parsedNotes)
+                                            pendingNotesToSave = parsedNotes
                                             if (parsedNotes.isNotEmpty()) {
                                                 com.nightread.app.data.ReaderDocumentCache.putNotes(sha1, parsedNotes)
                                             }
@@ -203,7 +211,7 @@ class BookReaderActivity : FragmentActivity() {
 
                                     if (loadErrorMessage == null && parsedText.isNotBlank()) {
                                         val dbAnnot = book.annotation
-                                        if (!dbAnnot.isNullOrBlank() && !parsedText.contains("[ANNOTATION]") && !parsedText.take(300).contains("Аннотация", ignoreCase = true)) {
+                                        if (!dbAnnot.isNullOrBlank() && !parsedText.take(4000).contains("[ANNOTATION]") && !parsedText.take(300).contains("Аннотация", ignoreCase = true)) {
                                             parsedText = "[ANNOTATION]\n$dbAnnot\n[/ANNOTATION]\n\n$parsedText"
                                         }
                                         hasLoadError = false
@@ -211,6 +219,27 @@ class BookReaderActivity : FragmentActivity() {
                                         bookText = parsedText
                                         com.nightread.app.data.ReaderDocumentCache.putRawContent(sha1, bookText)
                                         openedBookText = bookText
+                                        if (pendingCacheText != null || pendingNotesToSave != null) {
+                                            val appCtx = applicationContext
+                                            val cacheToWrite = pendingCacheText
+                                            val notesToWrite = pendingNotesToSave
+                                            com.nightread.app.util.AppScopes.io.launch {
+                                                if (cacheToWrite != null) {
+                                                    try {
+                                                        contentFile.writeText(cacheToWrite)
+                                                    } catch (e: Exception) {
+                                                        android.util.Log.w("BookReaderActivity", "Failed to write content cache for $sha1", e)
+                                                    }
+                                                }
+                                                if (notesToWrite != null) {
+                                                    try {
+                                                        com.nightread.app.data.BookMediaHelper.saveNotes(appCtx, sha1, notesToWrite)
+                                                    } catch (e: Exception) {
+                                                        android.util.Log.w("BookReaderActivity", "Failed to save notes cache for $sha1", e)
+                                                    }
+                                                }
+                                            }
+                                        }
                                         checkCloudProgressOnOpen(sha1)
                                     } else {
                                         hasLoadError = true
