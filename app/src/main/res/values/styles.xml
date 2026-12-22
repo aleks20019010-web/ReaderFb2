@@ -50,6 +50,7 @@
         <item name="android:colorControlHighlight">#33E5C07B</item>
         <item name="android:colorActivatedHighlight">#33E5C07B</item>
         <item name="android:listSelector">@android:color/transparent</item>
+        <item name="android:drawSelectorOnTop">false</item>
         <item name="dropDownListViewStyle">@style/NightReadDropDownListView</item>
         <item name="android:dropDownListViewStyle">@style/NightReadDropDownListView</item>
         <item name="android:spinnerItemStyle">@style/NightReadSpinnerItem</item>
@@ -63,8 +64,8 @@
         <item name="android:cacheColorHint">@android:color/transparent</item>
         <item name="android:divider">@android:color/transparent</item>
         <item name="android:dividerHeight">0dp</item>
-        <item name="android:colorControlHighlight">#33E5C07B</item>
-        <item name="colorControlHighlight">#33E5C07B</item>
+        <item name="android:colorControlHighlight">#25E5C07B</item>
+        <item name="colorControlHighlight">#25E5C07B</item>
     </style>
 
     <!-- Style for settings section headings/labels (compact) -->
@@ -88,6 +89,8 @@
         <item name="android:backgroundTint">@null</item>
         <item name="backgroundTint">@null</item>
         <item name="android:popupBackground">@drawable/bg_glass_dropdown_popup</item>
+        <item name="android:dropDownListViewStyle">@style/NightReadDropDownListView</item>
+        <item name="dropDownListViewStyle">@style/NightReadDropDownListView</item>
         <item name="android:padding">0dp</item>
     </style>
 
@@ -106,6 +109,8 @@
     
     <style name="NightReadSpinnerDropdown" parent="Widget.AppCompat.Spinner.DropDown">
         <item name="android:popupBackground">@drawable/bg_glass_dropdown_popup</item>
+        <item name="android:dropDownListViewStyle">@style/NightReadDropDownListView</item>
+        <item name="dropDownListViewStyle">@style/NightReadDropDownListView</item>
     </style>
 
     <!-- Dark Purple Bottom Sheet Style -->

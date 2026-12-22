@@ -45,6 +45,7 @@
         <item name="android:colorActivatedHighlight">#33E5C07B</item>
         <item name="colorControlActivated">@color/accent</item>
         <item name="android:listSelector">@android:color/transparent</item>
+        <item name="android:drawSelectorOnTop">false</item>
         <item name="dropDownListViewStyle">@style/NightReadDropDownListView</item>
         <item name="android:dropDownListViewStyle">@style/NightReadDropDownListView</item>
         <item name="alertDialogTheme">@style/Theme.NightRead.Dialog</item>

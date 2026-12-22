@@ -30,11 +30,13 @@ class GlassSpinnerAdapter<T>(
     private val typefaceProvider: ((T) -> Typeface?)? = null
 ) : ArrayAdapter<T>(context, R.layout.spinner_item, objects) {
 
-    var textColor: Int = Color.parseColor("#F4F5F7")
+    var textColor: Int = Color.parseColor("#F1F5F9")
+    var unselectedTextColor: Int = Color.parseColor("#94A3B8")
+    var selectedTextColor: Int = Color.WHITE
     var activeAccentColor: Int = Color.parseColor("#E5C07B")
-    var selectedFillColor: Int = Color.parseColor("#33E5C07B")
-    var selectedStrokeColor: Int = Color.parseColor("#85E5C07B")
-    var rippleColor: Int = Color.parseColor("#33E5C07B")
+    var selectedFillColor: Int = Color.parseColor("#26E5C07B") // 15% translucent gold fill
+    var selectedStrokeColor: Int = Color.parseColor("#99E5C07B") // 60% opacity gold border
+    var rippleColor: Int = Color.parseColor("#2AE5C07B")
     var spinnerRef: Spinner? = null
 
     init {
@@ -62,22 +64,30 @@ class GlassSpinnerAdapter<T>(
 
     private fun createRowBackground(context: Context, isSelected: Boolean): Drawable {
         val density = context.resources.displayMetrics.density
-        val radiusPx = 10f * density
-        val content: Drawable? = if (isSelected) {
+        val radiusPx = 8f * density
+        val strokeWidthPx = (1f * density).toInt().coerceAtLeast(1)
+
+        val content = if (isSelected) {
             GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = radiusPx
                 setColor(selectedFillColor)
-                setStroke((1f * density).toInt().coerceAtLeast(1), selectedStrokeColor)
+                setStroke(strokeWidthPx, selectedStrokeColor)
             }
         } else {
-            null
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = radiusPx
+                setColor(Color.TRANSPARENT)
+            }
         }
+
         val mask = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radiusPx
             setColor(Color.WHITE)
         }
+
         return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
     }
 
@@ -94,17 +104,41 @@ class GlassSpinnerAdapter<T>(
     }
 
     override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
+        // 1. Strip OEM (e.g. MIUI/HyperOS neon magenta) and Material selector completely from the dropdown ListView
+        (parent as? android.widget.AbsListView)?.apply {
+            selector = ColorDrawable(Color.TRANSPARENT)
+            setDrawSelectorOnTop(false)
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        (parent as? android.widget.ListView)?.apply {
+            divider = null
+            dividerHeight = 0
+        }
+
         val view = super.getDropDownView(position, convertView, parent)
         if (view is TextView) {
-            val isSelected = spinnerRef?.selectedItemPosition == position
-            view.setTextColor(if (isSelected) activeAccentColor else textColor)
+            val selectedPos = spinnerRef?.selectedItemPosition
+                ?: (parent as? android.widget.AdapterView<*>)?.selectedItemPosition
+                ?: -1
+            val isSelected = selectedPos == position
+
+            // 2. High contrast styling: Pure white bold text on frosted translucent gold pill, soft slate for unselected
+            view.setTextColor(if (isSelected) selectedTextColor else unselectedTextColor)
             view.background = createRowBackground(view.context, isSelected)
+
             val baseTf = getItem(position)?.let { typefaceProvider?.invoke(it) } ?: Typeface.DEFAULT
             view.typeface = if (isSelected) {
                 Typeface.create(baseTf, Typeface.BOLD)
             } else {
                 baseTf
             }
+
+            // Ensure proper inner padding is preserved after setting dynamic background
+            val density = view.resources.displayMetrics.density
+            val hPad = (14 * density).toInt()
+            val vPad = (10 * density).toInt()
+            view.setPaddingRelative(hPad, vPad, hPad, vPad)
+
             applySwatch(view, position)
         }
         return view
