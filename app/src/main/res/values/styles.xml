@@ -107,10 +107,11 @@
         <item name="android:background">@android:color/transparent</item>
     </style>
     
-    <style name="NightReadSpinnerDropdown" parent="Widget.AppCompat.Spinner.DropDown">
-        <item name="android:popupBackground">@drawable/bg_glass_dropdown_popup</item>
-        <item name="android:dropDownListViewStyle">@style/NightReadDropDownListView</item>
-        <item name="dropDownListViewStyle">@style/NightReadDropDownListView</item>
+    <style name="NightReadSpinnerDropdown" parent="Widget.AppCompat.DropDownItem.Spinner">
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:background">@android:color/transparent</item>
+        <item name="android:colorControlHighlight">#24E5C07B</item>
+        <item name="colorControlHighlight">#24E5C07B</item>
     </style>
 
     <!-- Dark Purple Bottom Sheet Style -->

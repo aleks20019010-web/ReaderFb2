@@ -2,6 +2,9 @@ package com.nightread.app.ui.customlayout
 
 import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
+import android.graphics.RectF
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -10,6 +13,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Magnifier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -21,6 +25,41 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.abs
+import kotlin.math.hypot
+
+private fun createReaderMagnifier(view: View): Magnifier? {
+    return runCatching {
+        val density = view.resources.displayMetrics.density.coerceAtLeast(1f)
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                val widthPx = (192f * density).toInt()
+                val heightPx = (58f * density).toInt()
+                val radiusPx = 29f * density
+                val strokePx = (1.5f * density).toInt().coerceAtLeast(1)
+                val borderOverlay = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = radiusPx
+                    setColor(AndroidColor.TRANSPARENT)
+                    setStroke(strokePx, 0xCCE5C07B.toInt())
+                }
+                Magnifier.Builder(view)
+                    .setSize(widthPx, heightPx)
+                    .setCornerRadius(radiusPx)
+                    .setInitialZoom(1.65f)
+                    .setElevation(10f * density)
+                    .setDefaultSourceToMagnifierOffset(0, (-78f * density).toInt())
+                    .setClippingEnabled(true)
+                    .setOverlay(borderOverlay)
+                    .build()
+            }
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+                @Suppress("DEPRECATION")
+                Magnifier(view)
+            }
+            else -> null
+        }
+    }.getOrNull()
+}
 
 private fun escapeJsSingleQuoted(raw: String): String =
     raw.replace("\\", "\\\\")
@@ -86,6 +125,7 @@ fun ReaderWebViewComponent(
     val latestIsImageZoomEnabled by rememberUpdatedState(isImageZoomEnabled)
     val latestTapZoneScheme by rememberUpdatedState(tapZoneScheme)
     val latestOnHighlightNoteClicked by rememberUpdatedState(onHighlightNoteClicked)
+    val selectionResetRef = remember { arrayOf<(() -> Unit)?>(null) }
     val latestOnWebViewCreated by rememberUpdatedState(onWebViewCreated)
     val latestNoteHighlightsJson by rememberUpdatedState(noteHighlightsJson)
 
@@ -215,17 +255,116 @@ fun ReaderWebViewComponent(
                 var lastExtendEvalTime = 0L
                 val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong().coerceIn(320L, 550L)
 
+                var isSelectionActive = false
+                var selStartX = 0f
+                var selStartY = 0f
+                var selEndX = 0f
+                var selEndY = 0f
+                val selBarRect = RectF()
+                val selDoneRect = RectF()
+                val selCloseRect = RectF()
+                var draggingHandle: String? = null
+                var handleDragOffsetY = 0f
+                var pendingBarAction: String? = null
+                var wasSelectionActiveOnDown = false
+                var magnifier: Magnifier? = null
+
+                fun showLoupe(x: Float, y: Float) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !isAttachedToWindow) return
+                    val m = magnifier ?: createReaderMagnifier(this).also { magnifier = it }
+                    runCatching {
+                        m?.show(
+                            x.coerceIn(0f, width.toFloat().coerceAtLeast(1f)),
+                            y.coerceIn(0f, height.toFloat().coerceAtLeast(1f))
+                        )
+                    }
+                }
+
+                fun dismissLoupe() {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        runCatching { magnifier?.dismiss() }
+                    }
+                }
+
+                fun resetSelectionState() {
+                    isSelectionActive = false
+                    draggingHandle = null
+                    pendingBarAction = null
+                    selBarRect.setEmpty()
+                    selDoneRect.setEmpty()
+                    selCloseRect.setEmpty()
+                }
+
+                fun updateRectFromJson(target: RectF, obj: org.json.JSONObject?) {
+                    if (obj == null) {
+                        target.setEmpty()
+                    } else {
+                        target.set(
+                            obj.optDouble("l", 0.0).toFloat(),
+                            obj.optDouble("t", 0.0).toFloat(),
+                            obj.optDouble("r", 0.0).toFloat(),
+                            obj.optDouble("b", 0.0).toFloat()
+                        )
+                    }
+                }
+
+                fun applySelectionStateFromJs(raw: String?) {
+                    try {
+                        val jsonStr = raw?.let { org.json.JSONTokener(it).nextValue()?.toString() } ?: ""
+                        if (!jsonStr.startsWith("{")) return
+                        val obj = org.json.JSONObject(jsonStr)
+                        val active = obj.optBoolean("active", false)
+                        if (!active) {
+                            resetSelectionState()
+                            return
+                        }
+                        isSelectionActive = true
+                        obj.optJSONObject("start")?.let {
+                            selStartX = it.optDouble("x", 0.0).toFloat()
+                            selStartY = it.optDouble("y", 0.0).toFloat()
+                        }
+                        obj.optJSONObject("end")?.let {
+                            selEndX = it.optDouble("x", 0.0).toFloat()
+                            selEndY = it.optDouble("y", 0.0).toFloat()
+                        }
+                        updateRectFromJson(selBarRect, obj.optJSONObject("bar"))
+                        updateRectFromJson(selDoneRect, obj.optJSONObject("btnDone"))
+                        updateRectFromJson(selCloseRect, obj.optJSONObject("btnClose"))
+                    } catch (_: Exception) {
+                    }
+                }
+
+                fun normRectContains(r: RectF, xPx: Float, yPx: Float, padPx: Float): Boolean {
+                    if (r.isEmpty || width <= 0 || height <= 0) return false
+                    return xPx >= r.left * width - padPx &&
+                        xPx <= r.right * width + padPx &&
+                        yPx >= r.top * height - padPx &&
+                        yPx <= r.bottom * height + padPx
+                }
+
+                addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {}
+                    override fun onViewDetachedFromWindow(v: View) {
+                        dismissLoupe()
+                    }
+                })
+                selectionResetRef[0] = {
+                    dismissLoupe()
+                    resetSelectionState()
+                }
+
                 val longPressRunnable = Runnable {
-                    if (!isVerticalDrag && !isHorizontalSwipe && width > 0 && height > 0) {
+                    if (!isVerticalDrag && !isHorizontalSwipe && draggingHandle == null && pendingBarAction == null && width > 0 && height > 0) {
                         isLongPressTriggered = true
                         val xNorm = (downX / width.toFloat()).coerceIn(0f, 1f)
                         val yNorm = (downY / height.toFloat()).coerceIn(0f, 1f)
                         evaluateJavascript(
                             "window.selectWordAtPoint ? window.selectWordAtPoint($xNorm, $yNorm) : ''"
                         ) { raw ->
-                            val selected = raw?.trim()?.removeSurrounding("\"") ?: ""
-                            if (selected.isNotEmpty() && selected != "null") {
+                            applySelectionStateFromJs(raw)
+                            if (isSelectionActive && isLongPressTriggered) {
                                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                showLoupe(downX, downY)
                             }
                         }
                     }
@@ -235,6 +374,7 @@ fun ReaderWebViewComponent(
                     val densityPx = resources.displayMetrics.density.coerceAtLeast(1f)
                     val dragThreshold = 14f * densityPx
                     val tapSlop = 16f * densityPx
+                    val handleHitRadius = 34f * densityPx
 
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
@@ -245,8 +385,55 @@ fun ReaderWebViewComponent(
                             isVerticalDrag = false
                             isHorizontalSwipe = false
                             isLongPressTriggered = false
+                            draggingHandle = null
+                            pendingBarAction = null
+                            wasSelectionActiveOnDown = isSelectionActive
                             lastExtendEvalTime = 0L
                             removeCallbacks(longPressRunnable)
+
+                            if (isSelectionActive && width > 0 && height > 0) {
+                                when {
+                                    normRectContains(selDoneRect, downX, downY, 6f * densityPx) -> {
+                                        pendingBarAction = "done"
+                                        return@setOnTouchListener true
+                                    }
+                                    normRectContains(selCloseRect, downX, downY, 8f * densityPx) -> {
+                                        pendingBarAction = "close"
+                                        return@setOnTouchListener true
+                                    }
+                                    else -> {
+                                        val startDist = hypot(downX - selStartX * width, downY - selStartY * height)
+                                        val endDist = hypot(downX - selEndX * width, downY - selEndY * height)
+                                        val hitStart = startDist <= handleHitRadius
+                                        val hitEnd = endDist <= handleHitRadius
+                                        if (hitStart || hitEnd) {
+                                            draggingHandle = when {
+                                                hitStart && hitEnd -> if (startDist <= endDist) "start" else "end"
+                                                hitStart -> "start"
+                                                else -> "end"
+                                            }
+                                            // Aim slightly above the teardrop bulb so selection & loupe track the text line
+                                            handleDragOffsetY = 22f * densityPx
+                                            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                            val targetY = (downY - handleDragOffsetY).coerceIn(0f, height.toFloat())
+                                            showLoupe(downX, targetY)
+                                            val xNorm = (downX / width.toFloat()).coerceIn(0f, 1f)
+                                            val yNorm = (targetY / height.toFloat()).coerceIn(0f, 1f)
+                                            evaluateJavascript(
+                                                "window.dragSelectionHandle ? window.dragSelectionHandle('$draggingHandle', $xNorm, $yNorm) : ''"
+                                            ) { raw ->
+                                                applySelectionStateFromJs(raw)
+                                            }
+                                            return@setOnTouchListener true
+                                        }
+                                        if (normRectContains(selBarRect, downX, downY, 4f * densityPx)) {
+                                            pendingBarAction = "bar"
+                                            return@setOnTouchListener true
+                                        }
+                                    }
+                                }
+                            }
+
                             postDelayed(longPressRunnable, longPressTimeoutMs)
                         }
                         MotionEvent.ACTION_MOVE -> {
@@ -255,13 +442,42 @@ fun ReaderWebViewComponent(
                             val deltaX = currentX - downX
                             val deltaY = currentY - downY
 
-                            if (isLongPressTriggered) {
+                            if (pendingBarAction != null) {
+                                return@setOnTouchListener true
+                            }
+
+                            val activeHandle = draggingHandle
+                            if (activeHandle != null && width > 0 && height > 0) {
+                                val targetY = (currentY - handleDragOffsetY).coerceIn(0f, height.toFloat())
+                                showLoupe(currentX, targetY)
                                 val now = System.currentTimeMillis()
-                                if (now - lastExtendEvalTime >= 35L && width > 0 && height > 0) {
+                                if (now - lastExtendEvalTime >= 30L) {
                                     lastExtendEvalTime = now
                                     val xNorm = (currentX / width.toFloat()).coerceIn(0f, 1f)
-                                    val yNorm = (currentY / height.toFloat()).coerceIn(0f, 1f)
-                                    evaluateJavascript("if(window.extendSelectionToPoint){window.extendSelectionToPoint($xNorm, $yNorm);}", null)
+                                    val yNorm = (targetY / height.toFloat()).coerceIn(0f, 1f)
+                                    evaluateJavascript(
+                                        "window.dragSelectionHandle ? window.dragSelectionHandle('$activeHandle', $xNorm, $yNorm) : ''"
+                                    ) { raw ->
+                                        applySelectionStateFromJs(raw)
+                                    }
+                                }
+                                return@setOnTouchListener true
+                            }
+
+                            if (isLongPressTriggered) {
+                                if (width > 0 && height > 0) {
+                                    showLoupe(currentX, currentY)
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastExtendEvalTime >= 30L) {
+                                        lastExtendEvalTime = now
+                                        val xNorm = (currentX / width.toFloat()).coerceIn(0f, 1f)
+                                        val yNorm = (currentY / height.toFloat()).coerceIn(0f, 1f)
+                                        evaluateJavascript(
+                                            "window.extendSelectionToPoint ? window.extendSelectionToPoint($xNorm, $yNorm) : ''"
+                                        ) { raw ->
+                                            applySelectionStateFromJs(raw)
+                                        }
+                                    }
                                 }
                                 return@setOnTouchListener true
                             }
@@ -273,6 +489,7 @@ fun ReaderWebViewComponent(
                             if (!isVerticalDrag && !isHorizontalSwipe) {
                                 if (abs(deltaX) > dragThreshold && abs(deltaX) >= abs(deltaY)) {
                                     isHorizontalSwipe = true
+                                    resetSelectionState()
                                     evaluateJavascript("if(window.clearTextSelection){window.clearTextSelection();}", null)
                                 } else if (abs(deltaY) > dragThreshold * 1.4f && abs(deltaY) > abs(deltaX) * 1.3f) {
                                     isVerticalDrag = true
@@ -298,8 +515,36 @@ fun ReaderWebViewComponent(
                             val duration = System.currentTimeMillis() - downTime
                             val screenWidth = width.coerceAtLeast(1)
 
-                            if (isLongPressTriggered) {
-                                evaluateJavascript("if(window.commitTextSelection){window.commitTextSelection();}", null)
+                            if (pendingBarAction != null) {
+                                val action = pendingBarAction
+                                pendingBarAction = null
+                                when (action) {
+                                    "done" -> {
+                                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                        resetSelectionState()
+                                        evaluateJavascript("if(window.commitTextSelection){window.commitTextSelection();}", null)
+                                    }
+                                    "close" -> {
+                                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                        resetSelectionState()
+                                        evaluateJavascript("if(window.clearTextSelection){window.clearTextSelection();}", null)
+                                    }
+                                }
+                            } else if (draggingHandle != null) {
+                                dismissLoupe()
+                                draggingHandle = null
+                                evaluateJavascript(
+                                    "window.finishSelectionDrag ? window.finishSelectionDrag() : ''"
+                                ) { raw ->
+                                    applySelectionStateFromJs(raw)
+                                }
+                            } else if (isLongPressTriggered) {
+                                dismissLoupe()
+                                evaluateJavascript(
+                                    "window.finishSelectionDrag ? window.finishSelectionDrag() : ''"
+                                ) { raw ->
+                                    applySelectionStateFromJs(raw)
+                                }
                             } else if (isHorizontalSwipe) {
                                 val swipeCommitDistance = screenWidth * 0.12f
                                 val isQuickFlick = abs(deltaX) > 36f * densityPx && duration < 320L
@@ -316,6 +561,11 @@ fun ReaderWebViewComponent(
                                 }
                             } else if (!isVerticalDrag) {
                                 if (duration < 400L && abs(deltaX) < tapSlop && abs(deltaY) < tapSlop) {
+                                    if (wasSelectionActiveOnDown) {
+                                        resetSelectionState()
+                                        evaluateJavascript("if(window.clearTextSelection){window.clearTextSelection();}", null)
+                                        return@setOnTouchListener true
+                                    }
                                     evaluateJavascript("if(window.clearTextSelection){window.clearTextSelection();}", null)
                                     val screenHeight = height.coerceAtLeast(1)
                                     val xNorm = (upX / screenWidth.toFloat()).coerceIn(0f, 1f)
@@ -417,18 +667,27 @@ fun ReaderWebViewComponent(
                             isVerticalDrag = false
                             isHorizontalSwipe = false
                             isLongPressTriggered = false
+                            wasSelectionActiveOnDown = false
                         }
                         MotionEvent.ACTION_CANCEL -> {
                             removeCallbacks(longPressRunnable)
+                            dismissLoupe()
                             if (isHorizontalSwipe) {
                                 evaluateJavascript("if(window.snapCurrentPage){window.snapCurrentPage();}", null)
                             }
-                            if (isLongPressTriggered) {
-                                evaluateJavascript("if(window.clearTextSelection){window.clearTextSelection();}", null)
+                            if (draggingHandle != null || isLongPressTriggered) {
+                                draggingHandle = null
+                                evaluateJavascript(
+                                    "window.finishSelectionDrag ? window.finishSelectionDrag() : ''"
+                                ) { raw ->
+                                    applySelectionStateFromJs(raw)
+                                }
                             }
+                            pendingBarAction = null
                             isVerticalDrag = false
                             isHorizontalSwipe = false
                             isLongPressTriggered = false
+                            wasSelectionActiveOnDown = false
                         }
                     }
                     true
@@ -451,6 +710,7 @@ fun ReaderWebViewComponent(
                 lastAnimationMode = pageAnimation
                 lastAppliedHighlightsJson = ""
                 lastSentTargetOffset = Int.MIN_VALUE
+                selectionResetRef[0]?.invoke()
                 Log.d("WEBVIEW_ENGINE", "WebView content changed, reloading HTML.")
                 view.alpha = 0f
                 val baseUrl = "file://${view.context.cacheDir.absolutePath}/"
@@ -463,6 +723,8 @@ fun ReaderWebViewComponent(
                 }
                 if (currentStyleKey != lastStyleKey) {
                     lastStyleKey = currentStyleKey
+                    selectionResetRef[0]?.invoke()
+                    view.evaluateJavascript("if (window.clearTextSelection) { window.clearTextSelection(); }", null)
                     Log.d("WEBVIEW_ENGINE", "Updating WebView styles seamlessly without full reload.")
                     val safeFont = escapeJsSingleQuoted(fontFamily)
                     val safeTextColor = escapeJsSingleQuoted(textColorHex)

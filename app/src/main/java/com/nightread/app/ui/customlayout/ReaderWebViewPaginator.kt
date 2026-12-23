@@ -101,6 +101,91 @@ object ReaderWebViewPaginator {
                         background-color: rgba(229, 192, 123, 0.85);
                         color: #12141A !important;
                     }
+                    #nr-sel-overlay {
+                        position: fixed;
+                        inset: 0;
+                        width: 100vw;
+                        height: 100vh;
+                        pointer-events: none;
+                        z-index: 99999;
+                        padding: 0 !important;
+                        margin: 0 !important;
+                        display: none;
+                    }
+                    .nr-sel-edge {
+                        position: fixed;
+                        width: 2px;
+                        background-color: #E5C07B;
+                        box-shadow: 0 0 0 0.5px rgba(18, 20, 26, 0.75);
+                        border-radius: 1px;
+                        padding: 0 !important;
+                        margin: 0 !important;
+                        pointer-events: none;
+                    }
+                    .nr-sel-handle {
+                        position: fixed;
+                        width: 22px;
+                        height: 22px;
+                        background: linear-gradient(145deg, #F3D99C 0%, #D9AE5E 100%);
+                        border: 1.5px solid #12141A;
+                        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.48);
+                        box-sizing: border-box;
+                        padding: 0 !important;
+                        margin: 0 !important;
+                        pointer-events: none;
+                        transition: transform 0.08s ease;
+                    }
+                    .nr-sel-handle.start {
+                        border-radius: 50% 0 50% 50%;
+                    }
+                    .nr-sel-handle.end {
+                        border-radius: 0 50% 50% 50%;
+                    }
+                    .nr-sel-handle.dragging {
+                        transform: scale(1.16);
+                        box-shadow: 0 4px 14px rgba(229, 192, 123, 0.55), 0 2px 8px rgba(0, 0, 0, 0.5);
+                    }
+                    #nr-sel-bar {
+                        position: fixed;
+                        display: none;
+                        align-items: center;
+                        gap: 6px;
+                        padding: 5px 6px !important;
+                        margin: 0 !important;
+                        background: rgba(18, 24, 39, 0.94);
+                        border: 1px solid rgba(229, 192, 123, 0.55);
+                        border-radius: 999px;
+                        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+                        backdrop-filter: blur(12px);
+                        -webkit-backdrop-filter: blur(12px);
+                        pointer-events: none;
+                        z-index: 100000;
+                    }
+                    .nr-sel-btn {
+                        display: inline-flex;
+                        align-items: center;
+                        justify-content: center;
+                        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                        font-size: 13px;
+                        line-height: 1;
+                        font-weight: 600;
+                        white-space: nowrap;
+                        padding: 8px 14px !important;
+                        border-radius: 999px;
+                        margin: 0 !important;
+                        border: none;
+                        box-sizing: border-box;
+                    }
+                    #nr-sel-btn-done {
+                        background: linear-gradient(145deg, #F0D290 0%, #D9AE5E 100%);
+                        color: #12141A;
+                    }
+                    #nr-sel-btn-close {
+                        background: rgba(255, 255, 255, 0.12);
+                        color: #F1F5F9;
+                        padding: 8px 11px !important;
+                        min-width: 30px;
+                    }
                     mark.nr-tts-active {
                         background-color: $ttsHighlightBg;
                         color: inherit !important;
@@ -949,6 +1034,7 @@ object ReaderWebViewPaginator {
                     };
 
                     window.nextPage = function() {
+                        if (window.clearTextSelection) window.clearTextSelection();
                         syncViewportMetrics();
                         var totalPages = getTotalPages();
                         if (currentLogicalPage < totalPages - 1) {
@@ -961,6 +1047,7 @@ object ReaderWebViewPaginator {
                     };
 
                     window.prevPage = function() {
+                        if (window.clearTextSelection) window.clearTextSelection();
                         syncViewportMetrics();
                         var totalPages = getTotalPages();
                         if (currentLogicalPage > 0) {
@@ -973,6 +1060,7 @@ object ReaderWebViewPaginator {
                     };
 
                     window.addEventListener('resize', function() {
+                        if (window.clearTextSelection) window.clearTextSelection();
                         syncViewportMetrics();
                         applyPageScroll(currentLogicalPage, true);
                         reportCurrentPosition(currentLogicalPage);
@@ -980,6 +1068,10 @@ object ReaderWebViewPaginator {
 
                     var WORD_CHAR_RE = /[A-Za-z0-9\u00C0-\u024F\u0400-\u04FF\u0500-\u052F]/;
                     var selAnchorRange = null;
+                    var selCurrentRange = null;
+                    var selStartEdgeRange = null;
+                    var selEndEdgeRange = null;
+                    var selOverlayEls = null;
 
                     function isWordChar(ch) {
                         return !!ch && WORD_CHAR_RE.test(ch);
@@ -1066,12 +1158,236 @@ object ReaderWebViewPaginator {
                             .trim();
                     }
 
+                    function ensureSelectionOverlay() {
+                        if (selOverlayEls && selOverlayEls.root && selOverlayEls.root.parentNode) {
+                            return selOverlayEls;
+                        }
+                        var root = document.createElement('div');
+                        root.id = 'nr-sel-overlay';
+
+                        var startEdge = document.createElement('div');
+                        startEdge.className = 'nr-sel-edge';
+                        var endEdge = document.createElement('div');
+                        endEdge.className = 'nr-sel-edge';
+
+                        var startHandle = document.createElement('div');
+                        startHandle.className = 'nr-sel-handle start';
+                        var endHandle = document.createElement('div');
+                        endHandle.className = 'nr-sel-handle end';
+
+                        var bar = document.createElement('div');
+                        bar.id = 'nr-sel-bar';
+
+                        var btnDone = document.createElement('div');
+                        btnDone.id = 'nr-sel-btn-done';
+                        btnDone.className = 'nr-sel-btn';
+                        btnDone.textContent = '\u0413\u043E\u0442\u043E\u0432\u043E';
+
+                        var btnClose = document.createElement('div');
+                        btnClose.id = 'nr-sel-btn-close';
+                        btnClose.className = 'nr-sel-btn';
+                        btnClose.textContent = '\u2715';
+
+                        bar.appendChild(btnDone);
+                        bar.appendChild(btnClose);
+
+                        root.appendChild(startEdge);
+                        root.appendChild(endEdge);
+                        root.appendChild(startHandle);
+                        root.appendChild(endHandle);
+                        root.appendChild(bar);
+                        document.body.appendChild(root);
+
+                        selOverlayEls = {
+                            root: root,
+                            startEdge: startEdge,
+                            endEdge: endEdge,
+                            startHandle: startHandle,
+                            endHandle: endHandle,
+                            bar: bar,
+                            btnDone: btnDone,
+                            btnClose: btnClose
+                        };
+                        return selOverlayEls;
+                    }
+
+                    function hideSelectionOverlay() {
+                        if (selOverlayEls && selOverlayEls.root) {
+                            selOverlayEls.root.style.display = 'none';
+                            selOverlayEls.bar.style.display = 'none';
+                            selOverlayEls.startHandle.classList.remove('dragging');
+                            selOverlayEls.endHandle.classList.remove('dragging');
+                        }
+                    }
+
+                    function getVisibleRangeRects(range) {
+                        var out = [];
+                        if (!range) return out;
+                        var rects = range.getClientRects();
+                        for (var i = 0; i < rects.length; i++) {
+                            var r = rects[i];
+                            if (r && (r.width > 0.5 || r.height > 0.5) && r.height > 1) {
+                                out.push(r);
+                            }
+                        }
+                        if (!out.length) {
+                            var br = range.getBoundingClientRect();
+                            if (br && (br.width > 0.5 || br.height > 0.5)) {
+                                out.push(br);
+                            }
+                        }
+                        return out;
+                    }
+
+                    function emptySelectionJson() {
+                        return JSON.stringify({ active: false, text: '' });
+                    }
+
+                    function normRect(r, vw, vh) {
+                        return {
+                            l: Math.max(0, Math.min(1, r.left / vw)),
+                            t: Math.max(0, Math.min(1, r.top / vh)),
+                            r: Math.max(0, Math.min(1, r.right / vw)),
+                            b: Math.max(0, Math.min(1, r.bottom / vh))
+                        };
+                    }
+
+                    function renderSelectionOverlay(showBar, draggingWhich) {
+                        if (!selCurrentRange) {
+                            hideSelectionOverlay();
+                            return emptySelectionJson();
+                        }
+                        var vw = Math.max(1, window.innerWidth);
+                        var vh = Math.max(1, window.innerHeight);
+                        var rects = getVisibleRangeRects(selCurrentRange);
+                        var text = cleanSelectedText(selCurrentRange.toString());
+                        if (!rects.length || !text.length) {
+                            hideSelectionOverlay();
+                            return emptySelectionJson();
+                        }
+
+                        var firstRect = rects[0];
+                        var lastRect = rects[rects.length - 1];
+                        var handleSize = 22;
+                        var els = ensureSelectionOverlay();
+                        els.root.style.display = 'block';
+
+                        els.startEdge.style.left = (firstRect.left - 1) + 'px';
+                        els.startEdge.style.top = firstRect.top + 'px';
+                        els.startEdge.style.height = Math.max(14, firstRect.height) + 'px';
+
+                        els.endEdge.style.left = (lastRect.right - 1) + 'px';
+                        els.endEdge.style.top = lastRect.top + 'px';
+                        els.endEdge.style.height = Math.max(14, lastRect.height) + 'px';
+
+                        // Position start teardrop tip at (firstRect.left, firstRect.bottom)
+                        var startLeft = Math.max(2, Math.min(vw - handleSize - 2, firstRect.left - handleSize));
+                        var startTop = Math.max(2, Math.min(vh - handleSize - 2, firstRect.bottom + 1));
+                        els.startHandle.style.left = startLeft + 'px';
+                        els.startHandle.style.top = startTop + 'px';
+                        els.startHandle.classList.toggle('dragging', draggingWhich === 'start');
+
+                        // Position end teardrop tip at (lastRect.right, lastRect.bottom)
+                        var endLeft = Math.max(2, Math.min(vw - handleSize - 2, lastRect.right));
+                        var endTop = Math.max(2, Math.min(vh - handleSize - 2, lastRect.bottom + 1));
+                        els.endHandle.style.left = endLeft + 'px';
+                        els.endHandle.style.top = endTop + 'px';
+                        els.endHandle.classList.toggle('dragging', draggingWhich === 'end');
+
+                        var barObj = null;
+                        var doneObj = null;
+                        var closeObj = null;
+
+                        if (showBar) {
+                            els.bar.style.display = 'inline-flex';
+                            var barRectMeasure = els.bar.getBoundingClientRect();
+                            var barW = barRectMeasure.width || 132;
+                            var barH = barRectMeasure.height || 38;
+                            var centerX = (firstRect.left + lastRect.right) / 2;
+                            if (Math.abs(lastRect.top - firstRect.top) > 4) {
+                                centerX = vw / 2;
+                            }
+                            var barLeft = Math.max(12, Math.min(vw - barW - 12, centerX - barW / 2));
+                            var barTop = firstRect.top - barH - 12;
+                            if (barTop < 12) {
+                                barTop = Math.max(endTop, startTop) + handleSize + 10;
+                            }
+                            barTop = Math.max(12, Math.min(vh - barH - 12, barTop));
+                            els.bar.style.left = barLeft + 'px';
+                            els.bar.style.top = barTop + 'px';
+
+                            barObj = normRect(els.bar.getBoundingClientRect(), vw, vh);
+                            doneObj = normRect(els.btnDone.getBoundingClientRect(), vw, vh);
+                            closeObj = normRect(els.btnClose.getBoundingClientRect(), vw, vh);
+                        } else {
+                            els.bar.style.display = 'none';
+                        }
+
+                        var startHitX = (startLeft + handleSize * 0.5) / vw;
+                        var startHitY = (startTop + handleSize * 0.5) / vh;
+                        var endHitX = (endLeft + handleSize * 0.5) / vw;
+                        var endHitY = (endTop + handleSize * 0.5) / vh;
+
+                        return JSON.stringify({
+                            active: true,
+                            text: text,
+                            start: { x: Math.max(0, Math.min(1, startHitX)), y: Math.max(0, Math.min(1, startHitY)) },
+                            end: { x: Math.max(0, Math.min(1, endHitX)), y: Math.max(0, Math.min(1, endHitY)) },
+                            bar: barObj,
+                            btnDone: doneObj,
+                            btnClose: closeObj
+                        });
+                    }
+
+                    function makeBoundaryRange(container, offset) {
+                        var r = document.createRange();
+                        r.setStart(container, offset);
+                        r.setEnd(container, offset);
+                        return r;
+                    }
+
+                    function applyCombinedRange(fixedRange, focusRange, showBar, draggingWhich) {
+                        if (!fixedRange || !focusRange) {
+                            return renderSelectionOverlay(showBar, draggingWhich);
+                        }
+                        var combined = document.createRange();
+                        var focusStartsBeforeFixed = focusRange.compareBoundaryPoints(Range.START_TO_START, fixedRange) < 0;
+                        if (focusStartsBeforeFixed) {
+                            combined.setStart(focusRange.startContainer, focusRange.startOffset);
+                            combined.setEnd(fixedRange.endContainer, fixedRange.endOffset);
+                        } else {
+                            var focusEndsAfterFixed = focusRange.compareBoundaryPoints(Range.END_TO_END, fixedRange) > 0;
+                            if (focusEndsAfterFixed) {
+                                combined.setStart(fixedRange.startContainer, fixedRange.startOffset);
+                                combined.setEnd(focusRange.endContainer, focusRange.endOffset);
+                            } else {
+                                combined.setStart(fixedRange.startContainer, fixedRange.startOffset);
+                                combined.setEnd(fixedRange.endContainer, fixedRange.endOffset);
+                            }
+                        }
+                        if (cleanSelectedText(combined.toString()).length === 0) {
+                            return renderSelectionOverlay(showBar, draggingWhich);
+                        }
+                        selCurrentRange = combined;
+                        var sel = window.getSelection();
+                        if (sel) {
+                            sel.removeAllRanges();
+                            sel.addRange(combined);
+                        }
+                        return renderSelectionOverlay(showBar, draggingWhich);
+                    }
+
                     window.clearTextSelection = function() {
                         selAnchorRange = null;
+                        selCurrentRange = null;
+                        selStartEdgeRange = null;
+                        selEndEdgeRange = null;
+                        hideSelectionOverlay();
                         try {
                             var sel = window.getSelection();
                             if (sel) sel.removeAllRanges();
                         } catch (e) {}
+                        return emptySelectionJson();
                     };
 
                     window.selectWordAtPoint = function(xNorm, yNorm) {
@@ -1080,18 +1396,21 @@ object ReaderWebViewPaginator {
                             var cssY = Math.max(0, Math.min(window.innerHeight, yNorm * window.innerHeight));
                             var range = getWordRangeAtCssPoint(cssX, cssY);
                             if (!range) {
-                                selAnchorRange = null;
-                                return '';
+                                window.clearTextSelection();
+                                return emptySelectionJson();
                             }
                             selAnchorRange = range.cloneRange();
+                            selCurrentRange = range.cloneRange();
+                            selStartEdgeRange = makeBoundaryRange(range.startContainer, range.startOffset);
+                            selEndEdgeRange = makeBoundaryRange(range.endContainer, range.endOffset);
                             var sel = window.getSelection();
                             if (sel) {
                                 sel.removeAllRanges();
                                 sel.addRange(range);
                             }
-                            return cleanSelectedText(range.toString());
+                            return renderSelectionOverlay(false, 'end');
                         } catch (e) {
-                            return '';
+                            return emptySelectionJson();
                         }
                     };
 
@@ -1103,34 +1422,61 @@ object ReaderWebViewPaginator {
                             var cssX = Math.max(0, Math.min(window.innerWidth, xNorm * window.innerWidth));
                             var cssY = Math.max(0, Math.min(window.innerHeight, yNorm * window.innerHeight));
                             var focusRange = getWordRangeAtCssPoint(cssX, cssY);
-                            if (!focusRange) return '';
-
-                            var combined = document.createRange();
-                            var startsBefore = selAnchorRange.compareBoundaryPoints(Range.START_TO_START, focusRange) <= 0;
-                            if (startsBefore) {
-                                combined.setStart(selAnchorRange.startContainer, selAnchorRange.startOffset);
-                                combined.setEnd(focusRange.endContainer, focusRange.endOffset);
-                            } else {
-                                combined.setStart(focusRange.startContainer, focusRange.startOffset);
-                                combined.setEnd(selAnchorRange.endContainer, selAnchorRange.endOffset);
-                            }
-
-                            var sel = window.getSelection();
-                            if (sel) {
-                                sel.removeAllRanges();
-                                sel.addRange(combined);
-                            }
-                            return cleanSelectedText(combined.toString());
+                            if (!focusRange) return renderSelectionOverlay(false, 'end');
+                            var draggingWhich = focusRange.compareBoundaryPoints(Range.START_TO_START, selAnchorRange) < 0 ? 'start' : 'end';
+                            return applyCombinedRange(selAnchorRange, focusRange, false, draggingWhich);
                         } catch (e) {
-                            return '';
+                            return emptySelectionJson();
+                        }
+                    };
+
+                    window.dragSelectionHandle = function(which, xNorm, yNorm) {
+                        try {
+                            if (!selCurrentRange) return emptySelectionJson();
+                            var cssX = Math.max(0, Math.min(window.innerWidth, xNorm * window.innerWidth));
+                            var cssY = Math.max(0, Math.min(window.innerHeight, yNorm * window.innerHeight));
+                            var focusRange = getWordRangeAtCssPoint(cssX, cssY);
+                            if (!focusRange) return renderSelectionOverlay(false, which);
+                            var fixedEdge = which === 'start' ? selEndEdgeRange : selStartEdgeRange;
+                            if (!fixedEdge) {
+                                fixedEdge = which === 'start'
+                                    ? makeBoundaryRange(selCurrentRange.endContainer, selCurrentRange.endOffset)
+                                    : makeBoundaryRange(selCurrentRange.startContainer, selCurrentRange.startOffset);
+                            }
+                            return applyCombinedRange(fixedEdge, focusRange, false, which);
+                        } catch (e) {
+                            return emptySelectionJson();
+                        }
+                    };
+
+                    window.finishSelectionDrag = function() {
+                        try {
+                            if (!selCurrentRange) {
+                                var sel = window.getSelection();
+                                if (sel && sel.rangeCount > 0) {
+                                    selCurrentRange = sel.getRangeAt(0).cloneRange();
+                                }
+                            }
+                            if (!selCurrentRange) {
+                                hideSelectionOverlay();
+                                return emptySelectionJson();
+                            }
+                            selStartEdgeRange = makeBoundaryRange(selCurrentRange.startContainer, selCurrentRange.startOffset);
+                            selEndEdgeRange = makeBoundaryRange(selCurrentRange.endContainer, selCurrentRange.endOffset);
+                            selAnchorRange = null;
+                            return renderSelectionOverlay(true, null);
+                        } catch (e) {
+                            return emptySelectionJson();
                         }
                     };
 
                     window.commitTextSelection = function() {
                         try {
                             var sel = window.getSelection();
-                            var text = sel ? cleanSelectedText(sel.toString()) : '';
-                            selAnchorRange = null;
+                            var text = selCurrentRange
+                                ? cleanSelectedText(selCurrentRange.toString())
+                                : (sel ? cleanSelectedText(sel.toString()) : '');
+                            window.clearTextSelection();
                             if (text.length > 0 && window.ReaderBridge && window.ReaderBridge.onWordClick) {
                                 window.ReaderBridge.onWordClick(text);
                             }
