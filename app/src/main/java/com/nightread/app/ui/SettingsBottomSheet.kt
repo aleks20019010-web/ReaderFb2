@@ -361,6 +361,112 @@ class SettingsBottomSheet : DialogFragment() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
+        // 7c_3. Warm Night Filter Switch, Intensity & Presets
+        val switchAmberFilter = view.findViewById<SwitchCompat>(R.id.switchAmberFilter)
+        val layoutAmberFilterIntensity = view.findViewById<LinearLayout>(R.id.layoutAmberFilterIntensity)
+        val tvAmberFilterIntensityValue = view.findViewById<TextView>(R.id.tvAmberFilterIntensityValue)
+        val seekBarAmberFilterIntensity = view.findViewById<SeekBar>(R.id.seekBarAmberFilterIntensity)
+        val btnWarmSoft = view.findViewById<TextView>(R.id.btnWarmSoft)
+        val btnWarmEvening = view.findViewById<TextView>(R.id.btnWarmEvening)
+        val btnWarmNight = view.findViewById<TextView>(R.id.btnWarmNight)
+
+        fun updateWarmPresetStyles(intensity: Int) {
+            val isDark = SettingsManager.getReadingTheme(context).let { it == "dark" || it == "contrast" || it == "amoled" }
+            val isSepia = SettingsManager.getReadingTheme(context).let { it == "sepia" || it == "sepia_contrast" }
+            val activeBg = when {
+                isDark -> Color.parseColor("#E5C07B")
+                isSepia -> Color.parseColor("#B87A2A")
+                else -> Color.parseColor("#1D4ED8")
+            }
+            val activeText = if (isDark) Color.parseColor("#12141A") else Color.WHITE
+            val idleBg = when {
+                isDark -> Color.parseColor("#1C253B")
+                isSepia -> Color.parseColor("#EFE3C8")
+                else -> Color.parseColor("#F1F5F9")
+            }
+            val idleStroke = when {
+                isDark -> Color.parseColor("#33FFFFFF")
+                isSepia -> Color.parseColor("#335B4636")
+                else -> Color.parseColor("#22000000")
+            }
+            val idleText = when {
+                isDark -> Color.parseColor("#CBD2DF")
+                isSepia -> Color.parseColor("#5B4636")
+                else -> Color.parseColor("#475569")
+            }
+            fun stylePill(tv: TextView?, active: Boolean) {
+                if (tv == null) return
+                tv.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 16f
+                    setColor(if (active) activeBg else idleBg)
+                    if (!active) setStroke(2, idleStroke)
+                }
+                tv.setTextColor(if (active) activeText else idleText)
+            }
+            stylePill(btnWarmSoft, intensity in 15..35)
+            stylePill(btnWarmEvening, intensity in 36..62)
+            stylePill(btnWarmNight, intensity >= 63)
+        }
+
+        val initialAmberEnabled = SettingsManager.isAmberFilterEnabled(context)
+        val initialAmberIntensity = SettingsManager.getAmberFilterIntensity(context)
+        switchAmberFilter?.isChecked = initialAmberEnabled
+        layoutAmberFilterIntensity?.visibility = if (initialAmberEnabled) View.VISIBLE else View.GONE
+        tvAmberFilterIntensityValue?.text = "$initialAmberIntensity%"
+        seekBarAmberFilterIntensity?.progress = initialAmberIntensity
+        updateWarmPresetStyles(initialAmberIntensity)
+
+        fun applyWarmPreset(value: Int) {
+            SettingsManager.setAmberFilterEnabled(context, true)
+            SettingsManager.setAmberFilterIntensity(context, value)
+            switchAmberFilter?.isChecked = true
+            layoutAmberFilterIntensity?.visibility = View.VISIBLE
+            seekBarAmberFilterIntensity?.progress = value
+            tvAmberFilterIntensityValue?.text = "$value%"
+            updateWarmPresetStyles(value)
+        }
+
+        btnWarmSoft?.setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            applyWarmPreset(25)
+        }
+        btnWarmEvening?.setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            applyWarmPreset(50)
+        }
+        btnWarmNight?.setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            applyWarmPreset(75)
+        }
+
+        switchAmberFilter?.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isAmberFilterEnabled(context)) {
+                SettingsManager.setAmberFilterEnabled(context, isChecked)
+                layoutAmberFilterIntensity?.visibility = if (isChecked) View.VISIBLE else View.GONE
+                if (isChecked && SettingsManager.getAmberFilterIntensity(context) <= 0) {
+                    applyWarmPreset(30)
+                }
+            }
+        }
+
+        seekBarAmberFilterIntensity?.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                tvAmberFilterIntensityValue?.text = "$progress%"
+                updateWarmPresetStyles(progress)
+                if (fromUser) {
+                    SettingsManager.setAmberFilterIntensity(context, progress)
+                    if (progress == 0 && SettingsManager.isAmberFilterEnabled(context)) {
+                        SettingsManager.setAmberFilterEnabled(context, false)
+                    } else if (progress > 0 && !SettingsManager.isAmberFilterEnabled(context)) {
+                        SettingsManager.setAmberFilterEnabled(context, true)
+                    }
+                }
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
         // 7d. Sleep Timer Switches & Seekbar Hookup
         val switchSleepTimer = view.findViewById<SwitchCompat>(R.id.switchSleepTimer)
         val layoutSleepTimerDuration = view.findViewById<LinearLayout>(R.id.layoutSleepTimerDuration)
@@ -639,6 +745,15 @@ class SettingsBottomSheet : DialogFragment() {
             layoutExtraDimIntensity.visibility = View.VISIBLE
             tvExtraDimIntensityValue.text = "30%"
             seekBarExtraDimIntensity.progress = 30
+
+            // Warm Night Filter Controls
+            SettingsManager.setAmberFilterEnabled(context, true)
+            SettingsManager.setAmberFilterIntensity(context, 40)
+            switchAmberFilter?.isChecked = true
+            layoutAmberFilterIntensity?.visibility = View.VISIBLE
+            tvAmberFilterIntensityValue?.text = "40%"
+            seekBarAmberFilterIntensity?.progress = 40
+            updateWarmPresetStyles(40)
             
             // Sleep Timer Controls
             switchSleepTimer.isChecked = true
@@ -986,6 +1101,8 @@ class SettingsBottomSheet : DialogFragment() {
             R.id.tvFontWeightValue,
             R.id.tvBedtimeTitle,
             R.id.tvExtraDimIntensityValue,
+            R.id.tvAmberFilterTitle,
+            R.id.tvAmberFilterIntensityValue,
             R.id.tvLineSpacingValue,
             R.id.tvSideMarginsValue,
             R.id.tvParagraphIndentValue,
@@ -1020,6 +1137,8 @@ class SettingsBottomSheet : DialogFragment() {
             R.id.tvExtraDimDesc,
             R.id.tvExtraDimIntensityLabel,
             R.id.tvExtraDimIntensityDesc,
+            R.id.tvAmberFilterDesc,
+            R.id.tvAmberFilterIntensityLabel,
             R.id.tvLineSpacingLabel,
             R.id.tvLineSpacingDesc,
             R.id.tvSideMarginsLabel,
@@ -1062,6 +1181,7 @@ class SettingsBottomSheet : DialogFragment() {
         val seekBarFontSize = rootView.findViewById<SeekBar>(R.id.seekBarFontSize)
         val seekBarFontWeight = rootView.findViewById<SeekBar>(R.id.seekBarFontWeight)
         val seekBarExtraDimIntensity = rootView.findViewById<SeekBar>(R.id.seekBarExtraDimIntensity)
+        val seekBarAmberFilterIntensity = rootView.findViewById<SeekBar>(R.id.seekBarAmberFilterIntensity)
         val seekBarSleepTimer = rootView.findViewById<SeekBar>(R.id.seekBarSleepTimer)
         val seekBarLineSpacing = rootView.findViewById<SeekBar>(R.id.seekBarLineSpacing)
         seekBarFontSize?.progressTintList = ColorStateList.valueOf(accentColor)
@@ -1070,6 +1190,8 @@ class SettingsBottomSheet : DialogFragment() {
         seekBarFontWeight?.thumbTintList = ColorStateList.valueOf(accentColor)
         seekBarExtraDimIntensity?.progressTintList = ColorStateList.valueOf(accentColor)
         seekBarExtraDimIntensity?.thumbTintList = ColorStateList.valueOf(accentColor)
+        seekBarAmberFilterIntensity?.progressTintList = ColorStateList.valueOf(accentColor)
+        seekBarAmberFilterIntensity?.thumbTintList = ColorStateList.valueOf(accentColor)
         seekBarSleepTimer?.progressTintList = ColorStateList.valueOf(accentColor)
         seekBarSleepTimer?.thumbTintList = ColorStateList.valueOf(accentColor)
         seekBarLineSpacing?.progressTintList = ColorStateList.valueOf(accentColor)
@@ -1117,6 +1239,7 @@ class SettingsBottomSheet : DialogFragment() {
             R.id.switchAutoScroll,
             R.id.switchAutoBrightness,
             R.id.switchExtraDim,
+            R.id.switchAmberFilter,
             R.id.switchSleepTimer,
             R.id.switchShakeToExtend,
             R.id.switchHapticFeedback,
@@ -1227,6 +1350,17 @@ class SettingsBottomSheet : DialogFragment() {
 
         btnFontMono?.background = createFontButtonBg(isMonoSelected)
         btnFontMono?.setTextColor(if (isMonoSelected) cardBgColor else textSecondaryColor)
+
+        val currentWarmth = SettingsManager.getAmberFilterIntensity(context)
+        val warmBtnSoft = rootView.findViewById<TextView>(R.id.btnWarmSoft)
+        val warmBtnEvening = rootView.findViewById<TextView>(R.id.btnWarmEvening)
+        val warmBtnNight = rootView.findViewById<TextView>(R.id.btnWarmNight)
+        warmBtnSoft?.background = createFontButtonBg(currentWarmth in 15..35)
+        warmBtnSoft?.setTextColor(if (currentWarmth in 15..35) cardBgColor else textSecondaryColor)
+        warmBtnEvening?.background = createFontButtonBg(currentWarmth in 36..62)
+        warmBtnEvening?.setTextColor(if (currentWarmth in 36..62) cardBgColor else textSecondaryColor)
+        warmBtnNight?.background = createFontButtonBg(currentWarmth >= 63)
+        warmBtnNight?.setTextColor(if (currentWarmth >= 63) cardBgColor else textSecondaryColor)
     }
 
     override fun onStart() {

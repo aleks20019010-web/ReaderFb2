@@ -727,6 +727,7 @@ object CloudProgressSyncHelper {
         currentCoroutineContext().ensureActive()
         if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
 
+        val notesSyncStartedAt = System.currentTimeMillis()
         val database = AppDatabase.getDatabase(context)
         val noteDao = database.noteDao()
         val allBooks = runCatching { database.bookDao().getAllBooksSync() }.getOrDefault(emptyList())
@@ -840,6 +841,7 @@ object CloudProgressSyncHelper {
             )
             backend.uploadJson(context, notesPath, bundleAdapter.toJson(bundle))
         }
+        SyncOutboxManager.markNotesSynced(context, notesSyncStartedAt)
 
         Log.d(TAG, "[${backend.displayName}] Notes synced: downloaded=${toInsert.size}, uploaded=$uploadedNewNotes, pruned=$prunedRemoteCount")
         toInsert.size to uploadedNewNotes

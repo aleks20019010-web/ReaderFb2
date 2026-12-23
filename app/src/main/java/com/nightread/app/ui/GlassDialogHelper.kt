@@ -77,6 +77,7 @@ object GlassDialogHelper {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
+            window.setWindowAnimations(R.style.NightReadDialogAnimation)
         }
     }
 

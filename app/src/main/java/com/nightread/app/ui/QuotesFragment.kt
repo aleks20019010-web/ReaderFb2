@@ -61,6 +61,26 @@ class QuotesFragment : Fragment() {
         }
         view.findViewById<TextView>(R.id.header_title)?.text = getString(R.string.drawer_quotes)
 
+        view.findViewById<LinearLayout>(R.id.header_actions)?.apply {
+            visibility = View.VISIBLE
+            removeAllViews()
+            val dp = resources.displayMetrics.density
+            val size = (40 * dp).toInt()
+            val btnGlobalSearch = ImageButton(requireContext()).apply {
+                layoutParams = LinearLayout.LayoutParams(size, size)
+                setImageResource(R.drawable.ic_action_search)
+                imageTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#E5C07B"))
+                val outValue = android.util.TypedValue()
+                context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, outValue, true)
+                setBackgroundResource(outValue.resourceId)
+                contentDescription = "Глобальный поиск"
+                setOnClickListener {
+                    GlobalSearchBottomSheet.show(childFragmentManager, searchQuery)
+                }
+            }
+            addView(btnGlobalSearch)
+        }
+
         etSearch = view.findViewById(R.id.etQuotesSearch)
         btnExport = view.findViewById(R.id.btnExportQuotes)
         layoutBookChips = view.findViewById(R.id.layoutBookFilterChips)

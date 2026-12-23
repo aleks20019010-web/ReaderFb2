@@ -78,6 +78,7 @@ fun LibraryComposeUI(
     onBatchWantToReadClicked: () -> Unit = {},
     onSearchQueryChanged: (String) -> Unit = {},
     onSearchActiveChanged: (Boolean) -> Unit = {},
+    onGlobalSearchClicked: () -> Unit = {},
     onScanClicked: () -> Unit,
     onSearchClicked: () -> Unit = {},
     onViewModeClicked: () -> Unit = {},
@@ -167,6 +168,36 @@ fun LibraryComposeUI(
                     ),
                     shape = RoundedCornerShape(14.dp)
                 )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(colorScheme.surface.copy(alpha = 0.85f))
+                            .border(1.dp, Color(0x55E5C07B), RoundedCornerShape(999.dp))
+                            .clickable { onGlobalSearchClicked() }
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = Color(0xFFE5C07B),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Поиск по всем книгам, заметкам и закладкам",
+                            color = colorScheme.onSurface,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
             }
 
             if (visibleBanner && (isScanning || scanProgressText.isNotEmpty())) {

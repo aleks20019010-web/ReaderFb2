@@ -11,19 +11,19 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
-import androidx.work.workDataOf
 import com.nightread.app.data.AutoSyncStatus
 import com.nightread.app.data.CloudProgressSyncHelper
 import com.nightread.app.data.KaraDavManager
 import com.nightread.app.data.SyncBackendFactory
 import com.nightread.app.data.SyncCancellationManager
+import com.nightread.app.data.SyncOutboxManager
 import com.nightread.app.data.SyncSettingsManager
 import com.nightread.app.data.YandexDiskManager
 import java.util.concurrent.TimeUnit
 
 /**
- * Lightweight background worker that uploads reading progress when closing a book
- * or minimizing the app, constrained to active network connectivity.
+ * Lightweight background worker that drains the durable offline outbox of reading progress
+ * and dirty notes when closing a book, minimizing the app, or regaining connectivity.
  */
 class ProgressSyncWorker(
     context: Context,
@@ -38,19 +38,15 @@ class ProgressSyncWorker(
             return Result.success()
         }
 
-        val sha1 = inputData.getString(KEY_BOOK_SHA1) ?: return Result.failure()
-        val charOffset = inputData.getInt(KEY_CHAR_OFFSET, -1)
-        val localTimestamp = inputData.getLong(KEY_TIMESTAMP, 0L)
-        if (charOffset <= 0) return Result.success()
-
-        if (SyncBackendFactory.getConfiguredBackends(ctx).isEmpty()) {
+        val backends = SyncBackendFactory.getConfiguredBackends(ctx)
+        if (backends.isEmpty()) {
             Log.d(TAG, "No sync providers configured, skipping progress push")
             SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.IDLE)
             return Result.success()
         }
 
         if (SyncSettingsManager.isSyncing(ctx)) {
-            Log.d(TAG, "Full sync is currently active; retrying progress push later for SHA1=$sha1")
+            Log.d(TAG, "Full sync is currently active; retrying outbox drain later")
             SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.DEFERRED)
             return Result.retry()
         }
@@ -60,43 +56,113 @@ class ProgressSyncWorker(
             SyncCancellationManager.reset()
         }
 
-        if (!SyncSettingsManager.hasUnsyncedProgress(ctx, sha1, charOffset, localTimestamp)) {
-            Log.d(TAG, "Progress already pushed for SHA1=$sha1 (offset=$charOffset), skipping")
+        // Seed outbox with inputData fallback if invoked with legacy single-book parameters
+        val inputSha1 = inputData.getString(KEY_BOOK_SHA1)
+        val inputOffset = inputData.getInt(KEY_CHAR_OFFSET, -1)
+        val inputTs = inputData.getLong(KEY_TIMESTAMP, 0L)
+        if (!inputSha1.isNullOrBlank() && inputOffset > 0 &&
+            SyncSettingsManager.hasUnsyncedProgress(ctx, inputSha1, inputOffset, inputTs)
+        ) {
+            SyncOutboxManager.enqueueProgress(ctx, inputSha1, inputOffset, inputTs)
+        }
+
+        val pendingEntries = SyncOutboxManager.getPendingProgressEntries(ctx)
+        val notesDirty = SyncOutboxManager.isNotesDirty(ctx)
+        if (pendingEntries.isEmpty() && !notesDirty) {
+            Log.d(TAG, "Outbox is empty, nothing to push")
             return Result.success()
         }
 
-        Log.d(TAG, "Starting background progress sync for book: SHA1=$sha1, offset=$charOffset")
+        Log.d(TAG, "Draining sync outbox: progressEntries=${pendingEntries.size}, notesDirty=$notesDirty")
         SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.SYNCING)
-        return try {
-            val uploaded = CloudProgressSyncHelper.pushProgressToConfiguredBackends(
-                context = ctx,
-                sha1 = sha1,
-                progressChar = charOffset,
-                respectGlobalCancel = false
-            )
-            if (uploaded) {
-                SyncSettingsManager.markProgressPushed(ctx, sha1, charOffset, localTimestamp)
+
+        var anySuccess = false
+        var anyFailure = false
+
+        try {
+            for (entry in pendingEntries) {
+                if (!SyncSettingsManager.hasUnsyncedProgress(ctx, entry.sha1, entry.charOffset, entry.timestamp)) {
+                    SyncOutboxManager.markProgressUploaded(ctx, entry.sha1, entry.charOffset, entry.timestamp)
+                    continue
+                }
+                try {
+                    val uploaded = CloudProgressSyncHelper.pushProgressToConfiguredBackends(
+                        context = ctx,
+                        sha1 = entry.sha1,
+                        progressChar = entry.charOffset,
+                        respectGlobalCancel = false
+                    )
+                    if (uploaded) {
+                        SyncSettingsManager.markProgressPushed(ctx, entry.sha1, entry.charOffset, entry.timestamp)
+                        SyncOutboxManager.markProgressUploaded(ctx, entry.sha1, entry.charOffset, entry.timestamp)
+                        anySuccess = true
+                        Log.d(TAG, "Uploaded queued progress for SHA1=${entry.sha1} (offset=${entry.charOffset})")
+                    } else {
+                        SyncOutboxManager.recordAttemptFailure(ctx, entry.sha1, "No reachable backend")
+                        anyFailure = true
+                        Log.d(TAG, "Deferred queued progress (no reachable backend) for SHA1=${entry.sha1}")
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    SyncOutboxManager.recordAttemptFailure(ctx, entry.sha1, e.message)
+                    anyFailure = true
+                    Log.e(TAG, "Error uploading queued progress for SHA1=${entry.sha1}", e)
+                }
+            }
+
+            if (SyncOutboxManager.isNotesDirty(ctx)) {
+                val syncStartMs = System.currentTimeMillis()
+                var notesSynced = false
+                for (backend in backends) {
+                    if (!backend.isConfigured(ctx) || !backend.hasNetworkConnection(ctx)) continue
+                    try {
+                        CloudProgressSyncHelper.syncNotesWithBackend(ctx, backend)
+                        notesSynced = true
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed syncing dirty notes to ${backend.displayName}: ${e.message}")
+                    }
+                }
+                if (notesSynced) {
+                    SyncOutboxManager.markNotesSynced(ctx, syncStartMs)
+                    anySuccess = true
+                } else {
+                    anyFailure = true
+                }
+            }
+
+            SyncOutboxManager.refreshPendingCount(ctx)
+            val stillPending = SyncOutboxManager.hasPending(ctx)
+
+            return if (!stillPending && !anyFailure) {
                 SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.SUCCESS)
-                Log.d(TAG, "Background progress sync completed for SHA1=$sha1 (offset=$charOffset)")
                 Result.success()
             } else {
-                Log.d(TAG, "Background progress sync deferred (no reachable backend) for SHA1=$sha1")
-                SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.DEFERRED)
-                if (runAttemptCount >= MAX_RETRIES) Result.success() else Result.retry()
+                // Keep failed entries safely inside SyncOutboxManager — never silently drop them.
+                SyncSettingsManager.setAutoSyncStatus(
+                    ctx,
+                    if (anySuccess) AutoSyncStatus.PENDING else AutoSyncStatus.DEFERRED
+                )
+                if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.success()
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
+            SyncOutboxManager.refreshPendingCount(ctx)
             SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.DEFERRED)
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Error uploading progress in background for SHA1=$sha1 (attempt=$runAttemptCount)", e)
+            Log.e(TAG, "Unexpected error draining sync outbox (attempt=$runAttemptCount)", e)
+            SyncOutboxManager.refreshPendingCount(ctx)
             SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.DEFERRED)
-            if (runAttemptCount >= MAX_RETRIES) Result.failure() else Result.retry()
+            return if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.success()
         }
     }
 
     companion object {
         private const val TAG = "ProgressSyncWorker"
         private const val WORK_TAG = "AutoProgressSyncWork"
+        private const val UNIQUE_OUTBOX_WORK = "ProgressSync_Outbox"
         private const val KEY_BOOK_SHA1 = "BOOK_SHA1"
         private const val KEY_CHAR_OFFSET = "CHAR_OFFSET"
         private const val KEY_TIMESTAMP = "LOCAL_TIMESTAMP"
@@ -106,40 +172,14 @@ class ProgressSyncWorker(
             return YandexDiskManager.isAuthorized(context) || KaraDavManager.isConfigured(context)
         }
 
-        /**
-         * Enqueues a lightweight progress upload task with NetworkType.CONNECTED constraint,
-         * short coalescing delay, and exponential backoff.
-         */
-        fun scheduleProgressSync(
-            context: Context,
-            sha1: String,
-            charOffset: Int,
-            timestamp: Long = 0L,
-            delaySeconds: Long = 2L
-        ) {
+        private fun enqueueOutboxDrain(context: Context, delaySeconds: Long) {
             val appCtx = context.applicationContext
-            if (sha1.isBlank() || charOffset <= 0) return
-            if (!SyncSettingsManager.isAutoProgressPushEnabled(appCtx)) return
-            if (!hasAnyConfiguredProvider(appCtx)) return
-
-            val effectiveTs = if (timestamp > 0L) timestamp else System.currentTimeMillis()
-            if (!SyncSettingsManager.hasUnsyncedProgress(appCtx, sha1, charOffset, effectiveTs)) {
-                return
-            }
-
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
 
-            val data = workDataOf(
-                KEY_BOOK_SHA1 to sha1,
-                KEY_CHAR_OFFSET to charOffset,
-                KEY_TIMESTAMP to effectiveTs
-            )
-
             val workRequest = OneTimeWorkRequestBuilder<ProgressSyncWorker>()
                 .setConstraints(constraints)
-                .setInputData(data)
                 .setInitialDelay(delaySeconds.coerceAtLeast(0L), TimeUnit.SECONDS)
                 .addTag(WORK_TAG)
                 .setBackoffCriteria(
@@ -150,30 +190,66 @@ class ProgressSyncWorker(
                 .build()
 
             WorkManager.getInstance(appCtx).enqueueUniqueWork(
-                "ProgressSync_$sha1",
+                UNIQUE_OUTBOX_WORK,
                 ExistingWorkPolicy.REPLACE,
                 workRequest
             )
             SyncSettingsManager.setAutoSyncStatus(appCtx, AutoSyncStatus.PENDING)
-            Log.d(TAG, "Enqueued background progress sync for SHA1=$sha1, offset=$charOffset, delay=${delaySeconds}s")
         }
 
         /**
-         * Checks the most recently read book and schedules a background progress push
-         * if there are unsynced local changes (e.g., when the user minimizes the app).
+         * Persists the book's reading progress into the durable offline outbox and enqueues
+         * a lightweight background drain task with NetworkType.CONNECTED constraint.
          */
-        fun schedulePendingSync(context: Context, delaySeconds: Long = 3L) {
+        fun scheduleProgressSync(
+            context: Context,
+            sha1: String,
+            charOffset: Int,
+            timestamp: Long = 0L,
+            delaySeconds: Long = 2L
+        ) {
             val appCtx = context.applicationContext
+            if (sha1.isBlank() || charOffset <= 0) return
+
+            val effectiveTs = if (timestamp > 0L) timestamp else System.currentTimeMillis()
+            if (!SyncSettingsManager.hasUnsyncedProgress(appCtx, sha1, charOffset, effectiveTs)) {
+                return
+            }
+
+            // Always persist to the durable outbox so switching books offline never loses Book A.
+            SyncOutboxManager.enqueueProgress(appCtx, sha1, charOffset, effectiveTs)
+
             if (!SyncSettingsManager.isAutoProgressPushEnabled(appCtx)) return
             if (!hasAnyConfiguredProvider(appCtx)) return
 
-            val lastSha1 = SyncSettingsManager.getLastReadBookSha1(appCtx) ?: return
-            val sp = appCtx.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
-            val offset = sp.getInt("book_char_offset_$lastSha1", -1)
-            val timestamp = sp.getLong("book_last_timestamp_$lastSha1", 0L)
-            if (offset > 0 && SyncSettingsManager.hasUnsyncedProgress(appCtx, lastSha1, offset, timestamp)) {
-                scheduleProgressSync(appCtx, lastSha1, offset, timestamp, delaySeconds)
+            enqueueOutboxDrain(appCtx, delaySeconds)
+            Log.d(TAG, "Enqueued outbox drain for SHA1=$sha1, offset=$charOffset, delay=${delaySeconds}s")
+        }
+
+        /**
+         * Checks the durable outbox (plus the most recently read book for legacy fallback)
+         * and schedules a background drain whenever unsynced progress or dirty notes exist.
+         */
+        fun schedulePendingSync(context: Context, delaySeconds: Long = 3L) {
+            val appCtx = context.applicationContext
+
+            val lastSha1 = SyncSettingsManager.getLastReadBookSha1(appCtx)
+            if (lastSha1 != null) {
+                val sp = appCtx.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
+                val offset = sp.getInt("book_char_offset_$lastSha1", -1)
+                val timestamp = sp.getLong("book_last_timestamp_$lastSha1", 0L)
+                if (offset > 0 && SyncSettingsManager.hasUnsyncedProgress(appCtx, lastSha1, offset, timestamp)) {
+                    SyncOutboxManager.enqueueProgress(appCtx, lastSha1, offset, timestamp)
+                }
             }
+
+            SyncOutboxManager.refreshPendingCount(appCtx)
+            if (!SyncOutboxManager.hasPending(appCtx)) return
+            if (!SyncSettingsManager.isAutoProgressPushEnabled(appCtx)) return
+            if (!hasAnyConfiguredProvider(appCtx)) return
+
+            enqueueOutboxDrain(appCtx, delaySeconds)
+            Log.d(TAG, "Scheduled pending outbox drain (count=${SyncOutboxManager.getPendingCount(appCtx)})")
         }
     }
 }

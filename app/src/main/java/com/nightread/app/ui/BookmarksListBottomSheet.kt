@@ -508,7 +508,7 @@ class BookmarksListBottomSheet : DialogFragment() {
             val params = window.attributes
             params.y = 24
             window.attributes = params
-            window.setWindowAnimations(android.R.style.Animation_InputMethod)
+            window.setWindowAnimations(R.style.NightReadBottomSheetAnimation)
         }
     }
 }

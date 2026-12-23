@@ -276,4 +276,9 @@ class SelectionBottomSheet : BottomSheetDialogFragment() {
 
         return view
     }
+
+    override fun onStart() {
+        super.onStart()
+        dialog?.window?.setWindowAnimations(R.style.NightReadBottomSheetAnimation)
+    }
 }

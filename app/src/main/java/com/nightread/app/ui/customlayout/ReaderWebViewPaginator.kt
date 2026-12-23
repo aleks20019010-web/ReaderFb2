@@ -186,6 +186,31 @@ object ReaderWebViewPaginator {
                         padding: 8px 11px !important;
                         min-width: 30px;
                     }
+                    #nr-sel-edge-glow-left,
+                    #nr-sel-edge-glow-right {
+                        position: fixed;
+                        top: 0;
+                        bottom: 0;
+                        width: 44px;
+                        padding: 0 !important;
+                        margin: 0 !important;
+                        pointer-events: none;
+                        z-index: 99998;
+                        opacity: 0;
+                        transition: opacity 0.16s ease-out;
+                    }
+                    #nr-sel-edge-glow-left {
+                        left: 0;
+                        background: linear-gradient(90deg, rgba(229, 192, 123, 0.42) 0%, rgba(229, 192, 123, 0.0) 100%);
+                    }
+                    #nr-sel-edge-glow-right {
+                        right: 0;
+                        background: linear-gradient(270deg, rgba(229, 192, 123, 0.42) 0%, rgba(229, 192, 123, 0.0) 100%);
+                    }
+                    #nr-sel-edge-glow-left.active,
+                    #nr-sel-edge-glow-right.active {
+                        opacity: 1;
+                    }
                     mark.nr-tts-active {
                         background-color: $ttsHighlightBg;
                         color: inherit !important;
@@ -1165,6 +1190,11 @@ object ReaderWebViewPaginator {
                         var root = document.createElement('div');
                         root.id = 'nr-sel-overlay';
 
+                        var edgeGlowLeft = document.createElement('div');
+                        edgeGlowLeft.id = 'nr-sel-edge-glow-left';
+                        var edgeGlowRight = document.createElement('div');
+                        edgeGlowRight.id = 'nr-sel-edge-glow-right';
+
                         var startEdge = document.createElement('div');
                         startEdge.className = 'nr-sel-edge';
                         var endEdge = document.createElement('div');
@@ -1196,10 +1226,14 @@ object ReaderWebViewPaginator {
                         root.appendChild(startHandle);
                         root.appendChild(endHandle);
                         root.appendChild(bar);
+                        document.body.appendChild(edgeGlowLeft);
+                        document.body.appendChild(edgeGlowRight);
                         document.body.appendChild(root);
 
                         selOverlayEls = {
                             root: root,
+                            edgeGlowLeft: edgeGlowLeft,
+                            edgeGlowRight: edgeGlowRight,
                             startEdge: startEdge,
                             endEdge: endEdge,
                             startHandle: startHandle,
@@ -1217,6 +1251,8 @@ object ReaderWebViewPaginator {
                             selOverlayEls.bar.style.display = 'none';
                             selOverlayEls.startHandle.classList.remove('dragging');
                             selOverlayEls.endHandle.classList.remove('dragging');
+                            if (selOverlayEls.edgeGlowLeft) selOverlayEls.edgeGlowLeft.classList.remove('active');
+                            if (selOverlayEls.edgeGlowRight) selOverlayEls.edgeGlowRight.classList.remove('active');
                         }
                     }
 
@@ -1268,31 +1304,70 @@ object ReaderWebViewPaginator {
 
                         var firstRect = rects[0];
                         var lastRect = rects[rects.length - 1];
+                        var visibleRects = [];
+                        for (var vi = 0; vi < rects.length; vi++) {
+                            var vr = rects[vi];
+                            if (vr.right > 0 && vr.left < vw && vr.bottom > 0 && vr.top < vh) {
+                                visibleRects.push(vr);
+                            }
+                        }
+                        var firstVisible = visibleRects.length ? visibleRects[0] : firstRect;
+                        var lastVisible = visibleRects.length ? visibleRects[visibleRects.length - 1] : lastRect;
+                        var startOnScreen = firstRect.right > 0 && firstRect.left < vw && firstRect.bottom > 0 && firstRect.top < vh;
+                        var endOnScreen = lastRect.right > 0 && lastRect.left < vw && lastRect.bottom > 0 && lastRect.top < vh;
+
                         var handleSize = 22;
                         var els = ensureSelectionOverlay();
                         els.root.style.display = 'block';
+                        els.btnDone.textContent = text.length > 40
+                            ? ('\u0413\u043E\u0442\u043E\u0432\u043E \u00B7 ' + text.length)
+                            : '\u0413\u043E\u0442\u043E\u0432\u043E';
 
-                        els.startEdge.style.left = (firstRect.left - 1) + 'px';
-                        els.startEdge.style.top = firstRect.top + 'px';
-                        els.startEdge.style.height = Math.max(14, firstRect.height) + 'px';
+                        var startObj = null;
+                        if (startOnScreen) {
+                            els.startEdge.style.display = 'block';
+                            els.startHandle.style.display = 'block';
+                            els.startEdge.style.left = (firstRect.left - 1) + 'px';
+                            els.startEdge.style.top = firstRect.top + 'px';
+                            els.startEdge.style.height = Math.max(14, firstRect.height) + 'px';
 
-                        els.endEdge.style.left = (lastRect.right - 1) + 'px';
-                        els.endEdge.style.top = lastRect.top + 'px';
-                        els.endEdge.style.height = Math.max(14, lastRect.height) + 'px';
+                            // Position start teardrop tip at (firstRect.left, firstRect.bottom)
+                            var startLeft = Math.max(2, Math.min(vw - handleSize - 2, firstRect.left - handleSize));
+                            var startTop = Math.max(2, Math.min(vh - handleSize - 2, firstRect.bottom + 1));
+                            els.startHandle.style.left = startLeft + 'px';
+                            els.startHandle.style.top = startTop + 'px';
+                            els.startHandle.classList.toggle('dragging', draggingWhich === 'start');
+                            startObj = {
+                                x: Math.max(0, Math.min(1, (startLeft + handleSize * 0.5) / vw)),
+                                y: Math.max(0, Math.min(1, (startTop + handleSize * 0.5) / vh))
+                            };
+                        } else {
+                            els.startEdge.style.display = 'none';
+                            els.startHandle.style.display = 'none';
+                        }
 
-                        // Position start teardrop tip at (firstRect.left, firstRect.bottom)
-                        var startLeft = Math.max(2, Math.min(vw - handleSize - 2, firstRect.left - handleSize));
-                        var startTop = Math.max(2, Math.min(vh - handleSize - 2, firstRect.bottom + 1));
-                        els.startHandle.style.left = startLeft + 'px';
-                        els.startHandle.style.top = startTop + 'px';
-                        els.startHandle.classList.toggle('dragging', draggingWhich === 'start');
+                        var endObj = null;
+                        if (endOnScreen) {
+                            els.endEdge.style.display = 'block';
+                            els.endHandle.style.display = 'block';
+                            els.endEdge.style.left = (lastRect.right - 1) + 'px';
+                            els.endEdge.style.top = lastRect.top + 'px';
+                            els.endEdge.style.height = Math.max(14, lastRect.height) + 'px';
 
-                        // Position end teardrop tip at (lastRect.right, lastRect.bottom)
-                        var endLeft = Math.max(2, Math.min(vw - handleSize - 2, lastRect.right));
-                        var endTop = Math.max(2, Math.min(vh - handleSize - 2, lastRect.bottom + 1));
-                        els.endHandle.style.left = endLeft + 'px';
-                        els.endHandle.style.top = endTop + 'px';
-                        els.endHandle.classList.toggle('dragging', draggingWhich === 'end');
+                            // Position end teardrop tip at (lastRect.right, lastRect.bottom)
+                            var endLeft = Math.max(2, Math.min(vw - handleSize - 2, lastRect.right));
+                            var endTop = Math.max(2, Math.min(vh - handleSize - 2, lastRect.bottom + 1));
+                            els.endHandle.style.left = endLeft + 'px';
+                            els.endHandle.style.top = endTop + 'px';
+                            els.endHandle.classList.toggle('dragging', draggingWhich === 'end');
+                            endObj = {
+                                x: Math.max(0, Math.min(1, (endLeft + handleSize * 0.5) / vw)),
+                                y: Math.max(0, Math.min(1, (endTop + handleSize * 0.5) / vh))
+                            };
+                        } else {
+                            els.endEdge.style.display = 'none';
+                            els.endHandle.style.display = 'none';
+                        }
 
                         var barObj = null;
                         var doneObj = null;
@@ -1303,14 +1378,16 @@ object ReaderWebViewPaginator {
                             var barRectMeasure = els.bar.getBoundingClientRect();
                             var barW = barRectMeasure.width || 132;
                             var barH = barRectMeasure.height || 38;
-                            var centerX = (firstRect.left + lastRect.right) / 2;
-                            if (Math.abs(lastRect.top - firstRect.top) > 4) {
+                            var centerX = (firstVisible.left + lastVisible.right) / 2;
+                            if (Math.abs(lastVisible.top - firstVisible.top) > 4 || !visibleRects.length) {
                                 centerX = vw / 2;
                             }
                             var barLeft = Math.max(12, Math.min(vw - barW - 12, centerX - barW / 2));
-                            var barTop = firstRect.top - barH - 12;
-                            if (barTop < 12) {
-                                barTop = Math.max(endTop, startTop) + handleSize + 10;
+                            var barTop = visibleRects.length
+                                ? (firstVisible.top - barH - 14)
+                                : (vh * 0.5 - barH * 0.5);
+                            if (barTop < 12 && visibleRects.length) {
+                                barTop = lastVisible.bottom + handleSize + 12;
                             }
                             barTop = Math.max(12, Math.min(vh - barH - 12, barTop));
                             els.bar.style.left = barLeft + 'px';
@@ -1323,16 +1400,12 @@ object ReaderWebViewPaginator {
                             els.bar.style.display = 'none';
                         }
 
-                        var startHitX = (startLeft + handleSize * 0.5) / vw;
-                        var startHitY = (startTop + handleSize * 0.5) / vh;
-                        var endHitX = (endLeft + handleSize * 0.5) / vw;
-                        var endHitY = (endTop + handleSize * 0.5) / vh;
-
                         return JSON.stringify({
                             active: true,
                             text: text,
-                            start: { x: Math.max(0, Math.min(1, startHitX)), y: Math.max(0, Math.min(1, startHitY)) },
-                            end: { x: Math.max(0, Math.min(1, endHitX)), y: Math.max(0, Math.min(1, endHitY)) },
+                            charCount: text.length,
+                            start: startObj,
+                            end: endObj,
                             bar: barObj,
                             btnDone: doneObj,
                             btnClose: closeObj
@@ -1465,6 +1538,89 @@ object ReaderWebViewPaginator {
                             selEndEdgeRange = makeBoundaryRange(selCurrentRange.endContainer, selCurrentRange.endOffset);
                             selAnchorRange = null;
                             return renderSelectionOverlay(true, null);
+                        } catch (e) {
+                            return emptySelectionJson();
+                        }
+                    };
+
+                    window.setSelectionEdgeGlow = function(side) {
+                        try {
+                            var els = ensureSelectionOverlay();
+                            if (els.edgeGlowLeft) els.edgeGlowLeft.classList.toggle('active', side === 'left');
+                            if (els.edgeGlowRight) els.edgeGlowRight.classList.toggle('active', side === 'right');
+                        } catch (e) {}
+                    };
+
+                    function findBoundaryWordOnCurrentPage(edge) {
+                        var vw = Math.max(1, window.innerWidth);
+                        var vh = Math.max(1, window.innerHeight);
+                        var xFracs = edge === 'first'
+                            ? [0.06, 0.14, 0.24, 0.36, 0.50, 0.65, 0.80]
+                            : [0.92, 0.82, 0.70, 0.56, 0.42, 0.28, 0.14];
+                        var yFracs = edge === 'first'
+                            ? [0.08, 0.12, 0.16, 0.22, 0.28, 0.36]
+                            : [0.90, 0.85, 0.80, 0.74, 0.68, 0.60];
+                        for (var yi = 0; yi < yFracs.length; yi++) {
+                            var py = yFracs[yi] * vh;
+                            for (var xi = 0; xi < xFracs.length; xi++) {
+                                var px = xFracs[xi] * vw;
+                                var candidate = getWordRangeAtCssPoint(px, py);
+                                if (candidate && cleanSelectedText(candidate.toString()).length > 0) {
+                                    return candidate;
+                                }
+                            }
+                        }
+                        return null;
+                    }
+
+                    window.turnPagePreservingSelection = function(direction, draggingWhich) {
+                        try {
+                            var dir = direction < 0 ? -1 : 1;
+                            syncViewportMetrics();
+                            var totalPages = getTotalPages();
+                            var prevPage = currentLogicalPage;
+                            var target = dir > 0
+                                ? (currentLogicalPage < totalPages - 1 ? findNearestNonBlankPage(currentLogicalPage + 1, 1, totalPages) : currentLogicalPage)
+                                : (currentLogicalPage > 0 ? findNearestNonBlankPage(currentLogicalPage - 1, -1, totalPages) : 0);
+
+                            if (target === prevPage) {
+                                return JSON.stringify({ turned: false, active: !!selCurrentRange });
+                            }
+
+                            applyPageScroll(target, true, dir);
+                            reportCurrentPosition(currentLogicalPage);
+
+                            var edge = dir > 0 ? 'first' : 'last';
+                            var focusRange = findBoundaryWordOnCurrentPage(edge);
+                            var effectiveWhich = draggingWhich || (dir > 0 ? 'end' : 'start');
+
+                            if (focusRange && selCurrentRange) {
+                                var fixedEdge = selAnchorRange
+                                    ? selAnchorRange
+                                    : (effectiveWhich === 'start' ? selEndEdgeRange : selStartEdgeRange);
+                                if (!fixedEdge) {
+                                    fixedEdge = effectiveWhich === 'start'
+                                        ? makeBoundaryRange(selCurrentRange.endContainer, selCurrentRange.endOffset)
+                                        : makeBoundaryRange(selCurrentRange.startContainer, selCurrentRange.startOffset);
+                                }
+                                var json = applyCombinedRange(fixedEdge, focusRange, false, effectiveWhich);
+                                try {
+                                    var parsed = JSON.parse(json);
+                                    parsed.turned = true;
+                                    return JSON.stringify(parsed);
+                                } catch (e2) {
+                                    return json;
+                                }
+                            }
+
+                            var overlayJson = renderSelectionOverlay(false, effectiveWhich);
+                            try {
+                                var parsedOverlay = JSON.parse(overlayJson);
+                                parsedOverlay.turned = true;
+                                return JSON.stringify(parsedOverlay);
+                            } catch (e3) {
+                                return overlayJson;
+                            }
                         } catch (e) {
                             return emptySelectionJson();
                         }

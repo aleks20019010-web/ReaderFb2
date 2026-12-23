@@ -290,11 +290,11 @@ class BookReaderActivity : FragmentActivity() {
     }
 
     fun navigateToParagraph(paragraphIndex: Int) {
-        Toast.makeText(this, "Переход к абзацу ${paragraphIndex + 1}", Toast.LENGTH_SHORT).show()
+        CustomToast.show(this, "Переход к абзацу ${paragraphIndex + 1}", Toast.LENGTH_SHORT)
     }
 
     fun loadPage(pageIndex: Int) {
-        Toast.makeText(this, "Переход к странице ${pageIndex + 1}", Toast.LENGTH_SHORT).show()
+        CustomToast.show(this, "Переход к странице ${pageIndex + 1}", Toast.LENGTH_SHORT)
     }
 
     val navigationEvents = MutableSharedFlow<Int>(extraBufferCapacity = 1)
@@ -438,7 +438,7 @@ class BookReaderActivity : FragmentActivity() {
                     color = color
                 )
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@BookReaderActivity, "Заметка сохранена", Toast.LENGTH_SHORT).show()
+                    CustomToast.show(this@BookReaderActivity, "Заметка сохранена", Toast.LENGTH_SHORT)
                 }
                 val backends = com.nightread.app.data.SyncBackendFactory.getConfiguredBackends(applicationContext)
                 for (backend in backends) {
@@ -450,7 +450,7 @@ class BookReaderActivity : FragmentActivity() {
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(this@BookReaderActivity, "Ошибка сохранения заметки", Toast.LENGTH_SHORT).show()
+                    CustomToast.show(this@BookReaderActivity, "Ошибка сохранения заметки", Toast.LENGTH_SHORT)
                 }
             }
         }

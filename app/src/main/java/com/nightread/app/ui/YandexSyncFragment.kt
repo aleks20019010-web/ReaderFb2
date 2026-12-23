@@ -1024,11 +1024,20 @@ class YandexSyncFragment : Fragment() {
                 label = getString(R.string.sync_auto_status_idle)
             }
         }
+        val outboxCount = context?.let { com.nightread.app.data.SyncOutboxManager.getPendingCount(it) } ?: 0
+        val displayLabel = if (outboxCount > 0 &&
+            event.status != com.nightread.app.data.AutoSyncStatus.SYNCING &&
+            event.status != com.nightread.app.data.AutoSyncStatus.DISABLED
+        ) {
+            "$label · ${getString(R.string.sync_auto_status_outbox, outboxCount)}"
+        } else {
+            label
+        }
         viewAutoSyncDot.background = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.OVAL
             setColor(dotColor)
         }
-        txtAutoSyncStatus.text = label
+        txtAutoSyncStatus.text = displayLabel
     }
 
     private fun observeSyncState() {
@@ -1036,6 +1045,12 @@ class YandexSyncFragment : Fragment() {
             SyncSettingsManager.autoSyncStatusFlow.collectLatest { event ->
                 if (!isAdded) return@collectLatest
                 updateAutoSyncStatusUi(event)
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            com.nightread.app.data.SyncOutboxManager.pendingCountFlow.collectLatest {
+                if (!isAdded) return@collectLatest
+                updateAutoSyncStatusUi(SyncSettingsManager.autoSyncStatusFlow.value)
             }
         }
         viewLifecycleOwner.lifecycleScope.launch {
@@ -1291,6 +1306,7 @@ class YandexSyncFragment : Fragment() {
         dialog.window?.let { window ->
             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             window.setDimAmount(0.50f)
+            window.setWindowAnimations(R.style.NightReadDialogAnimation)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 runCatching {
                     window.addFlags(android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND)

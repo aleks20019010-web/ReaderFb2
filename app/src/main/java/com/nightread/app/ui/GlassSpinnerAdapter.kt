@@ -326,6 +326,7 @@ class GlassSpinnerAdapter<T>(
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             elevation = 14f * density
             inputMethodMode = PopupWindow.INPUT_METHOD_NOT_NEEDED
+            animationStyle = R.style.NightReadPopupExitAnimation
             setOnDismissListener {
                 if (activePopupRef?.get() === this) {
                     activePopupRef = null
@@ -339,6 +340,10 @@ class GlassSpinnerAdapter<T>(
         ownPopup = popup
         activePopupRef = WeakReference(popup)
 
+        rootContainer.pivotX = popupWidth * 0.5f
+        rootContainer.pivotY = if (showBelow) 0f else popupHeight.toFloat()
+        rootContainer.scaleX = 0.95f
+        rootContainer.scaleY = 0.95f
         rootContainer.alpha = 0f
         rootContainer.translationY = if (showBelow) -6f * density else 6f * density
 
@@ -347,8 +352,11 @@ class GlassSpinnerAdapter<T>(
 
         rootContainer.animate()
             .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
             .translationY(0f)
-            .setDuration(140L)
+            .setInterpolator(android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f))
+            .setDuration(190L)
             .start()
 
         selectedRowView?.let { targetRow ->

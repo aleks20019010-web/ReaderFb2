@@ -320,7 +320,7 @@ fun ReaderComposeScreen(
     val fontWeightInt = remember(settingsVersion, context) { SettingsManager.getFontWeightAsInt(context) }
     val readingThemeStr = remember(settingsVersion, context) { SettingsManager.getReadingTheme(context) }
     val isAutoThemeEnabled = remember(settingsVersion, context) { SettingsManager.isReaderAutoThemeEnabled(context) }
-    val isAmberEnabled = remember(settingsVersion, context) { SettingsManager.isAmberFilterEnabled(context) }
+    var isAmberEnabled by remember { mutableStateOf(SettingsManager.isAmberFilterEnabled(context)) }
     val isExtraDimEnabled = remember(settingsVersion, context) { SettingsManager.isExtraDimEnabled(context) }
     val extraDimIntensity = remember(settingsVersion, context) { SettingsManager.getExtraDimIntensity(context) }
     val isSilentModeEnabled = remember(settingsVersion, context) { SettingsManager.isSilentModeEnabled(context) }
@@ -332,6 +332,7 @@ fun ReaderComposeScreen(
     var readingCharsPerMinute by remember { mutableIntStateOf(SettingsManager.getReadingCharsPerMinute(context)) }
     LaunchedEffect(settingsVersion) {
         readingCharsPerMinute = SettingsManager.getReadingCharsPerMinute(context)
+        isAmberEnabled = SettingsManager.isAmberFilterEnabled(context)
     }
     var activeFootnotePopup by remember { mutableStateOf<ReaderFootnotePopupState?>(null) }
     var zoomedImageState by remember { mutableStateOf<ReaderImageZoomState?>(null) }
@@ -490,6 +491,9 @@ fun ReaderComposeScreen(
         SettingsManager.getAmberFilterIntensity(context)
     }
     var currentWarmth by remember { mutableIntStateOf(initialWarmth) }
+    LaunchedEffect(settingsVersion) {
+        currentWarmth = SettingsManager.getAmberFilterIntensity(context)
+    }
 
     LaunchedEffect(currentBrightness) {
         (context as? Activity)?.let {
@@ -1606,8 +1610,10 @@ fun ReaderComposeScreen(
                                                 showGestureIndicatorTime = System.currentTimeMillis()
                                             } else {
                                                 currentWarmth = (currentWarmth - dragAmount / 5f).toInt().coerceIn(0, 100)
+                                                val warmOn = currentWarmth > 0
+                                                isAmberEnabled = warmOn
                                                 SettingsManager.setAmberFilterIntensity(context, currentWarmth)
-                                                SettingsManager.setAmberFilterEnabled(context, currentWarmth > 0)
+                                                SettingsManager.setAmberFilterEnabled(context, warmOn)
                                                 gestureIndicatorText = "Теплота: $currentWarmth%"
                                                 gestureIndicatorIcon = Icons.Filled.Thermostat
                                                 showGestureIndicatorTime = System.currentTimeMillis()
@@ -1623,7 +1629,7 @@ fun ReaderComposeScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(0xFFFF8000).copy(alpha = (currentWarmth / 100f) * 0.35f))
+                                .background(Color(0xFFFF8C2B).copy(alpha = (currentWarmth / 100f) * 0.30f))
                         )
                     }
 
@@ -1643,9 +1649,10 @@ fun ReaderComposeScreen(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = Color.Black.copy(alpha = 0.78f),
-                            contentColor = Color.White,
-                            shadowElevation = 8.dp
+                            color = Color(0xF2141B2D),
+                            contentColor = Color(0xFFF3F4F6),
+                            border = BorderStroke(1.dp, Color(0x55E5C07B)),
+                            shadowElevation = 10.dp
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -1656,8 +1663,8 @@ fun ReaderComposeScreen(
                                     Icon(
                                         imageVector = icon,
                                         contentDescription = null,
-                                        tint = Color(0xFFFFC107),
-                                        modifier = Modifier.size(24.dp)
+                                        tint = Color(0xFFE5C07B),
+                                        modifier = Modifier.size(22.dp)
                                     )
                                     Spacer(modifier = Modifier.width(10.dp))
                                 }

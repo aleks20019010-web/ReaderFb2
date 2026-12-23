@@ -13,6 +13,9 @@
     <string name="amber_filter_title">Защита зрения</string>
     <string name="amber_filter_desc">Теплый янтарный фильтр (Blue Light Filter)</string>
     <string name="amber_filter_intensity">Интенсивность фильтра</string>
+    <string name="warm_preset_soft">Мягкий</string>
+    <string name="warm_preset_evening">Вечер</string>
+    <string name="warm_preset_night">Ночь</string>
     <string name="sleep_timer_title">Таймер сна</string>
     <string name="sleep_timer_desc">Автоматически закроет читалку</string>
     <string name="sleep_timer_duration">Время до отключения</string>
@@ -149,6 +152,7 @@
     <string name="sync_auto_status_success">Отправлено в %1$s</string>
     <string name="sync_auto_status_deferred">Отложено до следующей попытки</string>
     <string name="sync_auto_status_disabled">Автоотправка выключена</string>
+    <string name="sync_auto_status_outbox">В очереди: %1$d изм.</string>
     <string name="sync_status_label">Статус:</string>
     <string name="sync_status_connected">Подключено</string>
     <string name="sync_status_not_authorized">Не авторизован</string>

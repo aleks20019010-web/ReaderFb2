@@ -256,6 +256,8 @@ fun ReaderWebViewComponent(
                 val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong().coerceIn(320L, 550L)
 
                 var isSelectionActive = false
+                var hasStartHandle = false
+                var hasEndHandle = false
                 var selStartX = 0f
                 var selStartY = 0f
                 var selEndX = 0f
@@ -268,6 +270,18 @@ fun ReaderWebViewComponent(
                 var pendingBarAction: String? = null
                 var wasSelectionActiveOnDown = false
                 var magnifier: Magnifier? = null
+                var activeEdgeTurnDir = 0
+                var lastDragX = 0f
+                var lastDragY = 0f
+                val edgeTurnDwellMs = 450L
+                val edgeTurnRepeatMs = 650L
+
+                fun setEdgeGlow(side: String) {
+                    evaluateJavascript(
+                        "if(window.setSelectionEdgeGlow){window.setSelectionEdgeGlow('$side');}",
+                        null
+                    )
+                }
 
                 fun showLoupe(x: Float, y: Float) {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !isAttachedToWindow) return
@@ -288,8 +302,11 @@ fun ReaderWebViewComponent(
 
                 fun resetSelectionState() {
                     isSelectionActive = false
+                    hasStartHandle = false
+                    hasEndHandle = false
                     draggingHandle = null
                     pendingBarAction = null
+                    activeEdgeTurnDir = 0
                     selBarRect.setEmpty()
                     selDoneRect.setEmpty()
                     selCloseRect.setEmpty()
@@ -319,13 +336,21 @@ fun ReaderWebViewComponent(
                             return
                         }
                         isSelectionActive = true
-                        obj.optJSONObject("start")?.let {
-                            selStartX = it.optDouble("x", 0.0).toFloat()
-                            selStartY = it.optDouble("y", 0.0).toFloat()
+                        val startObj = obj.optJSONObject("start")
+                        if (startObj != null) {
+                            hasStartHandle = true
+                            selStartX = startObj.optDouble("x", 0.0).toFloat()
+                            selStartY = startObj.optDouble("y", 0.0).toFloat()
+                        } else {
+                            hasStartHandle = false
                         }
-                        obj.optJSONObject("end")?.let {
-                            selEndX = it.optDouble("x", 0.0).toFloat()
-                            selEndY = it.optDouble("y", 0.0).toFloat()
+                        val endObj = obj.optJSONObject("end")
+                        if (endObj != null) {
+                            hasEndHandle = true
+                            selEndX = endObj.optDouble("x", 0.0).toFloat()
+                            selEndY = endObj.optDouble("y", 0.0).toFloat()
+                        } else {
+                            hasEndHandle = false
                         }
                         updateRectFromJson(selBarRect, obj.optJSONObject("bar"))
                         updateRectFromJson(selDoneRect, obj.optJSONObject("btnDone"))
@@ -342,13 +367,89 @@ fun ReaderWebViewComponent(
                         yPx <= r.bottom * height + padPx
                 }
 
+                val edgeTurnRunnable = object : Runnable {
+                    override fun run() {
+                        val dir = activeEdgeTurnDir
+                        if (dir == 0 || (draggingHandle == null && !isLongPressTriggered) || width <= 0 || height <= 0) {
+                            activeEdgeTurnDir = 0
+                            setEdgeGlow("none")
+                            return
+                        }
+                        val whichArg = draggingHandle?.let { "'$it'" } ?: "null"
+                        evaluateJavascript(
+                            "window.turnPagePreservingSelection ? window.turnPagePreservingSelection($dir, $whichArg) : ''"
+                        ) { raw ->
+                            applySelectionStateFromJs(raw)
+                            val turned = try {
+                                val jsonStr = raw?.let { org.json.JSONTokener(it).nextValue()?.toString() } ?: ""
+                                jsonStr.startsWith("{") && org.json.JSONObject(jsonStr).optBoolean("turned", false)
+                            } catch (_: Exception) {
+                                false
+                            }
+                            if (turned) {
+                                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                                val loupeY = if (draggingHandle != null) {
+                                    (lastDragY - handleDragOffsetY).coerceIn(0f, height.toFloat())
+                                } else {
+                                    lastDragY.coerceIn(0f, height.toFloat())
+                                }
+                                showLoupe(lastDragX, loupeY)
+                                if (activeEdgeTurnDir == dir && (draggingHandle != null || isLongPressTriggered)) {
+                                    postDelayed(this, edgeTurnRepeatMs)
+                                }
+                            } else {
+                                activeEdgeTurnDir = 0
+                                setEdgeGlow("none")
+                            }
+                        }
+                    }
+                }
+
+                fun cancelEdgeTurn() {
+                    if (activeEdgeTurnDir != 0) {
+                        activeEdgeTurnDir = 0
+                        setEdgeGlow("none")
+                    }
+                    removeCallbacks(edgeTurnRunnable)
+                }
+
+                fun updateEdgeTurnZone(xPx: Float, yPx: Float) {
+                    if (width <= 0 || height <= 0) return
+                    lastDragX = xPx
+                    lastDragY = yPx
+                    val w = width.toFloat()
+                    val h = height.toFloat()
+                    val desiredDir = when {
+                        xPx < w * 0.12f || yPx < h * 0.08f -> -1
+                        xPx > w * 0.88f || yPx > h * 0.92f -> 1
+                        else -> 0
+                    }
+                    if (desiredDir != activeEdgeTurnDir) {
+                        removeCallbacks(edgeTurnRunnable)
+                        activeEdgeTurnDir = desiredDir
+                        when (desiredDir) {
+                            -1 -> {
+                                setEdgeGlow("left")
+                                postDelayed(edgeTurnRunnable, edgeTurnDwellMs)
+                            }
+                            1 -> {
+                                setEdgeGlow("right")
+                                postDelayed(edgeTurnRunnable, edgeTurnDwellMs)
+                            }
+                            else -> setEdgeGlow("none")
+                        }
+                    }
+                }
+
                 addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                     override fun onViewAttachedToWindow(v: View) {}
                     override fun onViewDetachedFromWindow(v: View) {
+                        cancelEdgeTurn()
                         dismissLoupe()
                     }
                 })
                 selectionResetRef[0] = {
+                    cancelEdgeTurn()
                     dismissLoupe()
                     resetSelectionState()
                 }
@@ -402,10 +503,10 @@ fun ReaderWebViewComponent(
                                         return@setOnTouchListener true
                                     }
                                     else -> {
-                                        val startDist = hypot(downX - selStartX * width, downY - selStartY * height)
-                                        val endDist = hypot(downX - selEndX * width, downY - selEndY * height)
-                                        val hitStart = startDist <= handleHitRadius
-                                        val hitEnd = endDist <= handleHitRadius
+                                        val startDist = if (hasStartHandle) hypot(downX - selStartX * width, downY - selStartY * height) else Float.MAX_VALUE
+                                        val endDist = if (hasEndHandle) hypot(downX - selEndX * width, downY - selEndY * height) else Float.MAX_VALUE
+                                        val hitStart = hasStartHandle && startDist <= handleHitRadius
+                                        val hitEnd = hasEndHandle && endDist <= handleHitRadius
                                         if (hitStart || hitEnd) {
                                             draggingHandle = when {
                                                 hitStart && hitEnd -> if (startDist <= endDist) "start" else "end"
@@ -450,6 +551,7 @@ fun ReaderWebViewComponent(
                             if (activeHandle != null && width > 0 && height > 0) {
                                 val targetY = (currentY - handleDragOffsetY).coerceIn(0f, height.toFloat())
                                 showLoupe(currentX, targetY)
+                                updateEdgeTurnZone(currentX, currentY)
                                 val now = System.currentTimeMillis()
                                 if (now - lastExtendEvalTime >= 30L) {
                                     lastExtendEvalTime = now
@@ -467,6 +569,7 @@ fun ReaderWebViewComponent(
                             if (isLongPressTriggered) {
                                 if (width > 0 && height > 0) {
                                     showLoupe(currentX, currentY)
+                                    updateEdgeTurnZone(currentX, currentY)
                                     val now = System.currentTimeMillis()
                                     if (now - lastExtendEvalTime >= 30L) {
                                         lastExtendEvalTime = now
@@ -508,6 +611,7 @@ fun ReaderWebViewComponent(
                         }
                         MotionEvent.ACTION_UP -> {
                             removeCallbacks(longPressRunnable)
+                            cancelEdgeTurn()
                             val upX = event.x
                             val upY = event.y
                             val deltaX = upX - downX
@@ -671,6 +775,7 @@ fun ReaderWebViewComponent(
                         }
                         MotionEvent.ACTION_CANCEL -> {
                             removeCallbacks(longPressRunnable)
+                            cancelEdgeTurn()
                             dismissLoupe()
                             if (isHorizontalSwipe) {
                                 evaluateJavascript("if(window.snapCurrentPage){window.snapCurrentPage();}", null)

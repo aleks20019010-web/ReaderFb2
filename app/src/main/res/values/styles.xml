@@ -35,6 +35,26 @@
         <item name="android:windowExitAnimation">@anim/exit_to_top_right</item>
     </style>
 
+    <!-- Unified animation styles for all dialogs, floating sheets, and dropdown popups -->
+    <style name="NightReadDialogAnimation">
+        <item name="android:windowEnterAnimation">@anim/dialog_glass_enter</item>
+        <item name="android:windowExitAnimation">@anim/dialog_glass_exit</item>
+    </style>
+
+    <style name="NightReadTopSheetAnimation">
+        <item name="android:windowEnterAnimation">@anim/sheet_top_enter</item>
+        <item name="android:windowExitAnimation">@anim/sheet_top_exit</item>
+    </style>
+
+    <style name="NightReadBottomSheetAnimation">
+        <item name="android:windowEnterAnimation">@anim/sheet_bottom_enter</item>
+        <item name="android:windowExitAnimation">@anim/sheet_bottom_exit</item>
+    </style>
+
+    <style name="NightReadPopupExitAnimation">
+        <item name="android:windowExitAnimation">@anim/popup_glass_exit</item>
+    </style>
+
     <!-- Style for the Dialog window itself -->
     <style name="SettingsDialogStyle" parent="Theme.Material3.DayNight.Dialog">
         <item name="android:windowBackground">@android:color/transparent</item>
@@ -117,6 +137,7 @@
     <!-- Dark Purple Bottom Sheet Style -->
     <style name="DarkPurpleBottomSheetDialog" parent="Theme.Design.BottomSheetDialog">
         <item name="bottomSheetStyle">@style/DarkPurpleBottomSheetStyle</item>
+        <item name="android:windowAnimationStyle">@style/NightReadBottomSheetAnimation</item>
     </style>
 
     <style name="DarkPurpleBottomSheetStyle" parent="Widget.Design.BottomSheet.Modal">

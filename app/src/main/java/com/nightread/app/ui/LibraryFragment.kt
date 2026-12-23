@@ -308,6 +308,9 @@ class LibraryFragment : Fragment() {
                             viewModel.setSearchQuery("")
                         }
                     },
+                    onGlobalSearchClicked = {
+                        GlobalSearchBottomSheet.show(childFragmentManager, searchQuery)
+                    },
                     onScanClicked = { checkStoragePermissionAndScan() },
                     onSearchClicked = {
                         isSearchActive = !isSearchActive

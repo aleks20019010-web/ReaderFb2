@@ -40,7 +40,9 @@ class NoteManager(private val context: Context) {
                 color = color
             )
             unmarkDeletedKey(appContext, buildSyncKey(bookTitle, charOffset, selectedText, noteText))
-            noteDao.insertNote(entity)
+            val id = noteDao.insertNote(entity)
+            SyncOutboxManager.markNotesDirty(appContext, entity.timestamp)
+            id
         }
     }
 
@@ -54,6 +56,9 @@ class NoteManager(private val context: Context) {
                 )
             }
             noteDao.deleteNoteById(noteId)
+            if (existing != null) {
+                SyncOutboxManager.markNotesDirty(appContext)
+            }
         }
     }
 
@@ -79,12 +84,14 @@ class NoteManager(private val context: Context) {
                 markDeletedKey(appContext, oldKey)
                 unmarkDeletedKey(appContext, newKey)
             }
+            val now = System.currentTimeMillis()
             val updated = note.copy(
                 noteText = newNoteText,
                 color = newColor,
-                timestamp = System.currentTimeMillis()
+                timestamp = now
             )
             noteDao.insertNote(updated)
+            SyncOutboxManager.markNotesDirty(appContext, now)
         }
     }
 

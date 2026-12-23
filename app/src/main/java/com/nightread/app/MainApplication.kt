@@ -122,4 +122,14 @@ class MainApplication : Application(), ImageLoaderFactory, androidx.work.Configu
             }
         }
     }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        com.nightread.app.data.ReaderDocumentCache.onTrimMemory(level)
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        com.nightread.app.data.ReaderDocumentCache.clear()
+    }
 }

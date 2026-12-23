@@ -751,11 +751,11 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                     System.gc()
                     withContext(Dispatchers.Main) {
                         try {
-                            android.widget.Toast.makeText(
+                            CustomToast.show(
                                 context,
                                 "Недостаточно памяти для сканирования",
                                 android.widget.Toast.LENGTH_LONG
-                            ).show()
+                            )
                         } catch (ignored: Exception) {}
                     }
                 } catch (e: CancellationException) {
@@ -765,11 +765,11 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                     Log.e("BookViewModel", "Error during book scan", e)
                     withContext(Dispatchers.Main) {
                         try {
-                            android.widget.Toast.makeText(
+                            CustomToast.show(
                                 context,
                                 "Ошибка при сканировании: ${e.localizedMessage ?: "неизвестная ошибка"}",
                                 android.widget.Toast.LENGTH_LONG
-                            ).show()
+                            )
                         } catch (ignored: Throwable) {}
                     }
                 } finally {
