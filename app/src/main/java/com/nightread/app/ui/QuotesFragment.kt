@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -22,28 +23,47 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.nightread.app.MainActivity
 import com.nightread.app.R
+import com.nightread.app.data.BookmarkDatabase
+import com.nightread.app.data.BookmarkEntity
+import com.nightread.app.data.BookmarkSyncManager
 import com.nightread.app.data.NoteColorHelper
 import com.nightread.app.data.NoteEntity
 import com.nightread.app.data.NoteExportHelper
 import com.nightread.app.data.NoteManager
+import com.nightread.app.data.SyncOutboxManager
+import com.nightread.app.service.ProgressSyncWorker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class QuotesFragment : Fragment() {
 
+    private enum class TabMode {
+        NOTES,
+        BOOKMARKS
+    }
+
+    private lateinit var tabNotes: TextView
+    private lateinit var tabBookmarks: TextView
     private lateinit var etSearch: EditText
     private lateinit var btnExport: MaterialButton
     private lateinit var layoutBookChips: LinearLayout
+    private lateinit var scrollColorChips: View
     private lateinit var layoutColorChips: LinearLayout
     private lateinit var tvCount: TextView
     private lateinit var rvQuotes: RecyclerView
     private lateinit var layoutEmpty: View
     private lateinit var tvEmptyText: TextView
 
-    private lateinit var adapter: BookNoteAdapter
+    private lateinit var notesAdapter: BookNoteAdapter
+    private lateinit var bookmarksAdapter: BookBookmarkAdapter
 
+    private var currentTab: TabMode = TabMode.NOTES
     private var allNotes: List<NoteEntity> = emptyList()
     private var filteredNotes: List<NoteEntity> = emptyList()
+    private var allBookmarks: List<BookmarkEntity> = emptyList()
+    private var filteredBookmarks: List<BookmarkEntity> = emptyList()
     private var selectedBookId: String? = null // null = all books
     private var selectedColorKey: String? = null // null = all colors
     private var searchQuery: String = ""
@@ -81,16 +101,19 @@ class QuotesFragment : Fragment() {
             addView(btnGlobalSearch)
         }
 
+        tabNotes = view.findViewById(R.id.tabQuotesNotes)
+        tabBookmarks = view.findViewById(R.id.tabQuotesBookmarks)
         etSearch = view.findViewById(R.id.etQuotesSearch)
         btnExport = view.findViewById(R.id.btnExportQuotes)
         layoutBookChips = view.findViewById(R.id.layoutBookFilterChips)
+        scrollColorChips = view.findViewById(R.id.scrollColorFilterChips)
         layoutColorChips = view.findViewById(R.id.layoutColorFilterChips)
         tvCount = view.findViewById(R.id.tvQuotesCount)
         rvQuotes = view.findViewById(R.id.rvAllQuotes)
         layoutEmpty = view.findViewById(R.id.layoutQuotesEmpty)
         tvEmptyText = view.findViewById(R.id.tvQuotesEmptyText)
 
-        adapter = BookNoteAdapter(
+        notesAdapter = BookNoteAdapter(
             themeKey = "dark",
             showBookTitle = true,
             onNoteClicked = { note ->
@@ -114,8 +137,47 @@ class QuotesFragment : Fragment() {
                 NoteActionDialogs.shareNote(ctx, note)
             }
         )
+
+        bookmarksAdapter = BookBookmarkAdapter(
+            themeKey = "dark",
+            showBookTitle = true,
+            onBookmarkClicked = { bookmark ->
+                val ctx = context ?: return@BookBookmarkAdapter
+                val intent = Intent(ctx, BookReaderActivity::class.java).apply {
+                    putExtra("BOOK_SHA1", bookmark.bookSha1)
+                    putExtra("NAVIGATE_TO_OFFSET", bookmark.charOffset)
+                }
+                startActivity(intent)
+            },
+            onBookmarkEditClicked = { bookmark ->
+                showEditBookmarkDialog(bookmark)
+            },
+            onBookmarkDeleteClicked = { bookmark ->
+                confirmAndDeleteBookmark(bookmark)
+            },
+            onBookmarkShareClicked = { bookmark ->
+                shareBookmark(bookmark)
+            },
+            onBookmarkLongClicked = { bookmark ->
+                showEditBookmarkDialog(bookmark)
+            }
+        )
+
         rvQuotes.layoutManager = LinearLayoutManager(requireContext())
-        rvQuotes.adapter = adapter
+        rvQuotes.adapter = notesAdapter
+
+        tabNotes.setOnClickListener {
+            if (currentTab != TabMode.NOTES) {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                switchTab(TabMode.NOTES)
+            }
+        }
+        tabBookmarks.setOnClickListener {
+            if (currentTab != TabMode.BOOKMARKS) {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                switchTab(TabMode.BOOKMARKS)
+            }
+        }
 
         etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -127,6 +189,7 @@ class QuotesFragment : Fragment() {
         })
 
         btnExport.setOnClickListener {
+            if (currentTab != TabMode.NOTES) return@setOnClickListener
             val ctx = context ?: return@setOnClickListener
             val selectedTitle = selectedBookId?.let { id ->
                 allNotes.firstOrNull { it.bookId == id }?.bookTitle
@@ -144,27 +207,104 @@ class QuotesFragment : Fragment() {
         }
 
         renderColorChips()
+        updateTabUi()
 
         viewLifecycleOwner.lifecycleScope.launch {
             NoteManager(requireContext()).getAllNotes().collectLatest { notes ->
                 allNotes = notes
-                if (selectedBookId != null && notes.none { it.bookId == selectedBookId }) {
-                    selectedBookId = null
+                updateTabLabels()
+                if (currentTab == TabMode.NOTES) {
+                    if (selectedBookId != null && notes.none { it.bookId == selectedBookId }) {
+                        selectedBookId = null
+                    }
+                    renderBookChips()
+                    applyFiltersAndRender()
                 }
-                renderBookChips()
-                applyFiltersAndRender()
+            }
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            BookmarkDatabase.getDatabase(requireContext()).bookmarkDao().getAllBookmarksFlow().collectLatest { bookmarks ->
+                allBookmarks = bookmarks
+                updateTabLabels()
+                if (currentTab == TabMode.BOOKMARKS) {
+                    if (selectedBookId != null && bookmarks.none { it.bookSha1 == selectedBookId }) {
+                        selectedBookId = null
+                    }
+                    renderBookChips()
+                    applyFiltersAndRender()
+                }
             }
         }
 
         return view
     }
 
+    private fun switchTab(mode: TabMode) {
+        currentTab = mode
+        val activeHasBook = when (mode) {
+            TabMode.NOTES -> selectedBookId == null || allNotes.any { it.bookId == selectedBookId }
+            TabMode.BOOKMARKS -> selectedBookId == null || allBookmarks.any { it.bookSha1 == selectedBookId }
+        }
+        if (!activeHasBook) {
+            selectedBookId = null
+        }
+        rvQuotes.adapter = if (mode == TabMode.NOTES) notesAdapter else bookmarksAdapter
+        updateTabUi()
+        renderBookChips()
+        applyFiltersAndRender()
+    }
+
+    private fun updateTabLabels() {
+        if (!::tabNotes.isInitialized || !::tabBookmarks.isInitialized) return
+        val notesLabel = getString(R.string.quotes_tab_notes)
+        val bmLabel = getString(R.string.quotes_tab_bookmarks)
+        tabNotes.text = if (allNotes.isNotEmpty()) "$notesLabel (${allNotes.size})" else notesLabel
+        tabBookmarks.text = if (allBookmarks.isNotEmpty()) "$bmLabel (${allBookmarks.size})" else bmLabel
+    }
+
+    private fun updateTabUi() {
+        val density = resources.displayMetrics.density
+        val gold = Color.parseColor("#E5C07B")
+        val inactiveColor = Color.parseColor("#9AA4B2")
+        val notesSelected = currentTab == TabMode.NOTES
+
+        fun applyTabStyle(view: TextView, selected: Boolean) {
+            if (selected) {
+                view.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 10f * density
+                    setColor(Color.parseColor("#33E5C07B"))
+                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#73E5C07B"))
+                }
+                view.setTextColor(gold)
+            } else {
+                view.background = null
+                view.setTextColor(inactiveColor)
+            }
+        }
+
+        applyTabStyle(tabNotes, notesSelected)
+        applyTabStyle(tabBookmarks, !notesSelected)
+        updateTabLabels()
+
+        scrollColorChips.visibility = if (notesSelected) View.VISIBLE else View.GONE
+        btnExport.visibility = if (notesSelected) View.VISIBLE else View.GONE
+        etSearch.hint = getString(
+            if (notesSelected) R.string.quotes_search_hint else R.string.bookmarks_search_hint
+        )
+    }
+
     private fun renderBookChips() {
-        val ctx = context ?: return
+        if (!isAdded) return
         layoutBookChips.removeAllViews()
 
-        val books = allNotes
-            .map { it.bookId to it.bookTitle.ifBlank { "Без названия" } }
+        val books = when (currentTab) {
+            TabMode.NOTES -> allNotes
+                .map { it.bookId to it.bookTitle.ifBlank { "Без названия" } }
+            TabMode.BOOKMARKS -> allBookmarks
+                .map { it.bookSha1 to it.bookTitle.ifBlank { "Без названия" } }
+        }
             .distinctBy { it.first }
             .sortedBy { it.second.lowercase() }
 
@@ -197,7 +337,7 @@ class QuotesFragment : Fragment() {
     }
 
     private fun renderColorChips() {
-        val ctx = context ?: return
+        if (!isAdded) return
         layoutColorChips.removeAllViews()
 
         layoutColorChips.addView(
@@ -298,32 +438,164 @@ class QuotesFragment : Fragment() {
 
     private fun applyFiltersAndRender() {
         val query = searchQuery.lowercase()
-        filteredNotes = allNotes.filter { note ->
-            val matchBook = selectedBookId == null || note.bookId == selectedBookId
-            val matchColor = selectedColorKey == null || NoteColorHelper.resolveTag(note.color).key == selectedColorKey
-            val matchQuery = query.isEmpty() ||
-                note.selectedText.lowercase().contains(query) ||
-                note.noteText.lowercase().contains(query) ||
-                note.bookTitle.lowercase().contains(query)
-            matchBook && matchColor && matchQuery
-        }
+        when (currentTab) {
+            TabMode.NOTES -> {
+                filteredNotes = allNotes.filter { note ->
+                    val matchBook = selectedBookId == null || note.bookId == selectedBookId
+                    val matchColor = selectedColorKey == null || NoteColorHelper.resolveTag(note.color).key == selectedColorKey
+                    val matchQuery = query.isEmpty() ||
+                        note.selectedText.lowercase().contains(query) ||
+                        note.noteText.lowercase().contains(query) ||
+                        note.bookTitle.lowercase().contains(query)
+                    matchBook && matchColor && matchQuery
+                }
 
-        adapter.submitList(filteredNotes)
-        tvCount.text = "Найдено записей: ${filteredNotes.size}"
-        btnExport.isEnabled = filteredNotes.isNotEmpty()
-        btnExport.alpha = if (filteredNotes.isNotEmpty()) 1f else 0.45f
+                notesAdapter.submitList(filteredNotes)
+                tvCount.text = "Найдено записей: ${filteredNotes.size}"
+                btnExport.isEnabled = filteredNotes.isNotEmpty()
+                btnExport.alpha = if (filteredNotes.isNotEmpty()) 1f else 0.45f
 
-        if (filteredNotes.isEmpty()) {
-            rvQuotes.visibility = View.GONE
-            layoutEmpty.visibility = View.VISIBLE
-            tvEmptyText.text = if (allNotes.isEmpty()) {
-                getString(R.string.quotes_empty)
-            } else {
-                getString(R.string.quotes_no_matches)
+                if (filteredNotes.isEmpty()) {
+                    rvQuotes.visibility = View.GONE
+                    layoutEmpty.visibility = View.VISIBLE
+                    tvEmptyText.text = if (allNotes.isEmpty()) {
+                        getString(R.string.quotes_empty)
+                    } else {
+                        getString(R.string.quotes_no_matches)
+                    }
+                } else {
+                    rvQuotes.visibility = View.VISIBLE
+                    layoutEmpty.visibility = View.GONE
+                }
             }
-        } else {
-            rvQuotes.visibility = View.VISIBLE
-            layoutEmpty.visibility = View.GONE
+            TabMode.BOOKMARKS -> {
+                filteredBookmarks = allBookmarks.filter { bm ->
+                    val matchBook = selectedBookId == null || bm.bookSha1 == selectedBookId
+                    val pageLabel = "страница ${bm.pageIndex + 1}"
+                    val matchQuery = query.isEmpty() ||
+                        bm.bookTitle.lowercase().contains(query) ||
+                        bm.snippet.lowercase().contains(query) ||
+                        pageLabel.contains(query)
+                    matchBook && matchQuery
+                }
+
+                bookmarksAdapter.submitList(filteredBookmarks)
+                tvCount.text = "Найдено закладок: ${filteredBookmarks.size}"
+
+                if (filteredBookmarks.isEmpty()) {
+                    rvQuotes.visibility = View.GONE
+                    layoutEmpty.visibility = View.VISIBLE
+                    tvEmptyText.text = if (allBookmarks.isEmpty()) {
+                        getString(R.string.bookmarks_empty_all)
+                    } else {
+                        getString(R.string.quotes_no_matches)
+                    }
+                } else {
+                    rvQuotes.visibility = View.VISIBLE
+                    layoutEmpty.visibility = View.GONE
+                }
+            }
         }
+    }
+
+    private fun confirmAndDeleteBookmark(bookmark: BookmarkEntity) {
+        val ctx = context ?: return
+        GlassDialogHelper.showDialog(
+            context = ctx,
+            title = "Удалить закладку?",
+            message = "Вы действительно хотите удалить эту закладку?",
+            iconRes = R.drawable.ic_action_delete,
+            iconTint = GlassDialogHelper.DANGER,
+            positiveText = "Удалить",
+            positiveDestructive = true,
+            onPositive = {
+                viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                    val now = System.currentTimeMillis()
+                    val db = BookmarkDatabase.getDatabase(ctx)
+                    BookmarkSyncManager.markDeletedKey(
+                        ctx,
+                        BookmarkSyncManager.buildSyncKey(bookmark.bookTitle, bookmark.charOffset, bookmark.snippet)
+                    )
+                    if (bookmark.syncUuid.isBlank()) {
+                        val ensuredUuid = BookmarkSyncManager.deterministicLegacyUuid(
+                            bookmark.bookTitle,
+                            bookmark.charOffset,
+                            bookmark.snippet
+                        )
+                        db.bookmarkDao().updateSyncMetadata(bookmark.id, ensuredUuid, now)
+                    }
+                    db.bookmarkDao().softDeleteBookmarkById(bookmark.id, now)
+                    SyncOutboxManager.markBookmarksDirty(ctx, now, bookmark.bookSha1)
+                    ProgressSyncWorker.schedulePendingSync(ctx)
+                    withContext(Dispatchers.Main) {
+                        if (isAdded) {
+                            CustomToast.show(ctx, "Закладка удалена")
+                        }
+                    }
+                }
+            },
+            negativeText = "Отмена"
+        )
+    }
+
+    private fun showEditBookmarkDialog(bookmark: BookmarkEntity) {
+        val ctx = context ?: return
+        val input = GlassDialogHelper.makeInput(
+            context = ctx,
+            initialText = bookmark.snippet,
+            hint = "Текст закладки",
+            inputTypeFlags = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+            singleLine = false,
+            minLines = 2,
+            maxLines = 5
+        )
+        GlassDialogHelper.showDialog(
+            context = ctx,
+            title = "Редактировать закладку",
+            iconRes = R.drawable.ic_bookmark,
+            contentView = input,
+            positiveText = "Сохранить",
+            onPositive = {
+                val updatedText = input.text.toString()
+                viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                    val db = BookmarkDatabase.getDatabase(ctx)
+                    val now = System.currentTimeMillis()
+                    val ensuredUuid = bookmark.syncUuid.takeIf { it.isNotBlank() }
+                        ?: BookmarkSyncManager.deterministicLegacyUuid(bookmark.bookTitle, bookmark.charOffset, bookmark.snippet)
+                    BookmarkSyncManager.unmarkDeletedKey(
+                        ctx,
+                        BookmarkSyncManager.buildSyncKey(bookmark.bookTitle, bookmark.charOffset, updatedText)
+                    )
+                    val updated = bookmark.copy(
+                        snippet = updatedText,
+                        timestamp = now,
+                        syncUuid = ensuredUuid,
+                        updatedAt = now,
+                        isDeleted = false
+                    )
+                    db.bookmarkDao().insertBookmark(updated)
+                    SyncOutboxManager.markBookmarksDirty(ctx, now, bookmark.bookSha1)
+                    ProgressSyncWorker.schedulePendingSync(ctx)
+                    withContext(Dispatchers.Main) {
+                        if (isAdded) {
+                            CustomToast.show(ctx, "Закладка обновлена")
+                        }
+                    }
+                }
+            },
+            negativeText = "Отмена"
+        )
+    }
+
+    private fun shareBookmark(bookmark: BookmarkEntity) {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Закладка из книги")
+            val shareText = "Закладка из книги \"${bookmark.bookTitle}\" (Страница ${bookmark.pageIndex + 1}):\n\n${bookmark.snippet}"
+            putExtra(Intent.EXTRA_TEXT, shareText)
+        }
+        startActivity(Intent.createChooser(shareIntent, "Поделиться закладкой"))
     }
 }

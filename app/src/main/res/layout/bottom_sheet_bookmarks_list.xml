@@ -70,7 +70,7 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:text="Закладки"
-                android:textSize="13sp"
+                android:textSize="12.5sp"
                 android:textStyle="bold"
                 android:clickable="true"
                 android:focusable="true" />
@@ -82,7 +82,19 @@
                 android:layout_weight="1"
                 android:gravity="center"
                 android:text="Заметки"
-                android:textSize="13sp"
+                android:textSize="12.5sp"
+                android:textStyle="bold"
+                android:clickable="true"
+                android:focusable="true" />
+
+            <TextView
+                android:id="@+id/tabPositions"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:text="Позиции"
+                android:textSize="12.5sp"
                 android:textStyle="bold"
                 android:clickable="true"
                 android:focusable="true" />
@@ -145,6 +157,16 @@
             <!-- Notes RecyclerView -->
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvNotesSheet"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:scrollbars="vertical"
+                android:clipToPadding="false"
+                android:paddingBottom="16dp"
+                android:visibility="gone" />
+
+            <!-- Position History RecyclerView -->
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvPositions"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:scrollbars="vertical"

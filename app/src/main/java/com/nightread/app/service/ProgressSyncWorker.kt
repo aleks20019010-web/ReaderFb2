@@ -67,13 +67,23 @@ class ProgressSyncWorker(
         }
 
         val pendingEntries = SyncOutboxManager.getPendingProgressEntries(ctx)
+        val dirtyMetaBookIds = SyncOutboxManager.getDirtyMetaBookIds(ctx)
         val notesDirty = SyncOutboxManager.isNotesDirty(ctx)
-        if (pendingEntries.isEmpty() && !notesDirty) {
+        val bookmarksDirty = SyncOutboxManager.isBookmarksDirty(ctx)
+        val profileDirty = SyncOutboxManager.isProfileDirty(ctx)
+        val flagsDirty = SyncOutboxManager.isLibraryFlagsDirty(ctx)
+        val ttsDirty = SyncOutboxManager.isTtsDictionaryDirty(ctx)
+        val statsDirty = SyncOutboxManager.isReadingStatsDirty(ctx)
+        if (!SyncOutboxManager.hasPending(ctx)) {
             Log.d(TAG, "Outbox is empty, nothing to push")
             return Result.success()
         }
 
-        Log.d(TAG, "Draining sync outbox: progressEntries=${pendingEntries.size}, notesDirty=$notesDirty")
+        Log.d(
+            TAG,
+            "Draining sync outbox: progressEntries=${pendingEntries.size}, metaBooks=${dirtyMetaBookIds.size}, " +
+                "notesDirty=$notesDirty, bookmarksDirty=$bookmarksDirty, profile=$profileDirty, flags=$flagsDirty, tts=$ttsDirty, stats=$statsDirty"
+        )
         SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.SYNCING)
 
         var anySuccess = false
@@ -111,24 +121,68 @@ class ProgressSyncWorker(
                 }
             }
 
-            if (SyncOutboxManager.isNotesDirty(ctx)) {
+            if (notesDirty || bookmarksDirty || dirtyMetaBookIds.isNotEmpty()) {
                 val syncStartMs = System.currentTimeMillis()
-                var notesSynced = false
+                var metaSynced = false
                 for (backend in backends) {
                     if (!backend.isConfigured(ctx) || !backend.hasNetworkConnection(ctx)) continue
                     try {
-                        CloudProgressSyncHelper.syncNotesWithBackend(ctx, backend)
-                        notesSynced = true
+                        if (dirtyMetaBookIds.isNotEmpty()) {
+                            for (bookId in dirtyMetaBookIds) {
+                                CloudProgressSyncHelper.syncBookMetaWithBackend(
+                                    context = ctx,
+                                    backend = backend,
+                                    targetBookSha1 = bookId
+                                )
+                            }
+                        } else {
+                            CloudProgressSyncHelper.syncBookMetaWithBackend(ctx, backend)
+                        }
+                        metaSynced = true
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        Log.w(TAG, "Failed syncing dirty notes to ${backend.displayName}: ${e.message}")
+                        Log.w(TAG, "Failed syncing dirty book meta to ${backend.displayName}: ${e.message}")
                     }
                 }
-                if (notesSynced) {
-                    SyncOutboxManager.markNotesSynced(ctx, syncStartMs)
+                if (metaSynced) {
+                    if (dirtyMetaBookIds.isEmpty()) {
+                        SyncOutboxManager.markNotesSynced(ctx, syncStartMs)
+                        SyncOutboxManager.markBookmarksSynced(ctx, syncStartMs)
+                    }
                     anySuccess = true
                 } else {
+                    anyFailure = true
+                }
+            }
+
+            if (profileDirty || flagsDirty || ttsDirty || statsDirty) {
+                var profileSyncedAny = false
+                for (backend in backends) {
+                    if (!backend.isConfigured(ctx) || !backend.hasNetworkConnection(ctx)) continue
+                    try {
+                        val ok = com.nightread.app.data.CloudProfileSyncHelper.syncDirtyProfileItems(
+                            context = ctx,
+                            backend = backend,
+                            forceProfile = profileDirty,
+                            forceFlags = flagsDirty,
+                            forceTts = ttsDirty,
+                            forceStats = statsDirty
+                        )
+                        if (ok) profileSyncedAny = true
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed syncing dirty profile data to ${backend.displayName}: ${e.message}")
+                    }
+                }
+                if (profileSyncedAny) {
+                    anySuccess = true
+                } else if (SyncOutboxManager.isProfileDirty(ctx) ||
+                    SyncOutboxManager.isLibraryFlagsDirty(ctx) ||
+                    SyncOutboxManager.isTtsDictionaryDirty(ctx) ||
+                    SyncOutboxManager.isReadingStatsDirty(ctx)
+                ) {
                     anyFailure = true
                 }
             }

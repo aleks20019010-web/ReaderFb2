@@ -4,7 +4,9 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -18,6 +20,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.nightread.app.MainActivity
 import com.nightread.app.R
+import com.nightread.app.data.DailyReadingEntry
 import com.nightread.app.data.ReadingStatsManager
 import com.nightread.app.data.ReadingStatsSnapshot
 import kotlinx.coroutines.Dispatchers
@@ -39,11 +42,25 @@ class ReadingStatsFragment : Fragment() {
     private lateinit var tvStreakBest: TextView
     private lateinit var btnEditDailyGoal: MaterialButton
 
+    private lateinit var tvYearlyGoalTitle: TextView
+    private lateinit var tvYearlyGoal: TextView
+    private lateinit var tvYearlyGoalPercent: TextView
+    private lateinit var pbYearlyGoal: ProgressBar
+    private lateinit var tvYearlyGoalSub: TextView
+    private lateinit var btnEditYearlyGoal: MaterialButton
+
     private lateinit var layoutWeekChart: LinearLayout
+    private lateinit var tvHeatmapSummary: TextView
+    private lateinit var layoutHeatmapGrid: LinearLayout
+    private lateinit var tvHeatmapDetail: TextView
+    private lateinit var layoutHeatmapLegend: LinearLayout
+
     private lateinit var cardTopAuthors: View
     private lateinit var layoutTopAuthors: LinearLayout
     private lateinit var cardTopSeries: View
     private lateinit var layoutTopSeries: LinearLayout
+
+    private var selectedHeatmapKey: String? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -71,13 +88,26 @@ class ReadingStatsFragment : Fragment() {
         tvStreakBest = view.findViewById(R.id.tvStatStreakBest)
         btnEditDailyGoal = view.findViewById(R.id.btnEditDailyGoal)
 
+        tvYearlyGoalTitle = view.findViewById(R.id.tvStatYearlyGoalTitle)
+        tvYearlyGoal = view.findViewById(R.id.tvStatYearlyGoal)
+        tvYearlyGoalPercent = view.findViewById(R.id.tvStatYearlyGoalPercent)
+        pbYearlyGoal = view.findViewById(R.id.pbStatYearlyGoal)
+        tvYearlyGoalSub = view.findViewById(R.id.tvStatYearlyGoalSub)
+        btnEditYearlyGoal = view.findViewById(R.id.btnEditYearlyGoal)
+
         layoutWeekChart = view.findViewById(R.id.layoutWeekChart)
+        tvHeatmapSummary = view.findViewById(R.id.tvStatHeatmapSummary)
+        layoutHeatmapGrid = view.findViewById(R.id.layoutHeatmapGrid)
+        tvHeatmapDetail = view.findViewById(R.id.tvStatHeatmapDetail)
+        layoutHeatmapLegend = view.findViewById(R.id.layoutHeatmapLegend)
+
         cardTopAuthors = view.findViewById(R.id.cardTopAuthors)
         layoutTopAuthors = view.findViewById(R.id.layoutTopAuthors)
         cardTopSeries = view.findViewById(R.id.cardTopSeries)
         layoutTopSeries = view.findViewById(R.id.layoutTopSeries)
 
         btnEditDailyGoal.setOnClickListener { showGoalPickerDialog() }
+        btnEditYearlyGoal.setOnClickListener { showYearlyGoalPickerDialog() }
 
         return view
     }
@@ -116,6 +146,29 @@ class ReadingStatsFragment : Fragment() {
         pbDailyGoal.progress = goalPct
         tvStreakCurrent.text = "${stats.currentStreakDays} дн."
         tvStreakBest.text = "${stats.bestStreakDays} дн."
+
+        // Yearly books goal
+        tvYearlyGoalTitle.text = "${getString(R.string.stats_yearly_goal_title)} ${stats.currentYear}"
+        val yearlyTarget = stats.yearlyGoalBooks.coerceAtLeast(1)
+        val yearlyPct = ((stats.finishedThisYear * 100f) / yearlyTarget.toFloat()).toInt().coerceIn(0, 100)
+        tvYearlyGoal.text = "Прочитано: ${stats.finishedThisYear} из ${stats.yearlyGoalBooks} книг"
+        tvYearlyGoalPercent.text = "$yearlyPct%"
+        pbYearlyGoal.progress = yearlyPct
+        val yearlyRemaining = (stats.yearlyGoalBooks - stats.finishedThisYear).coerceAtLeast(0)
+        val subText = when {
+            stats.finishedThisYear >= stats.yearlyGoalBooks ->
+                "Цель на ${stats.currentYear} год выполнена!"
+            stats.finishedBooks > stats.finishedThisYear ->
+                "Осталось книг до цели: $yearlyRemaining · Всего прочитано: ${stats.finishedBooks}"
+            else ->
+                "Осталось книг до цели: $yearlyRemaining"
+        }
+        tvYearlyGoalSub.visibility = View.VISIBLE
+        tvYearlyGoalSub.text = subText
+        tvYearlyGoalSub.setTextColor(
+            if (stats.finishedThisYear >= stats.yearlyGoalBooks) GlassDialogHelper.GOLD
+            else ContextCompat.getColor(ctx, R.color.text_secondary)
+        )
 
         // 7-day activity chart
         layoutWeekChart.removeAllViews()
@@ -177,6 +230,9 @@ class ReadingStatsFragment : Fragment() {
             layoutWeekChart.addView(col)
         }
 
+        // 30-day activity heatmap (5 rows x 6 cols)
+        renderHeatmap(stats)
+
         // Top Authors
         if (stats.topAuthors.isEmpty()) {
             cardTopAuthors.visibility = View.GONE
@@ -208,6 +264,151 @@ class ReadingStatsFragment : Fragment() {
                 )
             }
         }
+    }
+
+    private fun renderHeatmap(stats: ReadingStatsSnapshot) {
+        val ctx = context ?: return
+        val density = resources.displayMetrics.density
+        val entries = stats.last30Days
+        val activeDaysCount = entries.count { it.hasActivity }
+        val totalMinutes = entries.sumOf { it.minutes }
+        val timeLabel = if (totalMinutes >= 60) {
+            val h = totalMinutes / 60
+            val m = totalMinutes % 60
+            if (m > 0) " · $h ч $m м" else " · $h ч"
+        } else if (totalMinutes > 0) {
+            " · $totalMinutes мин"
+        } else ""
+        tvHeatmapSummary.text = "$activeDaysCount/30 дн.$timeLabel"
+
+        val goal = stats.dailyGoalMinutes.coerceAtLeast(1)
+        val cellGap = (6 * density).toInt()
+        val cellHeight = (36 * density).toInt()
+
+        val palette = intArrayOf(
+            Color.parseColor("#1AFFFFFF"), // none
+            Color.parseColor("#33E5C07B"), // fallback activity
+            Color.parseColor("#5CE5C07B"), // < 50%
+            Color.parseColor("#A6E5C07B"), // 50-99%
+            Color.parseColor("#FFE5C07B")  // >= 100%
+        )
+
+        fun colorForEntry(entry: DailyReadingEntry): Int {
+            return when {
+                entry.minutes >= goal -> palette[4]
+                entry.minutes >= (goal * 0.5f) -> palette[3]
+                entry.minutes > 0 -> palette[2]
+                entry.hasActivity -> palette[1]
+                else -> palette[0]
+            }
+        }
+
+        fun formatDetail(entry: DailyReadingEntry): String {
+            return when {
+                entry.minutes >= goal -> "${entry.fullDateLabel} · ${entry.minutes} мин (цель выполнена)"
+                entry.minutes > 0 -> "${entry.fullDateLabel} · ${entry.minutes} из $goal мин"
+                entry.hasActivity -> "${entry.fullDateLabel} · отмечена активность"
+                else -> "${entry.fullDateLabel} · нет активности"
+            }
+        }
+
+        if (selectedHeatmapKey == null && entries.isNotEmpty()) {
+            selectedHeatmapKey = entries.last().dayKey
+        }
+        val selectedEntry = entries.firstOrNull { it.dayKey == selectedHeatmapKey } ?: entries.lastOrNull()
+        if (selectedEntry != null) {
+            tvHeatmapDetail.text = formatDetail(selectedEntry)
+        }
+
+        layoutHeatmapGrid.removeAllViews()
+        val cols = 6
+        val rows = 5
+        for (r in 0 until rows) {
+            val rowLayout = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (r < rows - 1) bottomMargin = cellGap
+                }
+            }
+            for (c in 0 until cols) {
+                val idx = r * cols + c
+                val entry = entries.getOrNull(idx) ?: continue
+                val isToday = idx == entries.lastIndex
+                val isSelected = entry.dayKey == selectedHeatmapKey
+                val cellColor = colorForEntry(entry)
+                val goalMet = entry.minutes >= goal
+
+                val cell = TextView(ctx).apply {
+                    text = entry.label
+                    gravity = Gravity.CENTER
+                    textSize = 11f
+                    setTypeface(null, if (isToday || isSelected || goalMet) Typeface.BOLD else Typeface.NORMAL)
+                    setTextColor(
+                        when {
+                            goalMet -> Color.parseColor("#12141A")
+                            entry.minutes >= (goal * 0.5f) -> Color.parseColor("#12141A")
+                            isToday || isSelected -> Color.parseColor("#EAECEF")
+                            else -> Color.parseColor("#B5BCC7")
+                        }
+                    )
+                    layoutParams = LinearLayout.LayoutParams(0, cellHeight, 1f).apply {
+                        if (c < cols - 1) marginEnd = cellGap
+                    }
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = 8f * density
+                        setColor(cellColor)
+                        when {
+                            isSelected -> setStroke((1.8f * density).toInt().coerceAtLeast(2), Color.parseColor("#FFFFFFFF"))
+                            isToday -> setStroke((1.4f * density).toInt().coerceAtLeast(1), GlassDialogHelper.GOLD)
+                            else -> setStroke((0.6f * density).toInt().coerceAtLeast(1), Color.parseColor("#1FFFFFFF"))
+                        }
+                    }
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        selectedHeatmapKey = entry.dayKey
+                        renderHeatmap(stats)
+                    }
+                }
+                rowLayout.addView(cell)
+            }
+            layoutHeatmapGrid.addView(rowLayout)
+        }
+
+        // Legend
+        layoutHeatmapLegend.removeAllViews()
+        val tvLess = TextView(ctx).apply {
+            text = getString(R.string.stats_heatmap_legend_less)
+            textSize = 10f
+            setTextColor(GlassDialogHelper.TEXT_SECONDARY)
+            setPadding(0, 0, (4 * density).toInt(), 0)
+        }
+        layoutHeatmapLegend.addView(tvLess)
+        val swatchSize = (9 * density).toInt()
+        palette.forEachIndexed { idx, color ->
+            val swatch = View(ctx).apply {
+                layoutParams = LinearLayout.LayoutParams(swatchSize, swatchSize).apply {
+                    marginEnd = if (idx < palette.lastIndex) (3 * density).toInt() else (4 * density).toInt()
+                }
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 2.5f * density
+                    setColor(color)
+                }
+            }
+            layoutHeatmapLegend.addView(swatch)
+        }
+        val tvMore = TextView(ctx).apply {
+            text = getString(R.string.stats_heatmap_legend_more)
+            textSize = 10f
+            setTextColor(GlassDialogHelper.TEXT_SECONDARY)
+        }
+        layoutHeatmapLegend.addView(tvMore)
     }
 
     private fun addStatRow(parent: LinearLayout, title: String, badge: String, showDivider: Boolean) {
@@ -258,6 +459,51 @@ class ReadingStatsFragment : Fragment() {
             onSelected = { idx ->
                 ReadingStatsManager.setDailyGoalMinutes(ctx, goals[idx])
                 loadAndRenderStats()
+            }
+        )
+    }
+
+    private fun showYearlyGoalPickerDialog() {
+        val ctx = context ?: return
+        val presets = listOf(6, 12, 24, 36, 52)
+        val labels = presets.map { "$it книг в год" } + "Указать своё число…"
+        GlassDialogHelper.showItemsDialog(
+            context = ctx,
+            title = "Годовая цель по книгам",
+            items = labels,
+            iconRes = R.drawable.ic_stats,
+            onSelected = { idx ->
+                if (idx < presets.size) {
+                    ReadingStatsManager.setYearlyGoalBooks(ctx, presets[idx])
+                    loadAndRenderStats()
+                } else {
+                    val current = ReadingStatsManager.getYearlyGoalBooks(ctx)
+                    val input = GlassDialogHelper.makeInput(
+                        context = ctx,
+                        initialText = current.toString(),
+                        hint = "Например, 20",
+                        inputTypeFlags = InputType.TYPE_CLASS_NUMBER,
+                        singleLine = true
+                    )
+                    GlassDialogHelper.showDialog(
+                        context = ctx,
+                        title = "Своя цель на год",
+                        message = "Сколько книг планируете прочитать за год (1–365)?",
+                        iconRes = R.drawable.ic_stats,
+                        contentView = input,
+                        positiveText = "Сохранить",
+                        onPositive = {
+                            val parsed = input.text.toString().trim().toIntOrNull()
+                            if (parsed == null || parsed !in 1..365) {
+                                CustomToast.show(ctx, "Введите число от 1 до 365")
+                            } else {
+                                ReadingStatsManager.setYearlyGoalBooks(ctx, parsed)
+                                loadAndRenderStats()
+                            }
+                        },
+                        negativeText = "Отмена"
+                    )
+                }
             }
         )
     }

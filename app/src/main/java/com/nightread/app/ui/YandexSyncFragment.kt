@@ -101,6 +101,7 @@ class YandexSyncFragment : Fragment() {
     private lateinit var btnSelectFolder: Button
     private lateinit var switchProgressAndNotesOnly: SwitchCompat
     private lateinit var switchAutoProgressPush: SwitchCompat
+    private lateinit var layoutAutoSyncStatus: View
     private lateinit var viewAutoSyncDot: View
     private lateinit var txtAutoSyncStatus: TextView
     private lateinit var btnSyncNow: Button
@@ -207,6 +208,7 @@ class YandexSyncFragment : Fragment() {
         txtSyncParamsDesc = view.findViewById(R.id.txtSyncParamsDesc)
         switchProgressAndNotesOnly = view.findViewById(R.id.switchProgressAndNotesOnly)
         switchAutoProgressPush = view.findViewById(R.id.switchAutoProgressPush)
+        layoutAutoSyncStatus = view.findViewById(R.id.layoutAutoSyncStatus)
         viewAutoSyncDot = view.findViewById(R.id.viewAutoSyncDot)
         txtAutoSyncStatus = view.findViewById(R.id.txtAutoSyncStatus)
         btnSyncNow = view.findViewById(R.id.btnSyncNow)
@@ -250,10 +252,25 @@ class YandexSyncFragment : Fragment() {
             SyncSettingsManager.setSyncProgressAndNotesOnly(requireContext(), isChecked)
         }
 
+        val switchSyncProfileAndTts = view.findViewById<SwitchCompat>(R.id.switchSyncProfileAndTts)
+        switchSyncProfileAndTts.isChecked = SyncSettingsManager.isSyncProfileAndTtsEnabled(requireContext())
+        switchSyncProfileAndTts.setOnCheckedChangeListener { _, isChecked ->
+            SyncSettingsManager.setSyncProfileAndTtsEnabled(requireContext(), isChecked)
+        }
+
+        val switchSyncReadingStats = view.findViewById<SwitchCompat>(R.id.switchSyncReadingStats)
+        switchSyncReadingStats.isChecked = SyncSettingsManager.isSyncReadingStatsEnabled(requireContext())
+        switchSyncReadingStats.setOnCheckedChangeListener { _, isChecked ->
+            SyncSettingsManager.setSyncReadingStatsEnabled(requireContext(), isChecked)
+        }
+
         switchAutoProgressPush.isChecked = SyncSettingsManager.isAutoProgressPushEnabled(requireContext())
         updateAutoSyncStatusUi(SyncSettingsManager.getAutoSyncStatusEvent(requireContext()))
         switchAutoProgressPush.setOnCheckedChangeListener { _, isChecked ->
             SyncSettingsManager.setAutoProgressPushEnabled(requireContext(), isChecked)
+        }
+        layoutAutoSyncStatus.setOnClickListener {
+            showOutboxQueueDialog()
         }
 
         btnMenu.setOnClickListener {
@@ -1025,11 +1042,11 @@ class YandexSyncFragment : Fragment() {
             }
         }
         val outboxCount = context?.let { com.nightread.app.data.SyncOutboxManager.getPendingCount(it) } ?: 0
-        val displayLabel = if (outboxCount > 0 &&
+        val hasQueueBadge = outboxCount > 0 &&
             event.status != com.nightread.app.data.AutoSyncStatus.SYNCING &&
             event.status != com.nightread.app.data.AutoSyncStatus.DISABLED
-        ) {
-            "$label · ${getString(R.string.sync_auto_status_outbox, outboxCount)}"
+        val displayLabel = if (hasQueueBadge) {
+            "$label · ${getString(R.string.sync_auto_status_outbox, outboxCount)} ›"
         } else {
             label
         }
@@ -1038,6 +1055,188 @@ class YandexSyncFragment : Fragment() {
             setColor(dotColor)
         }
         txtAutoSyncStatus.text = displayLabel
+        txtAutoSyncStatus.setTextColor(
+            if (hasQueueBadge) GlassDialogHelper.GOLD
+            else androidx.core.content.ContextCompat.getColor(requireContext(), R.color.text_secondary)
+        )
+    }
+
+    private fun showOutboxQueueDialog() {
+        val ctx = context ?: return
+        val density = resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            val (summary, titlesBySha1) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val s = com.nightread.app.data.SyncOutboxManager.getOutboxSummary(ctx)
+                val map = runCatching {
+                    com.nightread.app.data.AppDatabase.getDatabase(ctx).bookDao().getAllBooksSync()
+                        .associate { it.sha1 to it.title }
+                }.getOrDefault(emptyMap())
+                s to map
+            }
+            if (!isAdded) return@launch
+
+            val timeFmt = java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.getDefault())
+            val hasItems = summary.totalCount > 0
+
+            val listContainer = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+
+            fun addQueueRow(title: String, subtitle: String, accentColor: Int) {
+                val row = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                        cornerRadius = 10f * density
+                        setColor(Color.parseColor("#14FFFFFF"))
+                        setStroke(dp(1), Color.parseColor("#22FFFFFF"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = dp(8)
+                    }
+                }
+                val tvTitle = TextView(ctx).apply {
+                    text = title
+                    setTextColor(accentColor)
+                    textSize = 13.5f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                val tvSub = TextView(ctx).apply {
+                    text = subtitle
+                    setTextColor(GlassDialogHelper.TEXT_SECONDARY)
+                    textSize = 11.5f
+                    setPadding(0, dp(2), 0, 0)
+                }
+                row.addView(tvTitle)
+                row.addView(tvSub)
+                listContainer.addView(row)
+            }
+
+            if (summary.notesDirty) {
+                val timePart = if (summary.notesDirtyTs > 0L) " · ${timeFmt.format(java.util.Date(summary.notesDirtyTs))}" else ""
+                addQueueRow(
+                    getString(R.string.sync_outbox_notes_item),
+                    "${getString(R.string.sync_outbox_dirty_desc)}$timePart",
+                    GlassDialogHelper.GOLD
+                )
+            }
+            if (summary.bookmarksDirty) {
+                val timePart = if (summary.bookmarksDirtyTs > 0L) " · ${timeFmt.format(java.util.Date(summary.bookmarksDirtyTs))}" else ""
+                addQueueRow(
+                    getString(R.string.sync_outbox_bookmarks_item),
+                    "${getString(R.string.sync_outbox_dirty_desc)}$timePart",
+                    GlassDialogHelper.GOLD
+                )
+            }
+            if (summary.profileDirty) {
+                val timePart = if (summary.profileDirtyTs > 0L) " · ${timeFmt.format(java.util.Date(summary.profileDirtyTs))}" else ""
+                addQueueRow(
+                    "Профиль и настройки чтения",
+                    "${getString(R.string.sync_outbox_dirty_desc)}$timePart",
+                    GlassDialogHelper.GOLD
+                )
+            }
+            if (summary.libraryFlagsDirty) {
+                val timePart = if (summary.libraryFlagsDirtyTs > 0L) " · ${timeFmt.format(java.util.Date(summary.libraryFlagsDirtyTs))}" else ""
+                addQueueRow(
+                    "Избранное и списки книг",
+                    "${getString(R.string.sync_outbox_dirty_desc)}$timePart",
+                    GlassDialogHelper.GOLD
+                )
+            }
+            if (summary.ttsDictionaryDirty) {
+                val timePart = if (summary.ttsDictionaryDirtyTs > 0L) " · ${timeFmt.format(java.util.Date(summary.ttsDictionaryDirtyTs))}" else ""
+                addQueueRow(
+                    "Словарь произношения TTS",
+                    "${getString(R.string.sync_outbox_dirty_desc)}$timePart",
+                    GlassDialogHelper.GOLD
+                )
+            }
+            if (summary.readingStatsDirty) {
+                val timePart = if (summary.readingStatsDirtyTs > 0L) " · ${timeFmt.format(java.util.Date(summary.readingStatsDirtyTs))}" else ""
+                addQueueRow(
+                    "Статистика чтения",
+                    "${getString(R.string.sync_outbox_dirty_desc)}$timePart",
+                    GlassDialogHelper.GOLD
+                )
+            }
+            summary.progressEntries.forEach { entry ->
+                val title = titlesBySha1[entry.sha1]?.takeIf { it.isNotBlank() }
+                    ?: "Книга (${entry.sha1.take(8)}…)"
+                val details = buildString {
+                    append("Позиция: ${entry.charOffset} симв.")
+                    if (entry.timestamp > 0L) {
+                        append(" · ${timeFmt.format(java.util.Date(entry.timestamp))}")
+                    }
+                    if (entry.attempts > 0) {
+                        append("\nПопыток: ${entry.attempts}")
+                        if (!entry.lastError.isNullOrBlank()) {
+                            append(" · ${entry.lastError}")
+                        }
+                    }
+                }
+                addQueueRow(title, details, GlassDialogHelper.TEXT_PRIMARY)
+            }
+
+            val contentView: android.view.View? = if (hasItems) {
+                androidx.core.widget.NestedScrollView(ctx).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                    addView(listContainer)
+                }
+            } else null
+
+            activeDialog?.dismiss()
+            activeDialog = GlassDialogHelper.showDialog(
+                context = ctx,
+                title = getString(R.string.sync_outbox_title),
+                message = if (hasItems) null else getString(R.string.sync_outbox_empty),
+                iconRes = R.drawable.ic_cloud_sync,
+                iconTint = GlassDialogHelper.GOLD,
+                contentView = contentView,
+                positiveText = if (hasItems) getString(R.string.sync_outbox_send_now) else getString(R.string.sync_outbox_close),
+                onPositive = {
+                    if (hasItems) {
+                        val hasProvider = YandexDiskManager.isAuthorized(ctx) || KaraDavManager.isConfigured(ctx)
+                        if (!hasProvider) {
+                            CustomToast.show(ctx, getString(R.string.sync_outbox_no_provider_toast))
+                        } else {
+                            com.nightread.app.service.ProgressSyncWorker.schedulePendingSync(ctx, delaySeconds = 0L)
+                            CustomToast.show(ctx, getString(R.string.sync_outbox_scheduled_toast))
+                        }
+                    }
+                },
+                negativeText = if (hasItems) getString(R.string.sync_outbox_close) else null,
+                neutralText = if (hasItems) getString(R.string.sync_outbox_clear) else null,
+                onNeutral = {
+                    GlassDialogHelper.showDialog(
+                        context = ctx,
+                        title = getString(R.string.sync_outbox_clear_title),
+                        message = getString(R.string.sync_outbox_clear_message),
+                        iconRes = R.drawable.ic_action_delete,
+                        iconTint = GlassDialogHelper.DANGER,
+                        positiveText = getString(R.string.sync_outbox_clear),
+                        positiveDestructive = true,
+                        onPositive = {
+                            com.nightread.app.data.SyncOutboxManager.clearAll(ctx)
+                            updateAutoSyncStatusUi(SyncSettingsManager.autoSyncStatusFlow.value)
+                            CustomToast.show(ctx, getString(R.string.sync_outbox_cleared_toast))
+                        },
+                        negativeText = getString(R.string.sync_outbox_close)
+                    )
+                }
+            )
+        }
     }
 
     private fun observeSyncState() {

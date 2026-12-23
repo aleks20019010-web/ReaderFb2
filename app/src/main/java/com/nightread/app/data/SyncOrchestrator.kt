@@ -259,6 +259,9 @@ class SyncOrchestrator(
                     dedupIndex = localDedupIndex
                 )
                 if (localBook != null) {
+                    if (cloudProgress.history.isNotEmpty()) {
+                        PositionHistoryManager.mergeWithCloudHistory(context, localBook.sha1, cloudProgress.history)
+                    }
                     val resolved = BookReadingStatus.resolveIncomingCloudProgress(localBook, cloudProgress)
                     if (resolved != null) {
                         bookDao.updateProgressAndPage(
@@ -268,6 +271,14 @@ class SyncOrchestrator(
                             totalChars = resolved.totalChars,
                             timestamp = resolved.lastReadTime
                         )
+                        if (cloudProgress.anchorSnippet.isNotBlank()) {
+                            ReadingPositionAnchorHelper.saveLastAnchorSnippet(
+                                context,
+                                localBook.sha1,
+                                cloudProgress.anchorSnippet
+                            )
+                        }
+                        PositionHistoryManager.clearPendingCloudConflict(context, localBook.sha1)
                         val updatedLocalBook = localBook.copy(
                             currentProgressChar = resolved.charOffset,
                             currentPageIndex = resolved.pageIndex,
@@ -297,6 +308,22 @@ class SyncOrchestrator(
                             timestamp = resolved.lastReadTime
                         )
                         Log.d(TAG, "[$providerLabel] Updated local progress for: ${localBook.title} (offset: ${resolved.charOffset}/${resolved.totalChars})")
+                    } else if (
+                        BookReadingStatus.isBackwardRegression(localBook, cloudProgress) &&
+                        cloudProgress.lastReadTime > localBook.lastReadTime &&
+                        !SyncSettingsManager.isCloudConflictDismissed(
+                            context,
+                            localBook.sha1,
+                            cloudProgress.lastReadTime,
+                            cloudProgress.charOffset
+                        )
+                    ) {
+                        PositionHistoryManager.savePendingCloudConflict(
+                            context = context,
+                            sha1 = localBook.sha1,
+                            backendName = backend.displayName,
+                            payload = cloudProgress
+                        )
                     }
                 }
             }
@@ -304,8 +331,24 @@ class SyncOrchestrator(
             val progressAndNotesOnly = progressAndNotesOnlyOverride ?: SyncSettingsManager.isSyncProgressAndNotesOnly(context)
 
             checkCancellation()
-            progressTracker.startStage("Синхронизация заметок", 0, "Синхронизация заметок ($providerLabel)...")
-            CloudProgressSyncHelper.syncNotesWithBackend(context, backend, syncFolder)
+            var updatedMetaRevisions: Map<String, Long> = cloudManifest?.metaRevisions.orEmpty()
+            progressTracker.startStage("Синхронизация заметок и закладок", 0, "Синхронизация заметок и закладок ($providerLabel)...")
+            CloudProgressSyncHelper.syncBookMetaWithBackend(
+                context = context,
+                backend = backend,
+                resolvedFolder = syncFolder,
+                knownMetaRevisions = cloudManifest?.metaRevisions.orEmpty(),
+                onMetaRevisionsUpdated = { updatedMetaRevisions = it }
+            )
+
+            checkCancellation()
+            progressTracker.startStage("Синхронизация профиля", 0, "Синхронизация профиля и статистики ($providerLabel)...")
+            val profileSyncTimestamps = CloudProfileSyncHelper.syncAllProfileData(
+                context = context,
+                backend = backend,
+                resolvedFolder = syncFolder,
+                knownManifest = cloudManifest
+            )
 
             val uploadedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val downloadedCount = java.util.concurrent.atomic.AtomicInteger(0)
@@ -831,7 +874,21 @@ class SyncOrchestrator(
                                                     }
                                                     val savedSha1 = savedBook.sha1
                                                     downloadedCount.incrementAndGet()
+                                                    if (cloudProgress != null && cloudProgress.history.isNotEmpty()) {
+                                                        PositionHistoryManager.mergeWithCloudHistory(
+                                                            context,
+                                                            savedSha1,
+                                                            cloudProgress.history
+                                                        )
+                                                    }
                                                     if (resolvedCloud != null) {
+                                                        if (!cloudProgress?.anchorSnippet.isNullOrBlank()) {
+                                                            ReadingPositionAnchorHelper.saveLastAnchorSnippet(
+                                                                context,
+                                                                savedSha1,
+                                                                cloudProgress!!.anchorSnippet
+                                                            )
+                                                        }
                                                         readerPrefs.edit()
                                                             .putInt("book_page_$savedSha1", resolvedCloud.pageIndex)
                                                             .putInt("book_char_offset_$savedSha1", resolvedCloud.charOffset)
@@ -931,6 +988,9 @@ class SyncOrchestrator(
                 }
             }
 
+            val syncDeviceId = SyncSettingsManager.getDeviceId(context)
+            val syncDeviceName = SyncSettingsManager.getDeviceDisplayName()
+
             if (toUploadProgress.isNotEmpty()) {
                 checkCancellation()
                 progressTracker.startStage("Отправка прогресса", toUploadProgress.size, "Отправка прогресса чтения ($providerLabel)...")
@@ -942,7 +1002,16 @@ class SyncOrchestrator(
                             uploadProgressSemaphore.withPermit {
                                 checkCancellation()
                                 try {
-                                    val payload = BookReadingStatus.buildCloudPayload(localBook, syncKey)
+                                    val anchorSnippet = ReadingPositionAnchorHelper.getLastAnchorSnippet(context, localBook.sha1)
+                                    val history = PositionHistoryManager.getHistoryForBook(context, localBook.sha1)
+                                    val payload = BookReadingStatus.buildCloudPayload(
+                                        book = localBook,
+                                        syncKey = syncKey,
+                                        anchorSnippet = anchorSnippet,
+                                        deviceId = syncDeviceId,
+                                        deviceName = syncDeviceName,
+                                        history = history
+                                    )
                                     val json = progressAdapter.toJson(payload)
                                     val cleanPath = backend.normalizePath("$progressFolder/$cloudProgressName")
                                     if (backend.uploadJson(context, cleanPath, json)) {
@@ -983,13 +1052,28 @@ class SyncOrchestrator(
                     if (syncKey.isEmpty()) continue
                     val existing = mergedMap[syncKey] ?: manifestIndex.findMatch(book, syncKey)
                     if (BookReadingStatus.shouldUploadLocalProgress(book, existing)) {
-                        mergedMap[syncKey] = BookReadingStatus.buildCloudPayload(book, syncKey)
+                        val anchorSnippet = ReadingPositionAnchorHelper.getLastAnchorSnippet(context, book.sha1)
+                        val history = PositionHistoryManager.getHistoryForBook(context, book.sha1)
+                        mergedMap[syncKey] = BookReadingStatus.buildCloudPayload(
+                            book = book,
+                            syncKey = syncKey,
+                            anchorSnippet = anchorSnippet,
+                            deviceId = syncDeviceId,
+                            deviceName = syncDeviceName,
+                            history = history
+                        )
                     }
                 }
                 val manifest = SyncManifestPayload(
                     version = 1,
                     lastUpdated = System.currentTimeMillis(),
-                    items = mergedMap.values.toList()
+                    items = mergedMap.values.toList(),
+                    metaVersion = 2,
+                    metaRevisions = updatedMetaRevisions,
+                    profileUpdatedAt = profileSyncTimestamps.profileUpdatedAt,
+                    libraryFlagsUpdatedAt = profileSyncTimestamps.libraryFlagsUpdatedAt,
+                    ttsDictionaryUpdatedAt = profileSyncTimestamps.ttsDictionaryUpdatedAt,
+                    readingStatsUpdatedAt = profileSyncTimestamps.readingStatsUpdatedAt
                 )
                 val manifestJson = manifestAdapter.toJson(manifest)
                 backend.uploadJson(context, manifestPath, manifestJson)

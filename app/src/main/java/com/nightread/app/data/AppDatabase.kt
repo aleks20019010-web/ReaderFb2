@@ -18,7 +18,7 @@ import java.io.File
         BookCache::class,
         ScannerCacheEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

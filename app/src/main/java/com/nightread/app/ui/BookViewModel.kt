@@ -13,6 +13,7 @@ import com.nightread.app.data.BookEntity
 import com.nightread.app.data.BookReadingStatus
 import com.nightread.app.data.BookRecommendationEngine
 import com.nightread.app.data.BookShelvesHelper
+import com.nightread.app.data.LibraryFlagsSyncStore
 import com.nightread.app.data.RecommendationSignalStore
 import com.nightread.app.data.SafeProgressManager
 import com.nightread.app.data.SettingsManager
@@ -405,6 +406,12 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                 updatedList.chunked(200).forEach { chunk ->
                     bookDao.updateBooks(chunk)
                 }
+                if (favoriteOverride != null || wantToReadOverride != null) {
+                    LibraryFlagsSyncStore.recordBatchFlagChanges(
+                        getApplication(),
+                        updatedList.map { it.sha1 }
+                    )
+                }
             }
             if (onComplete != null) {
                 withContext(Dispatchers.Main) {
@@ -429,6 +436,10 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                 .map { it.copy(isFavorite = targetState) }
             if (changed.isNotEmpty()) {
                 changed.chunked(200).forEach { bookDao.updateBooks(it) }
+                LibraryFlagsSyncStore.recordBatchFlagChanges(
+                    getApplication(),
+                    changed.map { it.sha1 }
+                )
             }
             if (onComplete != null) {
                 withContext(Dispatchers.Main) {
@@ -453,6 +464,10 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                 .map { it.copy(isWantToRead = targetState) }
             if (changed.isNotEmpty()) {
                 changed.chunked(200).forEach { bookDao.updateBooks(it) }
+                LibraryFlagsSyncStore.recordBatchFlagChanges(
+                    getApplication(),
+                    changed.map { it.sha1 }
+                )
             }
             if (onComplete != null) {
                 withContext(Dispatchers.Main) {

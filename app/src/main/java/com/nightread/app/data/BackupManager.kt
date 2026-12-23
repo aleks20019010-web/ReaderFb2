@@ -15,13 +15,20 @@ import java.util.Locale
 object BackupManager {
     private const val TAG = "BackupManager"
 
+    data class RestoreResult(
+        val booksRestored: Int,
+        val notesRestored: Int,
+        val bookmarksRestored: Int
+    )
+
     suspend fun createBackupJson(context: Context): String = withContext(Dispatchers.IO) {
         val db = AppDatabase.getDatabase(context)
         val books = db.bookDao().getBooksForBackup()
         val notes = db.noteDao().getAllNotesSync()
+        val bookmarks = BookmarkDatabase.getDatabase(context).bookmarkDao().getAllBookmarksSync()
 
         val root = JSONObject()
-        root.put("version", 1)
+        root.put("version", 2)
         root.put("timestamp", System.currentTimeMillis())
         root.put("exportDate", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
 
@@ -58,10 +65,30 @@ object BackupManager {
                 put("charOffset", n.charOffset)
                 put("locatorJson", n.locatorJson ?: "")
                 put("color", n.color)
+                put("syncUuid", n.syncUuid)
+                put("updatedAt", n.updatedAt)
+                put("anchorSnippet", n.anchorSnippet)
             }
             notesArray.put(noteObj)
         }
         root.put("notes", notesArray)
+
+        val bookmarksArray = JSONArray()
+        for (bm in bookmarks) {
+            val bmObj = JSONObject().apply {
+                put("bookSha1", bm.bookSha1)
+                put("bookTitle", bm.bookTitle)
+                put("charOffset", bm.charOffset)
+                put("pageIndex", bm.pageIndex)
+                put("snippet", bm.snippet)
+                put("timestamp", bm.timestamp)
+                put("syncUuid", bm.syncUuid)
+                put("updatedAt", bm.updatedAt)
+                put("anchorSnippet", bm.anchorSnippet)
+            }
+            bookmarksArray.put(bmObj)
+        }
+        root.put("bookmarks", bookmarksArray)
 
         root.toString(2)
     }
@@ -75,7 +102,7 @@ object BackupManager {
         file
     }
 
-    suspend fun restoreBackupFromJson(context: Context, jsonString: String): Pair<Int, Int> = withContext(Dispatchers.IO) {
+    suspend fun restoreBackupFromJson(context: Context, jsonString: String): RestoreResult = withContext(Dispatchers.IO) {
         try {
             val root = JSONObject(jsonString)
             val db = AppDatabase.getDatabase(context)
@@ -84,6 +111,7 @@ object BackupManager {
 
             var booksRestored = 0
             var notesRestored = 0
+            var bookmarksRestored = 0
 
             db.withTransaction {
                 if (root.has("books")) {
@@ -118,12 +146,18 @@ object BackupManager {
                 if (root.has("notes")) {
                     val notesArray = root.getJSONArray("notes")
                     val notesToInsert = mutableListOf<NoteEntity>()
+                    val now = System.currentTimeMillis()
                     for (i in 0 until notesArray.length()) {
                         val obj = notesArray.getJSONObject(i)
                         val bookId = obj.optString("bookId", "")
                         val bookTitle = obj.optString("bookTitle", "Книга")
                         val selectedText = obj.optString("selectedText", "")
                         val noteText = obj.optString("noteText", "")
+                        val charOffset = obj.optInt("charOffset", 0)
+                        val ts = obj.optLong("timestamp", now)
+                        val uuid = obj.optString("syncUuid", "").ifBlank {
+                            NoteManager.deterministicLegacyUuid(bookTitle, charOffset, selectedText, noteText)
+                        }
                         if (bookId.isNotEmpty()) {
                             notesToInsert.add(
                                 NoteEntity(
@@ -131,12 +165,17 @@ object BackupManager {
                                     bookTitle = bookTitle,
                                     selectedText = selectedText,
                                     noteText = noteText,
-                                    timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
-                                    charOffset = obj.optInt("charOffset", 0),
+                                    timestamp = ts,
+                                    charOffset = charOffset,
                                     locatorJson = obj.optString("locatorJson", null),
-                                    color = obj.optInt("color", 0xFFFFEE58.toInt())
+                                    color = obj.optInt("color", 0xFFFFEE58.toInt()),
+                                    syncUuid = uuid,
+                                    updatedAt = obj.optLong("updatedAt", ts).coerceAtLeast(ts),
+                                    isDeleted = false,
+                                    anchorSnippet = obj.optString("anchorSnippet", "")
                                 )
                             )
+                            SyncOutboxManager.markNotesDirty(context, now, bookId)
                         }
                     }
                     if (notesToInsert.isNotEmpty()) {
@@ -146,7 +185,54 @@ object BackupManager {
                 }
             }
 
-            Pair(booksRestored, notesRestored)
+            if (root.has("bookmarks")) {
+                val bookmarksArray = root.getJSONArray("bookmarks")
+                val bookmarkDao = BookmarkDatabase.getDatabase(context).bookmarkDao()
+                val existingKeys = bookmarkDao.getAllBookmarksSync().mapTo(HashSet()) {
+                    BookmarkSyncManager.buildSyncKey(it.bookTitle, it.charOffset, it.snippet)
+                }
+                val toInsert = mutableListOf<BookmarkEntity>()
+                val now = System.currentTimeMillis()
+                for (i in 0 until bookmarksArray.length()) {
+                    val obj = bookmarksArray.getJSONObject(i)
+                    val bookSha1 = obj.optString("bookSha1", "").trim()
+                    if (bookSha1.isEmpty()) continue
+                    val bookTitle = obj.optString("bookTitle", "Книга")
+                    val charOffset = obj.optInt("charOffset", 0)
+                    val pageIndex = obj.optInt("pageIndex", 0)
+                    val snippet = obj.optString("snippet", "")
+                    val timestamp = obj.optLong("timestamp", now)
+                    val key = BookmarkSyncManager.buildSyncKey(bookTitle, charOffset, snippet)
+                    if (key in existingKeys) continue
+                    BookmarkSyncManager.unmarkDeletedKey(context, key)
+                    val uuid = obj.optString("syncUuid", "").ifBlank {
+                        BookmarkSyncManager.deterministicLegacyUuid(bookTitle, charOffset, snippet)
+                    }
+                    toInsert.add(
+                        BookmarkEntity(
+                            bookSha1 = bookSha1,
+                            bookTitle = bookTitle,
+                            charOffset = charOffset,
+                            pageIndex = pageIndex,
+                            snippet = snippet,
+                            timestamp = timestamp,
+                            syncUuid = uuid,
+                            updatedAt = obj.optLong("updatedAt", timestamp).coerceAtLeast(timestamp),
+                            isDeleted = false,
+                            anchorSnippet = obj.optString("anchorSnippet", "")
+                        )
+                    )
+                    existingKeys.add(key)
+                    SyncOutboxManager.markBookmarksDirty(context, now, bookSha1)
+                }
+                if (toInsert.isNotEmpty()) {
+                    bookmarkDao.insertBookmarks(toInsert)
+                    bookmarksRestored = toInsert.size
+                    com.nightread.app.service.ProgressSyncWorker.schedulePendingSync(context)
+                }
+            }
+
+            RestoreResult(booksRestored, notesRestored, bookmarksRestored)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to restore backup", e)
             throw e

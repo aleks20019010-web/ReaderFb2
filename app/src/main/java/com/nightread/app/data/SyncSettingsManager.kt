@@ -38,6 +38,11 @@ object SyncSettingsManager {
     private const val KEY_SELECTED_PROVIDER = "selected_sync_provider"
     private const val KEY_PROGRESS_AND_NOTES_ONLY = "sync_progress_and_notes_only"
     private const val KEY_AUTO_PROGRESS_PUSH = "auto_progress_push_on_background"
+    private const val KEY_SYNC_PROFILE_AND_TTS = "sync_profile_and_tts"
+    private const val KEY_SYNC_READING_STATS = "sync_reading_stats"
+    private const val KEY_DEVICE_ID = "sync_device_id"
+    private const val KEY_LEGACY_META_MIGRATED_PREFIX = "legacy_meta_migrated_"
+    private const val KEY_DISMISSED_CONFLICT_PREFIX = "dismissed_conflict_"
     private const val KEY_LAST_READ_BOOK_SHA1 = "last_read_book_sha1"
     private const val KEY_LAST_PUSHED_OFFSET_PREFIX = "last_pushed_offset_"
     private const val KEY_LAST_PUSHED_TS_PREFIX = "last_pushed_ts_"
@@ -88,6 +93,73 @@ object SyncSettingsManager {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putBoolean(KEY_AUTO_PROGRESS_PUSH, enabled).apply()
         setAutoSyncStatus(context, if (enabled) AutoSyncStatus.IDLE else AutoSyncStatus.DISABLED)
+    }
+
+    fun isSyncProfileAndTtsEnabled(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_SYNC_PROFILE_AND_TTS, true)
+    }
+
+    fun setSyncProfileAndTtsEnabled(context: Context, enabled: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_SYNC_PROFILE_AND_TTS, enabled).apply()
+    }
+
+    fun isSyncReadingStatsEnabled(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_SYNC_READING_STATS, true)
+    }
+
+    fun setSyncReadingStatsEnabled(context: Context, enabled: Boolean) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_SYNC_READING_STATS, enabled).apply()
+    }
+
+    fun getDeviceId(context: Context): String {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val existing = prefs.getString(KEY_DEVICE_ID, null)?.takeIf { it.isNotBlank() }
+        if (existing != null) return existing
+        val created = java.util.UUID.randomUUID().toString()
+        prefs.edit().putString(KEY_DEVICE_ID, created).apply()
+        return created
+    }
+
+    fun getDeviceDisplayName(): String {
+        val manufacturer = android.os.Build.MANUFACTURER.orEmpty().trim()
+        val model = android.os.Build.MODEL.orEmpty().trim()
+        return when {
+            model.isEmpty() && manufacturer.isEmpty() -> "Android"
+            model.startsWith(manufacturer, ignoreCase = true) -> model.replaceFirstChar { it.uppercase() }
+            manufacturer.isEmpty() -> model
+            else -> "${manufacturer.replaceFirstChar { it.uppercase() }} $model"
+        }.take(48)
+    }
+
+    fun isLegacyMetaMigrated(context: Context, provider: SyncProvider, syncFolder: String): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val key = KEY_LEGACY_META_MIGRATED_PREFIX + "${provider.id}_${syncFolder.lowercase().hashCode()}"
+        return prefs.getBoolean(key, false)
+    }
+
+    fun markLegacyMetaMigrated(context: Context, provider: SyncProvider, syncFolder: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val key = KEY_LEGACY_META_MIGRATED_PREFIX + "${provider.id}_${syncFolder.lowercase().hashCode()}"
+        prefs.edit().putBoolean(key, true).apply()
+    }
+
+    fun recordDismissedCloudConflict(context: Context, sha1: String, cloudTimestamp: Long, cloudOffset: Int) {
+        if (sha1.isBlank()) return
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(KEY_DISMISSED_CONFLICT_PREFIX + sha1, "$cloudTimestamp|$cloudOffset")
+            .apply()
+    }
+
+    fun isCloudConflictDismissed(context: Context, sha1: String, cloudTimestamp: Long, cloudOffset: Int): Boolean {
+        if (sha1.isBlank()) return false
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_DISMISSED_CONFLICT_PREFIX + sha1, null) ?: return false
+        return raw == "$cloudTimestamp|$cloudOffset"
     }
 
     fun recordLastReadBook(context: Context, sha1: String) {

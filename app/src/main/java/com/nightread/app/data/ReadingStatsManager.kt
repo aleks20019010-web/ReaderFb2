@@ -9,7 +9,9 @@ import java.util.Locale
 data class DailyReadingEntry(
     val dayKey: String,
     val label: String,
-    val minutes: Int
+    val minutes: Int,
+    val fullDateLabel: String = "",
+    val hasActivity: Boolean = minutes > 0
 )
 
 data class AuthorStatEntry(
@@ -35,6 +37,10 @@ data class ReadingStatsSnapshot(
     val currentStreakDays: Int,
     val bestStreakDays: Int,
     val last7Days: List<DailyReadingEntry>,
+    val last30Days: List<DailyReadingEntry>,
+    val finishedThisYear: Int,
+    val yearlyGoalBooks: Int,
+    val currentYear: Int,
     val topAuthors: List<AuthorStatEntry>,
     val topSeries: List<SeriesStatEntry>,
     val totalNotesCount: Int
@@ -47,10 +53,15 @@ data class ReadingStatsSnapshot(
 object ReadingStatsManager {
     private const val PREFS_NAME = "reading_stats_prefs"
     private const val KEY_DAILY_GOAL_MINUTES = "daily_goal_minutes"
+    private const val KEY_DAILY_GOAL_UPDATED_AT = "daily_goal_updated_at"
+    private const val KEY_YEARLY_GOAL_BOOKS = "yearly_goal_books"
+    private const val KEY_YEARLY_GOAL_UPDATED_AT = "yearly_goal_updated_at"
+    private const val KEY_STATS_LAST_UPDATED_AT = "stats_last_updated_at"
     private const val KEY_ACTIVE_DAYS = "active_reading_days"
     private const val KEY_DAY_SECONDS_PREFIX = "day_seconds_"
     private const val KEY_BEST_STREAK = "best_streak_days"
     private const val DEFAULT_GOAL_MINUTES = 30
+    private const val DEFAULT_YEARLY_GOAL_BOOKS = 12
     private const val MIN_SESSION_MS = 10_000L
     private const val MAX_SINGLE_SESSION_MS = 6 * 60 * 60 * 1000L
 
@@ -78,8 +89,45 @@ object ReadingStatsManager {
     }
 
     fun setDailyGoalMinutes(context: Context, minutes: Int) {
+        val appCtx = context.applicationContext ?: context
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val clamped = minutes.coerceIn(5, 360)
+        val now = System.currentTimeMillis()
+        prefs.edit()
+            .putInt(KEY_DAILY_GOAL_MINUTES, clamped)
+            .putLong(KEY_DAILY_GOAL_UPDATED_AT, now)
+            .putLong(KEY_STATS_LAST_UPDATED_AT, now)
+            .apply()
+        SyncOutboxManager.markReadingStatsDirty(appCtx, now)
+        runCatching {
+            com.nightread.app.service.ProgressSyncWorker.schedulePendingSync(appCtx, delaySeconds = 3L)
+        }
+    }
+
+    fun getYearlyGoalBooks(context: Context): Int {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putInt(KEY_DAILY_GOAL_MINUTES, minutes.coerceIn(5, 360)).apply()
+        return prefs.getInt(KEY_YEARLY_GOAL_BOOKS, DEFAULT_YEARLY_GOAL_BOOKS).coerceIn(1, 365)
+    }
+
+    fun setYearlyGoalBooks(context: Context, books: Int) {
+        val appCtx = context.applicationContext ?: context
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val clamped = books.coerceIn(1, 365)
+        val now = System.currentTimeMillis()
+        prefs.edit()
+            .putInt(KEY_YEARLY_GOAL_BOOKS, clamped)
+            .putLong(KEY_YEARLY_GOAL_UPDATED_AT, now)
+            .putLong(KEY_STATS_LAST_UPDATED_AT, now)
+            .apply()
+        SyncOutboxManager.markReadingStatsDirty(appCtx, now)
+        runCatching {
+            com.nightread.app.service.ProgressSyncWorker.schedulePendingSync(appCtx, delaySeconds = 3L)
+        }
+    }
+
+    fun getLastUpdatedAt(context: Context): Long {
+        val prefs = (context.applicationContext ?: context).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getLong(KEY_STATS_LAST_UPDATED_AT, 0L)
     }
 
     fun recordReadingSession(context: Context, elapsedMs: Long) {
@@ -87,7 +135,8 @@ object ReadingStatsManager {
         val boundedSeconds = (elapsedMs.coerceAtMost(MAX_SINGLE_SESSION_MS) / 1000L).toInt()
         if (boundedSeconds <= 0) return
 
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val appCtx = context.applicationContext ?: context
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val todayKey = dayKeyFor(Calendar.getInstance())
         val currentSeconds = prefs.getInt(KEY_DAY_SECONDS_PREFIX + todayKey, 0)
         val activeDays = prefs.getStringSet(KEY_ACTIVE_DAYS, emptySet())?.toMutableSet() ?: mutableSetOf()
@@ -95,12 +144,159 @@ object ReadingStatsManager {
 
         val currentStreak = computeCurrentStreak(activeDays)
         val bestStreak = maxOf(prefs.getInt(KEY_BEST_STREAK, 0), currentStreak)
+        val now = System.currentTimeMillis()
 
         prefs.edit()
             .putInt(KEY_DAY_SECONDS_PREFIX + todayKey, currentSeconds + boundedSeconds)
             .putStringSet(KEY_ACTIVE_DAYS, activeDays)
             .putInt(KEY_BEST_STREAK, bestStreak)
+            .putLong(KEY_STATS_LAST_UPDATED_AT, now)
             .apply()
+        SyncOutboxManager.markReadingStatsDirty(appCtx, now)
+    }
+
+    fun exportSyncPayload(context: Context): SyncReadingStatsPayload {
+        val appCtx = context.applicationContext ?: context
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val daySeconds = LinkedHashMap<String, Int>()
+        for ((key, value) in prefs.all) {
+            if (key.startsWith(KEY_DAY_SECONDS_PREFIX) && value is Int && value > 0) {
+                val day = key.removePrefix(KEY_DAY_SECONDS_PREFIX)
+                if (day.isNotBlank()) daySeconds[day] = value
+            }
+        }
+        val activeDays = prefs.getStringSet(KEY_ACTIVE_DAYS, emptySet())
+            ?.filter { it.isNotBlank() }
+            ?.sorted()
+            ?: emptyList()
+        val bestStreak = maxOf(prefs.getInt(KEY_BEST_STREAK, 0), computeCurrentStreak(activeDays.toSet()))
+        val lastUpdated = prefs.getLong(KEY_STATS_LAST_UPDATED_AT, 0L)
+            .takeIf { it > 0L }
+            ?: if (daySeconds.isNotEmpty() || activeDays.isNotEmpty()) System.currentTimeMillis() else 0L
+        return SyncReadingStatsPayload(
+            version = 1,
+            lastUpdated = lastUpdated,
+            dailyGoalMinutes = getDailyGoalMinutes(appCtx),
+            dailyGoalUpdatedAt = prefs.getLong(KEY_DAILY_GOAL_UPDATED_AT, 0L),
+            yearlyGoalBooks = getYearlyGoalBooks(appCtx),
+            yearlyGoalUpdatedAt = prefs.getLong(KEY_YEARLY_GOAL_UPDATED_AT, 0L),
+            bestStreakDays = bestStreak,
+            activeDays = activeDays,
+            daySeconds = daySeconds
+        )
+    }
+
+    /**
+     * Monotonically merges reading stats:
+     * - per-day reading seconds: max(local, remote)
+     * - active days: union
+     * - best streak: max
+     * - daily & yearly goals: LWW by per-goal update timestamps
+     * Returns Pair(localChanged, remoteNeedsUpload).
+     */
+    fun mergeRemotePayload(
+        context: Context,
+        remote: SyncReadingStatsPayload
+    ): Pair<Boolean, Boolean> {
+        val appCtx = context.applicationContext ?: context
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        val localDaySeconds = LinkedHashMap<String, Int>()
+        for ((key, value) in prefs.all) {
+            if (key.startsWith(KEY_DAY_SECONDS_PREFIX) && value is Int && value > 0) {
+                val day = key.removePrefix(KEY_DAY_SECONDS_PREFIX)
+                if (day.isNotBlank()) localDaySeconds[day] = value
+            }
+        }
+        val localActiveDays = prefs.getStringSet(KEY_ACTIVE_DAYS, emptySet())
+            ?.filter { it.isNotBlank() }
+            ?.toMutableSet()
+            ?: mutableSetOf()
+        val localBestStreak = prefs.getInt(KEY_BEST_STREAK, 0)
+        val localDailyGoal = getDailyGoalMinutes(appCtx)
+        val localDailyGoalTs = prefs.getLong(KEY_DAILY_GOAL_UPDATED_AT, 0L)
+        val localYearlyGoal = getYearlyGoalBooks(appCtx)
+        val localYearlyGoalTs = prefs.getLong(KEY_YEARLY_GOAL_UPDATED_AT, 0L)
+
+        var localChanged = false
+        var remoteNeedsUpload = false
+
+        val editor = prefs.edit()
+        val allDays = LinkedHashSet<String>(localDaySeconds.keys.size + remote.daySeconds.size).apply {
+            addAll(localDaySeconds.keys)
+            addAll(remote.daySeconds.keys)
+        }
+        for (day in allDays) {
+            if (day.isBlank()) continue
+            val localSec = localDaySeconds[day] ?: 0
+            val remoteSec = (remote.daySeconds[day] ?: 0).coerceAtLeast(0)
+            if (remoteSec > localSec) {
+                editor.putInt(KEY_DAY_SECONDS_PREFIX + day, remoteSec)
+                localChanged = true
+            } else if (localSec > remoteSec) {
+                remoteNeedsUpload = true
+            }
+        }
+
+        val mergedActiveDays = LinkedHashSet<String>(localActiveDays)
+        for (d in remote.activeDays) {
+            if (d.isNotBlank() && mergedActiveDays.add(d)) {
+                localChanged = true
+            }
+        }
+        for (d in localActiveDays) {
+            if (d.isNotBlank() && d !in remote.activeDays) {
+                remoteNeedsUpload = true
+                break
+            }
+        }
+
+        val mergedStreak = maxOf(localBestStreak, remote.bestStreakDays, computeCurrentStreak(mergedActiveDays))
+        if (mergedStreak > localBestStreak) {
+            editor.putInt(KEY_BEST_STREAK, mergedStreak)
+            localChanged = true
+        }
+        if (mergedStreak > remote.bestStreakDays) {
+            remoteNeedsUpload = true
+        }
+
+        if (remote.dailyGoalUpdatedAt > localDailyGoalTs) {
+            val clamped = remote.dailyGoalMinutes.coerceIn(5, 360)
+            if (clamped != localDailyGoal || remote.dailyGoalUpdatedAt != localDailyGoalTs) {
+                editor.putInt(KEY_DAILY_GOAL_MINUTES, clamped)
+                editor.putLong(KEY_DAILY_GOAL_UPDATED_AT, remote.dailyGoalUpdatedAt)
+                localChanged = true
+            }
+        } else if (localDailyGoalTs > remote.dailyGoalUpdatedAt ||
+            (localDailyGoal != remote.dailyGoalMinutes.coerceIn(5, 360) && localDailyGoalTs > 0L)
+        ) {
+            remoteNeedsUpload = true
+        }
+
+        if (remote.yearlyGoalUpdatedAt > localYearlyGoalTs) {
+            val clamped = remote.yearlyGoalBooks.coerceIn(1, 365)
+            if (clamped != localYearlyGoal || remote.yearlyGoalUpdatedAt != localYearlyGoalTs) {
+                editor.putInt(KEY_YEARLY_GOAL_BOOKS, clamped)
+                editor.putLong(KEY_YEARLY_GOAL_UPDATED_AT, remote.yearlyGoalUpdatedAt)
+                localChanged = true
+            }
+        } else if (localYearlyGoalTs > remote.yearlyGoalUpdatedAt ||
+            (localYearlyGoal != remote.yearlyGoalBooks.coerceIn(1, 365) && localYearlyGoalTs > 0L)
+        ) {
+            remoteNeedsUpload = true
+        }
+
+        if (localChanged) {
+            val mergedTs = maxOf(
+                prefs.getLong(KEY_STATS_LAST_UPDATED_AT, 0L),
+                remote.lastUpdated,
+                System.currentTimeMillis()
+            )
+            editor.putStringSet(KEY_ACTIVE_DAYS, mergedActiveDays)
+            editor.putLong(KEY_STATS_LAST_UPDATED_AT, mergedTs)
+            editor.apply()
+        }
+        return localChanged to remoteNeedsUpload
     }
 
     private fun computeCurrentStreak(activeDays: Set<String>): Int {
@@ -139,6 +335,9 @@ object ReadingStatsManager {
 
         val activeDays = prefs.getStringSet(KEY_ACTIVE_DAYS, emptySet())?.toMutableSet() ?: mutableSetOf()
         val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+        val yearCal = Calendar.getInstance()
+        var finishedThisYear = 0
 
         for (book in books) {
             val finished = BookReadingStatus.isFinished(book)
@@ -147,6 +346,12 @@ object ReadingStatsManager {
                 finished -> finishedCount++
                 reading -> readingCount++
                 else -> unreadCount++
+            }
+            if (finished && book.lastReadTime > 0L) {
+                yearCal.timeInMillis = book.lastReadTime
+                if (yearCal.get(Calendar.YEAR) == currentYear) {
+                    finishedThisYear++
+                }
             }
             totalPctSum += if (finished) 100f else BookReadingStatus.progressPercentFloat(book)
 
@@ -190,6 +395,24 @@ object ReadingStatsManager {
             )
         }
 
+        val fullDateFormat = SimpleDateFormat("d MMMM", Locale("ru"))
+        val last30Days = mutableListOf<DailyReadingEntry>()
+        for (i in 29 downTo 0) {
+            val dayCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -i) }
+            val key = dayKeyFor(dayCal)
+            val mins = prefs.getInt(KEY_DAY_SECONDS_PREFIX + key, 0) / 60
+            val active = mins > 0 || activeDays.contains(key)
+            last30Days.add(
+                DailyReadingEntry(
+                    dayKey = key,
+                    label = dayCal.get(Calendar.DAY_OF_MONTH).toString(),
+                    minutes = mins,
+                    fullDateLabel = fullDateFormat.format(dayCal.time),
+                    hasActivity = active
+                )
+            )
+        }
+
         val topAuthors = authorMap.entries
             .sortedWith(compareByDescending<Map.Entry<String, Pair<Int, Int>>> { it.value.second }.thenByDescending { it.value.first })
             .take(5)
@@ -211,6 +434,10 @@ object ReadingStatsManager {
             currentStreakDays = currentStreak,
             bestStreakDays = bestStreak,
             last7Days = last7Days,
+            last30Days = last30Days,
+            finishedThisYear = finishedThisYear,
+            yearlyGoalBooks = getYearlyGoalBooks(context),
+            currentYear = currentYear,
             topAuthors = topAuthors,
             topSeries = topSeries,
             totalNotesCount = notesCount

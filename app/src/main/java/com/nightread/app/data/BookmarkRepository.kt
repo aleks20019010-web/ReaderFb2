@@ -18,13 +18,13 @@ class BookmarkRepository(private val bookmarkDao: BookmarkDao) {
 
     suspend fun deleteBookmark(bookmark: BookmarkEntity) {
         withContext(Dispatchers.IO) {
-            bookmarkDao.deleteBookmark(bookmark)
+            bookmarkDao.softDeleteBookmarkById(bookmark.id, System.currentTimeMillis())
         }
     }
 
     suspend fun deleteBookmarkAtOffset(bookSha1: String, charOffset: Int) {
         withContext(Dispatchers.IO) {
-            bookmarkDao.deleteBookmarkAtOffset(bookSha1, charOffset)
+            bookmarkDao.softDeleteBookmarkAtOffset(bookSha1, charOffset, System.currentTimeMillis())
         }
     }
 }

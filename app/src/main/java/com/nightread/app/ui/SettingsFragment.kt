@@ -46,9 +46,14 @@ class SettingsFragment : Fragment() {
                 try {
                     val jsonString = ctx.contentResolver.openInputStream(selectedUri)?.bufferedReader()?.use { it.readText() }
                         ?: throw java.io.IOException("Не удалось прочитать файл")
-                    val (booksCount, notesCount) = com.nightread.app.data.BackupManager.restoreBackupFromJson(ctx, jsonString)
+                    val result = com.nightread.app.data.BackupManager.restoreBackupFromJson(ctx, jsonString)
                     withContext(Dispatchers.Main) {
-                        CustomToast.show(ctx, "Восстановлено: $booksCount книг, $notesCount заметок")
+                        val msg = if (result.bookmarksRestored > 0) {
+                            "Восстановлено: ${result.booksRestored} книг, ${result.notesRestored} заметок, ${result.bookmarksRestored} закладок"
+                        } else {
+                            "Восстановлено: ${result.booksRestored} книг, ${result.notesRestored} заметок"
+                        }
+                        CustomToast.show(ctx, msg)
                     }
                 } catch (e: Exception) {
                     withContext(Dispatchers.Main) {

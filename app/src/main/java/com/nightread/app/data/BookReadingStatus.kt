@@ -115,7 +115,15 @@ object BookReadingStatus {
      * Формирует payload прогресса для отправки в облако.
      * Сохраняет реальный book.lastReadTime и добавляет title/author для кросс-форматного сопоставления.
      */
-    fun buildCloudPayload(book: BookEntity, syncKey: String, overrideCharOffset: Int? = null): BookProgressPayload {
+    fun buildCloudPayload(
+        book: BookEntity,
+        syncKey: String,
+        overrideCharOffset: Int? = null,
+        anchorSnippet: String = "",
+        deviceId: String = "",
+        deviceName: String = "",
+        history: List<ProgressHistoryPoint> = emptyList()
+    ): BookProgressPayload {
         val totalChars = book.totalCharacters.coerceAtLeast(0)
         val rawOffset = (overrideCharOffset ?: book.currentProgressChar).coerceAtLeast(0)
         val effectiveBook = book.copy(currentProgressChar = rawOffset)
@@ -143,7 +151,11 @@ object BookReadingStatus {
             lastReadTime = effectiveLastReadTime,
             totalChars = totalChars,
             title = book.title.takeIf { it.isNotBlank() },
-            author = book.author?.takeIf { !BookDeduplicator.isUnknownAuthor(it) }
+            author = book.author?.takeIf { !BookDeduplicator.isUnknownAuthor(it) },
+            anchorSnippet = anchorSnippet.take(80),
+            deviceId = deviceId,
+            deviceName = deviceName.take(48),
+            history = history.take(12)
         )
     }
 
@@ -163,16 +175,60 @@ object BookReadingStatus {
         return false
     }
 
+    fun isCloudFinished(cloud: BookProgressPayload): Boolean {
+        return cloud.progress >= FINISHED_THRESHOLD_PERCENT.toInt() ||
+            (cloud.totalChars > 0 && (cloud.charOffset.toFloat() * 100f / cloud.totalChars.toFloat()) >= FINISHED_THRESHOLD_PERCENT)
+    }
+
+    fun projectedCloudOffset(localBook: BookEntity, cloud: BookProgressPayload): Int {
+        return if (localBook.totalCharacters > 0 && cloud.totalChars > 0 &&
+            kotlin.math.abs(localBook.totalCharacters - cloud.totalChars) > 120
+        ) {
+            ((cloud.charOffset.toLong() * localBook.totalCharacters.toLong()) / cloud.totalChars.toLong()).toInt()
+        } else {
+            cloud.charOffset
+        }.coerceAtLeast(0)
+    }
+
     /**
-     * Решает, нужно ли применить облачный прогресс к локальной книге, и нормализует totalChars / charOffset,
+     * Возвращает true, если облачный прогресс отматывает уже начатую локальную книгу заметно назад.
+     * При фоновой синхронизации такой откат не применяется молча — вместо этого сохраняется конфликт для диалога.
+     */
+    fun isBackwardRegression(localBook: BookEntity, cloud: BookProgressPayload): Boolean {
+        if (!hasStartedReading(localBook) || !isCloudPayloadNonZero(cloud)) return false
+        val cloudFinished = isCloudFinished(cloud)
+        if (cloudFinished && !isFinished(localBook)) return false
+        val projected = projectedCloudOffset(localBook, cloud)
+        return localBook.currentProgressChar - projected > 250
+    }
+
+    fun isMeaningfulDivergence(localBook: BookEntity, cloud: BookProgressPayload): Boolean {
+        if (!isCloudPayloadNonZero(cloud)) return false
+        val localFinished = isFinished(localBook)
+        val cloudFinished = isCloudFinished(cloud)
+        if (cloudFinished && !localFinished) return true
+        val projected = projectedCloudOffset(localBook, cloud)
+        val offsetDiff = kotlin.math.abs(projected - localBook.currentProgressChar)
+        if (offsetDiff >= 300) return true
+        val localPct = displayProgressPercent(localBook)
+        val cloudPct = cloud.progress.coerceIn(0, 100)
+        return kotlin.math.abs(cloudPct - localPct) >= 1
+    }
+
+    /**
+     * Решает, нужно ли автоматически применить облачный прогресс к локальной книге, и нормализует totalChars / charOffset,
      * чтобы прочитанные (98–100%) и начатые книги корректно попадали в «Прочитано» и «Читаю» на любом устройстве.
+     * Откаты назад для уже начатой книги НЕ применяются автоматически (возвращается null, а конфликт сохраняется для диалога).
      */
     fun resolveIncomingCloudProgress(localBook: BookEntity, cloud: BookProgressPayload): ResolvedProgress? {
         if (!isCloudPayloadNonZero(cloud)) return null
 
         val localHasProgress = hasStartedReading(localBook)
-        val cloudFinished = cloud.progress >= FINISHED_THRESHOLD_PERCENT.toInt() ||
-            (cloud.totalChars > 0 && (cloud.charOffset.toFloat() * 100f / cloud.totalChars.toFloat()) >= FINISHED_THRESHOLD_PERCENT)
+        val cloudFinished = isCloudFinished(cloud)
+
+        if (isBackwardRegression(localBook, cloud)) {
+            return null
+        }
 
         val shouldApply = when {
             // Локально книга не начата — всегда принимаем реальный прогресс из облака

@@ -14,7 +14,7 @@
     <string name="amber_filter_desc">Warmer Bernsteinfilter (Blaulichtfilter)</string>
     <string name="amber_filter_intensity">Filterintensität</string>
     <string name="sleep_timer_title">Sleeptimer</string>
-    <string name="sleep_timer_desc">Schließt den Reader automatisch</string>
+    <string name="sleep_timer_desc">Pausiert die Wiedergabe und behält die Leseposition</string>
     <string name="sleep_timer_duration">Zeit bis zum Ausschalten</string>
     <string name="shake_to_extend_title">Schütteln zum Verlängern</string>
     <string name="shake_to_extend_desc">Schütteln Sie das Telefon, um 10 Minuten hinzuzufügen</string>
@@ -235,6 +235,10 @@
     <string name="tts_fade_out_desc">Senkt Lautstärke in den letzten 60 s des Timers</string>
     <string name="tts_stop_chapter_end_title">Stopp am Kapitelende</string>
     <string name="tts_stop_chapter_end_desc">Pausiert Vorlesen vor dem nächsten Kapitel</string>
+    <string name="tts_smart_cleanup_title">Smarte Textbereinigung</string>
+    <string name="tts_smart_cleanup_desc">Entfernt Fußnoten [1] und spricht Abkürzungen sowie römische Zahlen aus</string>
+    <string name="tts_pronunciation_dict_title">Aussprachewörterbuch</string>
+    <string name="tts_pronunciation_dict_action">Bearbeiten</string>
 
     <!-- Reader Settings Categories -->
     <string name="bs_cat_theme_light">Design &amp; Licht</string>

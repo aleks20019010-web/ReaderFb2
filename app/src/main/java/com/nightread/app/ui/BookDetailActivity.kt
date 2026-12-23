@@ -340,6 +340,7 @@ class BookDetailActivity : BaseActivity() {
             val db = AppDatabase.getDatabase(this@BookDetailActivity)
             withContext(Dispatchers.IO) {
                 db.bookDao().updateBook(updated)
+                com.nightread.app.data.LibraryFlagsSyncStore.recordFlagChange(this@BookDetailActivity, updated.sha1)
             }
             currentBook = updated
             updateFavoriteIcon(updated.isFavorite)
@@ -390,6 +391,7 @@ class BookDetailActivity : BaseActivity() {
             val db = AppDatabase.getDatabase(this@BookDetailActivity)
             withContext(Dispatchers.IO) {
                 db.bookDao().updateBook(updated)
+                com.nightread.app.data.LibraryFlagsSyncStore.recordFlagChange(this@BookDetailActivity, updated.sha1)
             }
             currentBook = updated
             updateWantToReadIcon(updated.isWantToRead)

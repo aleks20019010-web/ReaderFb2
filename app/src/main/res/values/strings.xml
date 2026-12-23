@@ -17,7 +17,7 @@
     <string name="warm_preset_evening">Вечер</string>
     <string name="warm_preset_night">Ночь</string>
     <string name="sleep_timer_title">Таймер сна</string>
-    <string name="sleep_timer_desc">Автоматически закроет читалку</string>
+    <string name="sleep_timer_desc">Поставит озвучку на паузу и сохранит место в книге</string>
     <string name="sleep_timer_duration">Время до отключения</string>
     <string name="shake_to_extend_title">Продление встряхиванием</string>
     <string name="shake_to_extend_desc">Встряхните телефон, чтобы добавить 10 минут</string>
@@ -136,16 +136,21 @@
     <string name="stats_week_title">Активность за 7 дней</string>
     <string name="stats_authors_title">Топ авторов (прочитано / всего)</string>
     <string name="stats_series_title">Топ серий (прочитано / всего)</string>
+    <string name="stats_yearly_goal_title">Годовая цель</string>
+    <string name="stats_heatmap_title">Календарь чтения (30 дней)</string>
+    <string name="stats_heatmap_hint">Нажмите на любой день, чтобы увидеть подробности</string>
+    <string name="stats_heatmap_legend_less">Меньше</string>
+    <string name="stats_heatmap_legend_more">Больше</string>
 
     <!-- Sync Screen -->
     <string name="sync_yandex_disk">Яндекс Диск</string>
     <string name="sync_karadav_title">KaraDAV (Домашний ПК)</string>
     <string name="sync_provider_yandex">Яндекс</string>
     <string name="sync_provider_karadav">KaraDAV</string>
-    <string name="sync_progress_only_title">Только прогресс чтения и заметки</string>
-    <string name="sync_progress_only_desc">Синхронизировать позицию чтения и заметки без загрузки и выгрузки файлов книг (рекомендуется по умолчанию)</string>
+    <string name="sync_progress_only_title">Прогресс, заметки и закладки</string>
+    <string name="sync_progress_only_desc">Синхронизировать позицию чтения, заметки и закладки без загрузки и выгрузки файлов книг (рекомендуется по умолчанию)</string>
     <string name="sync_auto_push_title">Автоотправка прогресса</string>
-    <string name="sync_auto_push_desc">Тихая отправка позиции чтения при сворачивании приложения или закрытии книги (только при наличии сети)</string>
+    <string name="sync_auto_push_desc">Тихая отправка позиции чтения, заметок и закладок при сворачивании или закрытии книги (только при наличии сети)</string>
     <string name="sync_auto_status_idle">Готово к фоновой отправке</string>
     <string name="sync_auto_status_pending">В очереди (ожидает сеть)</string>
     <string name="sync_auto_status_syncing">Тихая отправка прогресса...</string>
@@ -153,6 +158,23 @@
     <string name="sync_auto_status_deferred">Отложено до следующей попытки</string>
     <string name="sync_auto_status_disabled">Автоотправка выключена</string>
     <string name="sync_auto_status_outbox">В очереди: %1$d изм.</string>
+    <string name="sync_profile_sync_title">Настройки и словарь TTS</string>
+    <string name="sync_profile_sync_desc">Синхронизировать параметры чтения, избранное и правила произношения TTS между устройствами</string>
+    <string name="sync_stats_sync_title">Статистика чтения</string>
+    <string name="sync_stats_sync_desc">Синхронизировать ежедневное время чтения, цели и серии дней</string>
+    <string name="sync_outbox_title">Очередь синхронизации</string>
+    <string name="sync_outbox_empty">Очередь пуста — все изменения прогресса, заметок и закладок уже отправлены в облако.</string>
+    <string name="sync_outbox_send_now">Отправить сейчас</string>
+    <string name="sync_outbox_clear">Очистить</string>
+    <string name="sync_outbox_close">Закрыть</string>
+    <string name="sync_outbox_clear_title">Очистить очередь?</string>
+    <string name="sync_outbox_clear_message">Неотправленные изменения будут убраны из очереди. Сами книги, заметки и закладки на устройстве останутся на месте.</string>
+    <string name="sync_outbox_cleared_toast">Очередь очищена</string>
+    <string name="sync_outbox_scheduled_toast">Отправка очереди запущена</string>
+    <string name="sync_outbox_no_provider_toast">Сначала подключите Яндекс Диск или KaraDAV</string>
+    <string name="sync_outbox_notes_item">Заметки и цитаты</string>
+    <string name="sync_outbox_bookmarks_item">Закладки</string>
+    <string name="sync_outbox_dirty_desc">Ожидают синхронизации с облаком</string>
     <string name="sync_status_label">Статус:</string>
     <string name="sync_status_connected">Подключено</string>
     <string name="sync_status_not_authorized">Не авторизован</string>
@@ -273,6 +295,10 @@
     <string name="quotes_filter_all_colors">Все цвета</string>
     <string name="quotes_empty">Пока нет сохранённых цитат и заметок</string>
     <string name="quotes_no_matches">По выбранным фильтрам ничего не найдено</string>
+    <string name="quotes_tab_notes">Цитаты</string>
+    <string name="quotes_tab_bookmarks">Закладки</string>
+    <string name="bookmarks_search_hint">Поиск по закладкам и книгам…</string>
+    <string name="bookmarks_empty_all">Пока нет сохранённых закладок</string>
 
     <!-- Home Screen Widget & Shortcut -->
     <string name="widget_continue_reading_label">ПРОДОЛЖИТЬ ЧТЕНИЕ</string>
@@ -303,6 +329,10 @@
     <string name="tts_fade_out_desc">Снижает громкость за 60 с до таймера сна</string>
     <string name="tts_stop_chapter_end_title">Стоп по концу главы</string>
     <string name="tts_stop_chapter_end_desc">Пауза озвучки на границе следующей главы</string>
+    <string name="tts_smart_cleanup_title">Умная очистка текста</string>
+    <string name="tts_smart_cleanup_desc">Убирать сноски [1], раскрывать сокращения и римские цифры</string>
+    <string name="tts_pronunciation_dict_title">Словарь произношения</string>
+    <string name="tts_pronunciation_dict_action">Настроить</string>
 
     <!-- Reader Settings Categories -->
     <string name="bs_cat_theme_light">Тема и свет</string>

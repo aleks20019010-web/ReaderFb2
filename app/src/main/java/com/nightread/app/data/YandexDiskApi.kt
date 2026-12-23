@@ -62,6 +62,18 @@ data class LinkResponse(
 )
 
 @JsonClass(generateAdapter = true)
+data class ProgressHistoryPoint(
+    @Json(name = "charOffset") val charOffset: Int,
+    @Json(name = "page") val page: Int = 0,
+    @Json(name = "progress") val progress: Int = 0,
+    @Json(name = "totalChars") val totalChars: Int = 0,
+    @Json(name = "timestamp") val timestamp: Long = System.currentTimeMillis(),
+    @Json(name = "anchorSnippet") val anchorSnippet: String = "",
+    @Json(name = "deviceName") val deviceName: String = "",
+    @Json(name = "reason") val reason: String = "read"
+)
+
+@JsonClass(generateAdapter = true)
 data class BookProgressPayload(
     @Json(name = "sha1") val sha1: String,
     @Json(name = "page") val page: Int,
@@ -70,14 +82,24 @@ data class BookProgressPayload(
     @Json(name = "lastReadTime") val lastReadTime: Long,
     @Json(name = "totalChars") val totalChars: Int,
     @Json(name = "title") val title: String? = null,
-    @Json(name = "author") val author: String? = null
+    @Json(name = "author") val author: String? = null,
+    @Json(name = "anchorSnippet") val anchorSnippet: String = "",
+    @Json(name = "deviceId") val deviceId: String = "",
+    @Json(name = "deviceName") val deviceName: String = "",
+    @Json(name = "history") val history: List<ProgressHistoryPoint> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
 data class SyncManifestPayload(
     @Json(name = "version") val version: Int = 1,
     @Json(name = "lastUpdated") val lastUpdated: Long = System.currentTimeMillis(),
-    @Json(name = "items") val items: List<BookProgressPayload> = emptyList()
+    @Json(name = "items") val items: List<BookProgressPayload> = emptyList(),
+    @Json(name = "metaVersion") val metaVersion: Int = 2,
+    @Json(name = "metaRevisions") val metaRevisions: Map<String, Long> = emptyMap(),
+    @Json(name = "profileUpdatedAt") val profileUpdatedAt: Long = 0L,
+    @Json(name = "libraryFlagsUpdatedAt") val libraryFlagsUpdatedAt: Long = 0L,
+    @Json(name = "ttsDictionaryUpdatedAt") val ttsDictionaryUpdatedAt: Long = 0L,
+    @Json(name = "readingStatsUpdatedAt") val readingStatsUpdatedAt: Long = 0L
 )
 
 @JsonClass(generateAdapter = true)
@@ -90,7 +112,11 @@ data class NoteSyncPayload(
     @Json(name = "charOffset") val charOffset: Int,
     @Json(name = "timestamp") val timestamp: Long,
     @Json(name = "locatorJson") val locatorJson: String? = null,
-    @Json(name = "color") val color: Int = 0xFFFFEE58.toInt()
+    @Json(name = "color") val color: Int = 0xFFFFEE58.toInt(),
+    @Json(name = "syncUuid") val syncUuid: String = "",
+    @Json(name = "updatedAt") val updatedAt: Long = 0L,
+    @Json(name = "isDeleted") val isDeleted: Boolean = false,
+    @Json(name = "anchorSnippet") val anchorSnippet: String = ""
 )
 
 @JsonClass(generateAdapter = true)
@@ -98,6 +124,142 @@ data class SyncNotesBundlePayload(
     @Json(name = "version") val version: Int = 1,
     @Json(name = "lastUpdated") val lastUpdated: Long = System.currentTimeMillis(),
     @Json(name = "notes") val notes: List<NoteSyncPayload> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class BookmarkSyncPayload(
+    @Json(name = "syncKey") val syncKey: String,
+    @Json(name = "bookSha1") val bookSha1: String,
+    @Json(name = "bookTitle") val bookTitle: String,
+    @Json(name = "charOffset") val charOffset: Int,
+    @Json(name = "pageIndex") val pageIndex: Int,
+    @Json(name = "snippet") val snippet: String,
+    @Json(name = "timestamp") val timestamp: Long,
+    @Json(name = "syncUuid") val syncUuid: String = "",
+    @Json(name = "updatedAt") val updatedAt: Long = 0L,
+    @Json(name = "isDeleted") val isDeleted: Boolean = false,
+    @Json(name = "anchorSnippet") val anchorSnippet: String = ""
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncBookmarksBundlePayload(
+    @Json(name = "version") val version: Int = 1,
+    @Json(name = "lastUpdated") val lastUpdated: Long = System.currentTimeMillis(),
+    @Json(name = "bookmarks") val bookmarks: List<BookmarkSyncPayload> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class BookMetaBundlePayload(
+    @Json(name = "version") val version: Int = 2,
+    @Json(name = "syncKey") val syncKey: String,
+    @Json(name = "bookSha1") val bookSha1: String = "",
+    @Json(name = "bookTitle") val bookTitle: String = "",
+    @Json(name = "lastUpdated") val lastUpdated: Long = System.currentTimeMillis(),
+    @Json(name = "notes") val notes: List<NoteSyncPayload> = emptyList(),
+    @Json(name = "bookmarks") val bookmarks: List<BookmarkSyncPayload> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class ProfileSettingsSyncPayload(
+    @Json(name = "version") val version: Int = 1,
+    @Json(name = "updatedAt") val updatedAt: Long = 0L,
+    @Json(name = "deviceName") val deviceName: String = "",
+    @Json(name = "theme") val theme: String = "dark",
+    @Json(name = "readingTheme") val readingTheme: String = "dark",
+    @Json(name = "userPreferredDayTheme") val userPreferredDayTheme: String = "light",
+    @Json(name = "userPreferredNightTheme") val userPreferredNightTheme: String = "dark",
+    @Json(name = "appAutoTheme") val appAutoTheme: Boolean = false,
+    @Json(name = "readerAutoTheme") val readerAutoTheme: Boolean = false,
+    @Json(name = "fontSize") val fontSize: Float = 18f,
+    @Json(name = "fontFamily") val fontFamily: String = "serif",
+    @Json(name = "fontWeight") val fontWeight: String = "normal",
+    @Json(name = "lineSpacing") val lineSpacing: Float = 1.6f,
+    @Json(name = "letterSpacing") val letterSpacing: Float = 0f,
+    @Json(name = "wordSpacing") val wordSpacing: Float = 0f,
+    @Json(name = "paragraphIndent") val paragraphIndent: Int = 12,
+    @Json(name = "textAlignment") val textAlignment: String = "justify",
+    @Json(name = "sideMarginsDp") val sideMarginsDp: Int = 16,
+    @Json(name = "hyphenationEnabled") val hyphenationEnabled: Boolean = true,
+    @Json(name = "pageAnimation") val pageAnimation: String = "slide",
+    @Json(name = "amberFilterEnabled") val amberFilterEnabled: Boolean = false,
+    @Json(name = "amberFilterIntensity") val amberFilterIntensity: Int = 35,
+    @Json(name = "extraDimEnabled") val extraDimEnabled: Boolean = false,
+    @Json(name = "extraDimIntensity") val extraDimIntensity: Int = 0,
+    @Json(name = "hapticFeedbackEnabled") val hapticFeedbackEnabled: Boolean = true,
+    @Json(name = "silentModeEnabled") val silentModeEnabled: Boolean = false,
+    @Json(name = "statusBarEnabled") val statusBarEnabled: Boolean = true,
+    @Json(name = "statusBarShowTimeLeft") val statusBarShowTimeLeft: Boolean = true,
+    @Json(name = "distractionFreeMode") val distractionFreeMode: Boolean = false,
+    @Json(name = "footnotePopupEnabled") val footnotePopupEnabled: Boolean = true,
+    @Json(name = "imageZoomEnabled") val imageZoomEnabled: Boolean = true,
+    @Json(name = "tapZoneScheme") val tapZoneScheme: String = "classic",
+    @Json(name = "sleepTimerEnabled") val sleepTimerEnabled: Boolean = false,
+    @Json(name = "sleepTimerDuration") val sleepTimerDuration: Int = 30,
+    @Json(name = "shakeToExtendEnabled") val shakeToExtendEnabled: Boolean = false,
+    @Json(name = "autoScrollSecondsPerPage") val autoScrollSecondsPerPage: Int = 18,
+    @Json(name = "readingCharsPerMinute") val readingCharsPerMinute: Int = 1350,
+    @Json(name = "ttsSpeechRate") val ttsSpeechRate: Float = 1.0f,
+    @Json(name = "ttsPitch") val ttsPitch: Float = 1.0f,
+    @Json(name = "ttsVoiceName") val ttsVoiceName: String = "",
+    @Json(name = "ttsHighlightEnabled") val ttsHighlightEnabled: Boolean = true,
+    @Json(name = "ttsHighlightColor") val ttsHighlightColor: String = "gold",
+    @Json(name = "ttsSleepFadeOutEnabled") val ttsSleepFadeOutEnabled: Boolean = true,
+    @Json(name = "ttsStopAtChapterEnd") val ttsStopAtChapterEnd: Boolean = false,
+    @Json(name = "ttsSmartCleanupEnabled") val ttsSmartCleanupEnabled: Boolean = true,
+    @Json(name = "librarySortOption") val librarySortOption: String = "DATE_DESC",
+    @Json(name = "libraryGroupSeries") val libraryGroupSeries: Boolean = false,
+    @Json(name = "libraryGridView") val libraryGridView: Boolean = true,
+    @Json(name = "showAllFormats") val showAllFormats: Boolean = true
+)
+
+@JsonClass(generateAdapter = true)
+data class LibraryBookFlagSyncPayload(
+    @Json(name = "syncKey") val syncKey: String,
+    @Json(name = "sha1") val sha1: String = "",
+    @Json(name = "title") val title: String = "",
+    @Json(name = "author") val author: String? = null,
+    @Json(name = "isFavorite") val isFavorite: Boolean = false,
+    @Json(name = "isWantToRead") val isWantToRead: Boolean = false,
+    @Json(name = "updatedAt") val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncLibraryFlagsBundlePayload(
+    @Json(name = "version") val version: Int = 1,
+    @Json(name = "lastUpdated") val lastUpdated: Long = 0L,
+    @Json(name = "items") val items: List<LibraryBookFlagSyncPayload> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class TtsRuleSyncPayload(
+    @Json(name = "id") val id: String,
+    @Json(name = "pattern") val pattern: String,
+    @Json(name = "replacement") val replacement: String,
+    @Json(name = "matchWholeWord") val matchWholeWord: Boolean = true,
+    @Json(name = "ignoreCase") val ignoreCase: Boolean = true,
+    @Json(name = "enabled") val enabled: Boolean = true,
+    @Json(name = "updatedAt") val updatedAt: Long = 0L,
+    @Json(name = "isDeleted") val isDeleted: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncTtsDictionaryBundlePayload(
+    @Json(name = "version") val version: Int = 1,
+    @Json(name = "lastUpdated") val lastUpdated: Long = 0L,
+    @Json(name = "rules") val rules: List<TtsRuleSyncPayload> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncReadingStatsPayload(
+    @Json(name = "version") val version: Int = 1,
+    @Json(name = "lastUpdated") val lastUpdated: Long = 0L,
+    @Json(name = "dailyGoalMinutes") val dailyGoalMinutes: Int = 30,
+    @Json(name = "dailyGoalUpdatedAt") val dailyGoalUpdatedAt: Long = 0L,
+    @Json(name = "yearlyGoalBooks") val yearlyGoalBooks: Int = 12,
+    @Json(name = "yearlyGoalUpdatedAt") val yearlyGoalUpdatedAt: Long = 0L,
+    @Json(name = "bestStreakDays") val bestStreakDays: Int = 0,
+    @Json(name = "activeDays") val activeDays: List<String> = emptyList(),
+    @Json(name = "daySeconds") val daySeconds: Map<String, Int> = emptyMap()
 )
 
 interface YandexDiskApi {

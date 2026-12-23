@@ -61,6 +61,7 @@ object SettingsManager {
     const val KEY_READING_CHARS_PER_MINUTE = "reading_chars_per_minute"
     const val KEY_TTS_SLEEP_FADE_OUT_ENABLED = "tts_sleep_fade_out_enabled"
     const val KEY_TTS_STOP_AT_CHAPTER_END = "tts_stop_at_chapter_end"
+    const val KEY_TTS_SMART_CLEANUP_ENABLED = "tts_smart_cleanup_enabled"
     const val KEY_FOOTNOTE_POPUP_ENABLED = "footnote_popup_enabled"
     const val KEY_IMAGE_ZOOM_ENABLED = "image_zoom_enabled"
     const val KEY_LIBRARY_GROUP_SERIES = "library_group_series"
@@ -136,6 +137,7 @@ object SettingsManager {
     private var cachedReadingCharsPerMinute: Int? = null
     private var cachedTtsSleepFadeOutEnabled: Boolean? = null
     private var cachedTtsStopAtChapterEnd: Boolean? = null
+    private var cachedTtsSmartCleanupEnabled: Boolean? = null
     private var cachedAutoScrollEnabled: Boolean? = null
     private var cachedAutoScrollSeconds: Int? = null
     private var cachedFootnotePopupEnabled: Boolean? = null
@@ -143,6 +145,216 @@ object SettingsManager {
     private var cachedLibraryGroupSeries: Boolean? = null
     private var cachedLibraryGridView: Boolean? = null
     private var cachedTapZoneScheme: String? = null
+
+    private const val KEY_PROFILE_MODIFIED_AT = "sync_profile_modified_at"
+
+    @Volatile
+    var isApplyingRemoteSync: Boolean = false
+
+    fun getProfileModifiedAt(context: Context): Long {
+        return getPrefs(context).getLong(KEY_PROFILE_MODIFIED_AT, 0L)
+    }
+
+    private fun touchProfileModified(context: Context) {
+        if (isApplyingRemoteSync) return
+        val appContext = context.applicationContext ?: context
+        val now = System.currentTimeMillis()
+        getPrefs(appContext).edit().putLong(KEY_PROFILE_MODIFIED_AT, now).apply()
+        SyncOutboxManager.markProfileDirty(appContext, now)
+        runCatching {
+            com.nightread.app.service.ProgressSyncWorker.schedulePendingSync(appContext, delaySeconds = 5L)
+        }
+    }
+
+    fun exportProfileSyncPayload(context: Context, deviceName: String = SyncSettingsManager.getDeviceDisplayName()): ProfileSettingsSyncPayload {
+        val updatedAt = getProfileModifiedAt(context).takeIf { it > 0L } ?: System.currentTimeMillis()
+        return ProfileSettingsSyncPayload(
+            version = 1,
+            updatedAt = updatedAt,
+            deviceName = deviceName,
+            theme = getTheme(context),
+            readingTheme = getReadingTheme(context),
+            userPreferredDayTheme = getUserPreferredDayTheme(context),
+            userPreferredNightTheme = getUserPreferredNightTheme(context),
+            appAutoTheme = isAppAutoThemeEnabled(context),
+            readerAutoTheme = isReaderAutoThemeEnabled(context),
+            fontSize = getFontSize(context),
+            fontFamily = getFontFamily(context),
+            fontWeight = getFontWeight(context),
+            lineSpacing = getLineSpacing(context),
+            letterSpacing = getLetterSpacing(context),
+            wordSpacing = getWordSpacing(context),
+            paragraphIndent = getParagraphIndent(context),
+            textAlignment = getTextAlignment(context),
+            sideMarginsDp = getSideMarginsDp(context),
+            hyphenationEnabled = isHyphenationEnabled(context),
+            pageAnimation = getPageAnimation(context),
+            amberFilterEnabled = isAmberFilterEnabled(context),
+            amberFilterIntensity = getAmberFilterIntensity(context),
+            extraDimEnabled = isExtraDimEnabled(context),
+            extraDimIntensity = getExtraDimIntensity(context),
+            hapticFeedbackEnabled = isHapticFeedbackEnabled(context),
+            silentModeEnabled = isSilentModeEnabled(context),
+            statusBarEnabled = isStatusBarEnabled(context),
+            statusBarShowTimeLeft = isStatusBarShowTimeLeftEnabled(context),
+            distractionFreeMode = isDistractionFreeEnabled(context),
+            footnotePopupEnabled = isFootnotePopupEnabled(context),
+            imageZoomEnabled = isImageZoomEnabled(context),
+            tapZoneScheme = getTapZoneScheme(context),
+            sleepTimerEnabled = isSleepTimerEnabled(context),
+            sleepTimerDuration = getSleepTimerDuration(context),
+            shakeToExtendEnabled = isShakeToExtendEnabled(context),
+            autoScrollSecondsPerPage = getAutoScrollSecondsPerPage(context),
+            readingCharsPerMinute = getReadingCharsPerMinute(context),
+            ttsSpeechRate = getTtsSpeechRate(context),
+            ttsPitch = getTtsPitch(context),
+            ttsVoiceName = getTtsVoiceName(context),
+            ttsHighlightEnabled = isTtsHighlightEnabled(context),
+            ttsHighlightColor = getTtsHighlightColor(context),
+            ttsSleepFadeOutEnabled = isTtsSleepFadeOutEnabled(context),
+            ttsStopAtChapterEnd = isTtsStopAtChapterEndEnabled(context),
+            ttsSmartCleanupEnabled = isTtsSmartCleanupEnabled(context),
+            librarySortOption = getSortOption(context),
+            libraryGroupSeries = isLibrarySeriesGroupingEnabled(context),
+            libraryGridView = isLibraryGridView(context),
+            showAllFormats = isShowAllFormatsEnabled(context)
+        )
+    }
+
+    fun applyRemoteProfileSyncPayload(context: Context, payload: ProfileSettingsSyncPayload): Boolean {
+        val localUpdated = getProfileModifiedAt(context)
+        if (payload.updatedAt <= 0L || payload.updatedAt <= localUpdated) {
+            return false
+        }
+        val appContext = context.applicationContext ?: context
+        val validAlignment = when (payload.textAlignment) {
+            "left", "center", "right" -> payload.textAlignment
+            else -> "justify"
+        }
+        val validTtsColor = when (payload.ttsHighlightColor) {
+            "blue", "green", "purple" -> payload.ttsHighlightColor
+            else -> "gold"
+        }
+        val validTapScheme = when (payload.tapZoneScheme) {
+            TAP_ZONE_ONE_HAND, TAP_ZONE_NEXT_EVERYWHERE, TAP_ZONE_DISABLED -> payload.tapZoneScheme
+            else -> TAP_ZONE_CLASSIC
+        }
+        val clampedFontSize = payload.fontSize.coerceIn(10f, 40f)
+        val clampedLineSpacing = payload.lineSpacing.coerceIn(0.8f, 3.0f)
+        val clampedMargins = payload.sideMarginsDp.coerceIn(4, 40)
+        val clampedScrollSec = payload.autoScrollSecondsPerPage.coerceIn(5, 90)
+        val clampedCpm = payload.readingCharsPerMinute.coerceIn(
+            ReadingTimeEstimator.MIN_CHARS_PER_MINUTE,
+            ReadingTimeEstimator.MAX_CHARS_PER_MINUTE
+        )
+        val clampedSpeechRate = payload.ttsSpeechRate.coerceIn(0.75f, 2.0f)
+        val clampedPitch = payload.ttsPitch.coerceIn(0.7f, 1.4f)
+
+        isApplyingRemoteSync = true
+        try {
+            cachedTheme = payload.theme
+            cachedReadingTheme = payload.readingTheme
+            cachedUserPreferredDayTheme = payload.userPreferredDayTheme
+            cachedUserPreferredNightTheme = payload.userPreferredNightTheme
+            cachedAppAutoTheme = payload.appAutoTheme
+            cachedReaderAutoTheme = payload.readerAutoTheme
+            cachedFontSize = clampedFontSize
+            cachedFontFamily = payload.fontFamily
+            cachedFontWeight = payload.fontWeight
+            cachedLineSpacing = clampedLineSpacing
+            cachedLetterSpacing = payload.letterSpacing
+            cachedWordSpacing = payload.wordSpacing
+            cachedParagraphIndent = payload.paragraphIndent
+            cachedTextAlignment = validAlignment
+            cachedSideMarginsDp = clampedMargins
+            cachedHyphenationEnabled = payload.hyphenationEnabled
+            cachedPageAnimation = payload.pageAnimation
+            cachedAmberFilterEnabled = payload.amberFilterEnabled
+            cachedAmberFilterIntensity = payload.amberFilterIntensity
+            cachedExtraDimEnabled = payload.extraDimEnabled
+            cachedExtraDimIntensity = payload.extraDimIntensity
+            cachedHapticFeedbackEnabled = payload.hapticFeedbackEnabled
+            cachedSilentModeEnabled = payload.silentModeEnabled
+            cachedStatusBarEnabled = payload.statusBarEnabled
+            cachedStatusBarShowTimeLeft = payload.statusBarShowTimeLeft
+            cachedDistractionFreeEnabled = payload.distractionFreeMode
+            cachedFootnotePopupEnabled = payload.footnotePopupEnabled
+            cachedImageZoomEnabled = payload.imageZoomEnabled
+            cachedTapZoneScheme = validTapScheme
+            cachedSleepTimerEnabled = payload.sleepTimerEnabled
+            cachedSleepTimerDuration = payload.sleepTimerDuration
+            cachedShakeToExtendEnabled = payload.shakeToExtendEnabled
+            cachedAutoScrollSeconds = clampedScrollSec
+            cachedReadingCharsPerMinute = clampedCpm
+            cachedTtsSpeechRate = clampedSpeechRate
+            cachedTtsPitch = clampedPitch
+            cachedTtsVoiceName = payload.ttsVoiceName.trim()
+            cachedTtsHighlightEnabled = payload.ttsHighlightEnabled
+            cachedTtsHighlightColor = validTtsColor
+            cachedTtsSleepFadeOutEnabled = payload.ttsSleepFadeOutEnabled
+            cachedTtsStopAtChapterEnd = payload.ttsStopAtChapterEnd
+            cachedTtsSmartCleanupEnabled = payload.ttsSmartCleanupEnabled
+            cachedLibraryGroupSeries = payload.libraryGroupSeries
+            cachedLibraryGridView = payload.libraryGridView
+            cachedShowAllFormats = payload.showAllFormats
+
+            getPrefs(appContext).edit()
+                .putString(KEY_THEME, payload.theme)
+                .putString(KEY_READING_THEME, payload.readingTheme)
+                .putString("user_preferred_day_theme", payload.userPreferredDayTheme)
+                .putString("user_preferred_night_theme", payload.userPreferredNightTheme)
+                .putBoolean(KEY_APP_AUTO_THEME, payload.appAutoTheme)
+                .putBoolean(KEY_READER_AUTO_THEME, payload.readerAutoTheme)
+                .putFloat(KEY_FONT_SIZE, clampedFontSize)
+                .putString(KEY_FONT_FAMILY, payload.fontFamily)
+                .putString(KEY_FONT_WEIGHT, payload.fontWeight)
+                .putFloat(KEY_LINE_SPACING, clampedLineSpacing)
+                .putFloat(KEY_LETTER_SPACING, payload.letterSpacing)
+                .putFloat(KEY_WORD_SPACING, payload.wordSpacing)
+                .putInt(KEY_PARAGRAPH_INDENT, payload.paragraphIndent)
+                .putString(KEY_TEXT_ALIGNMENT, validAlignment)
+                .putInt(KEY_SIDE_MARGINS_DP, clampedMargins)
+                .putBoolean(KEY_HYPHENATION_ENABLED, payload.hyphenationEnabled)
+                .putString(KEY_PAGE_ANIMATION, payload.pageAnimation)
+                .putBoolean(KEY_AMBER_FILTER_ENABLED, payload.amberFilterEnabled)
+                .putInt(KEY_AMBER_FILTER_INTENSITY, payload.amberFilterIntensity)
+                .putBoolean(KEY_EXTRA_DIM_ENABLED, payload.extraDimEnabled)
+                .putInt(KEY_EXTRA_DIM_INTENSITY, payload.extraDimIntensity)
+                .putBoolean(KEY_HAPTIC_FEEDBACK_ENABLED, payload.hapticFeedbackEnabled)
+                .putBoolean(KEY_SILENT_MODE_ENABLED, payload.silentModeEnabled)
+                .putBoolean(KEY_STATUS_BAR_ENABLED, payload.statusBarEnabled)
+                .putBoolean(KEY_STATUS_BAR_SHOW_TIME_LEFT, payload.statusBarShowTimeLeft)
+                .putBoolean(KEY_DISTRACTION_FREE_MODE, payload.distractionFreeMode)
+                .putBoolean(KEY_FOOTNOTE_POPUP_ENABLED, payload.footnotePopupEnabled)
+                .putBoolean(KEY_IMAGE_ZOOM_ENABLED, payload.imageZoomEnabled)
+                .putString(KEY_TAP_ZONE_SCHEME, validTapScheme)
+                .putBoolean(KEY_SLEEP_TIMER_ENABLED, payload.sleepTimerEnabled)
+                .putInt(KEY_SLEEP_TIMER_DURATION, payload.sleepTimerDuration)
+                .putBoolean(KEY_SHAKE_TO_EXTEND_ENABLED, payload.shakeToExtendEnabled)
+                .putInt(KEY_AUTO_SCROLL_SECONDS_PER_PAGE, clampedScrollSec)
+                .putInt(KEY_READING_CHARS_PER_MINUTE, clampedCpm)
+                .putFloat(KEY_TTS_SPEECH_RATE, clampedSpeechRate)
+                .putFloat(KEY_TTS_PITCH, clampedPitch)
+                .putString(KEY_TTS_VOICE_NAME, payload.ttsVoiceName.trim())
+                .putBoolean(KEY_TTS_HIGHLIGHT_ENABLED, payload.ttsHighlightEnabled)
+                .putString(KEY_TTS_HIGHLIGHT_COLOR, validTtsColor)
+                .putBoolean(KEY_TTS_SLEEP_FADE_OUT_ENABLED, payload.ttsSleepFadeOutEnabled)
+                .putBoolean(KEY_TTS_STOP_AT_CHAPTER_END, payload.ttsStopAtChapterEnd)
+                .putBoolean(KEY_TTS_SMART_CLEANUP_ENABLED, payload.ttsSmartCleanupEnabled)
+                .putString(KEY_SORT_OPTION, payload.librarySortOption)
+                .putBoolean(KEY_LIBRARY_GROUP_SERIES, payload.libraryGroupSeries)
+                .putBoolean(KEY_LIBRARY_GRID_VIEW, payload.libraryGridView)
+                .putBoolean(KEY_SHOW_ALL_FORMATS, payload.showAllFormats)
+                .putLong(KEY_PROFILE_MODIFIED_AT, payload.updatedAt)
+                .apply()
+        } finally {
+            isApplyingRemoteSync = false
+        }
+        notifyChanged()
+        notifyTtsChanged()
+        notifyAutoScrollChanged()
+        return true
+    }
 
     private fun getPrefs(context: Context): SharedPreferences {
         if (prefs == null) {
@@ -175,6 +387,7 @@ object SettingsManager {
         if (cachedAppAutoTheme == enabled) return
         cachedAppAutoTheme = enabled
         getPrefs(context).edit().putBoolean(KEY_APP_AUTO_THEME, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -189,6 +402,7 @@ object SettingsManager {
         if (cachedReaderAutoTheme == enabled) return
         cachedReaderAutoTheme = enabled
         getPrefs(context).edit().putBoolean(KEY_READER_AUTO_THEME, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -225,6 +439,7 @@ object SettingsManager {
         if (cachedAmberFilterEnabled == enabled) return
         cachedAmberFilterEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_AMBER_FILTER_ENABLED, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -239,6 +454,7 @@ object SettingsManager {
         if (cachedAmberFilterIntensity == intensity) return
         cachedAmberFilterIntensity = intensity
         getPrefs(context).edit().putInt(KEY_AMBER_FILTER_INTENSITY, intensity).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -253,6 +469,7 @@ object SettingsManager {
         if (cachedSleepTimerEnabled == enabled) return
         cachedSleepTimerEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_SLEEP_TIMER_ENABLED, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -267,6 +484,7 @@ object SettingsManager {
         if (cachedSleepTimerDuration == duration) return
         cachedSleepTimerDuration = duration
         getPrefs(context).edit().putInt(KEY_SLEEP_TIMER_DURATION, duration).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -281,6 +499,7 @@ object SettingsManager {
         if (cachedShakeToExtendEnabled == enabled) return
         cachedShakeToExtendEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_SHAKE_TO_EXTEND_ENABLED, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -295,6 +514,7 @@ object SettingsManager {
         if (cachedExtraDimEnabled == enabled) return
         cachedExtraDimEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_EXTRA_DIM_ENABLED, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -309,6 +529,7 @@ object SettingsManager {
         if (cachedExtraDimIntensity == intensity) return
         cachedExtraDimIntensity = intensity
         getPrefs(context).edit().putInt(KEY_EXTRA_DIM_INTENSITY, intensity).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -328,6 +549,7 @@ object SettingsManager {
             prefs.edit().putString(KEY_PREVIOUS_THEME, theme).apply()
         }
         prefs.edit().putString(KEY_THEME, theme).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -349,6 +571,7 @@ object SettingsManager {
         if (cachedFontSize == size) return
         cachedFontSize = size
         getPrefs(context).edit().putFloat(KEY_FONT_SIZE, size).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -363,6 +586,7 @@ object SettingsManager {
         if (cachedFontFamily == family) return
         cachedFontFamily = family
         getPrefs(context).edit().putString(KEY_FONT_FAMILY, family).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -388,6 +612,7 @@ object SettingsManager {
         if (cachedFontWeight == weight) return
         cachedFontWeight = weight
         getPrefs(context).edit().putString(KEY_FONT_WEIGHT, weight).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -402,6 +627,7 @@ object SettingsManager {
         if (cachedLineSpacing == spacing) return
         cachedLineSpacing = spacing
         getPrefs(context).edit().putFloat(KEY_LINE_SPACING, spacing).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -429,6 +655,7 @@ object SettingsManager {
         if (cachedPageAnimation == mode) return
         cachedPageAnimation = mode
         getPrefs(context).edit().putString(KEY_PAGE_ANIMATION, mode).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -443,6 +670,7 @@ object SettingsManager {
         if (cachedHyphenationEnabled == enabled) return
         cachedHyphenationEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_HYPHENATION_ENABLED, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -483,6 +711,7 @@ object SettingsManager {
         }
         
         editor.apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -528,6 +757,7 @@ object SettingsManager {
         if (cachedShowAllFormats == enabled) return
         cachedShowAllFormats = enabled
         getPrefs(context).edit().putBoolean(KEY_SHOW_ALL_FORMATS, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -629,6 +859,7 @@ object SettingsManager {
         if (cachedHapticFeedbackEnabled == enabled) return
         cachedHapticFeedbackEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_HAPTIC_FEEDBACK_ENABLED, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -643,6 +874,7 @@ object SettingsManager {
         if (cachedLetterSpacing == spacing) return
         cachedLetterSpacing = spacing
         getPrefs(context).edit().putFloat(KEY_LETTER_SPACING, spacing).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -657,6 +889,7 @@ object SettingsManager {
         if (cachedWordSpacing == spacing) return
         cachedWordSpacing = spacing
         getPrefs(context).edit().putFloat(KEY_WORD_SPACING, spacing).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -672,6 +905,7 @@ object SettingsManager {
         if (cachedParagraphIndent == indent) return
         cachedParagraphIndent = indent
         getPrefs(context).edit().putInt(KEY_PARAGRAPH_INDENT, indent).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -686,6 +920,7 @@ object SettingsManager {
         if (cachedSilentModeEnabled == enabled) return
         cachedSilentModeEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_SILENT_MODE_ENABLED, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -700,6 +935,7 @@ object SettingsManager {
         if (cachedStatusBarEnabled == enabled) return
         cachedStatusBarEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_STATUS_BAR_ENABLED, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -716,6 +952,7 @@ object SettingsManager {
         if (cachedDistractionFreeEnabled == enabled) return
         cachedDistractionFreeEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_DISTRACTION_FREE_MODE, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -741,7 +978,11 @@ object SettingsManager {
     }
 
     fun setSortOption(context: Context, option: String) {
+        val current = getSortOption(context)
         getPrefs(context).edit().putString(KEY_SORT_OPTION, option).apply()
+        if (current != option) {
+            touchProfileModified(context)
+        }
         notifyChanged()
     }
 
@@ -756,6 +997,7 @@ object SettingsManager {
         if (cachedLibraryGroupSeries == enabled) return
         cachedLibraryGroupSeries = enabled
         getPrefs(context).edit().putBoolean(KEY_LIBRARY_GROUP_SERIES, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -770,6 +1012,7 @@ object SettingsManager {
         if (cachedLibraryGridView == isGrid) return
         cachedLibraryGridView = isGrid
         getPrefs(context).edit().putBoolean(KEY_LIBRARY_GRID_VIEW, isGrid).apply()
+        touchProfileModified(context)
     }
 
     fun getTtsSpeechRate(context: Context): Float {
@@ -785,6 +1028,7 @@ object SettingsManager {
         if (current != null && kotlin.math.abs(current - clamped) < 0.005f) return
         cachedTtsSpeechRate = clamped
         getPrefs(context).edit().putFloat(KEY_TTS_SPEECH_RATE, clamped).apply()
+        touchProfileModified(context)
         notifyTtsChanged()
     }
 
@@ -801,6 +1045,7 @@ object SettingsManager {
         if (current != null && kotlin.math.abs(current - clamped) < 0.005f) return
         cachedTtsPitch = clamped
         getPrefs(context).edit().putFloat(KEY_TTS_PITCH, clamped).apply()
+        touchProfileModified(context)
         notifyTtsChanged()
     }
 
@@ -816,6 +1061,7 @@ object SettingsManager {
         if (cachedTtsVoiceName == normalized) return
         cachedTtsVoiceName = normalized
         getPrefs(context).edit().putString(KEY_TTS_VOICE_NAME, normalized).apply()
+        touchProfileModified(context)
         notifyTtsChanged()
     }
 
@@ -830,6 +1076,7 @@ object SettingsManager {
         if (cachedTtsHighlightEnabled == enabled) return
         cachedTtsHighlightEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_TTS_HIGHLIGHT_ENABLED, enabled).apply()
+        touchProfileModified(context)
         notifyTtsChanged()
     }
 
@@ -848,6 +1095,7 @@ object SettingsManager {
         if (cachedTtsHighlightColor == valid) return
         cachedTtsHighlightColor = valid
         getPrefs(context).edit().putString(KEY_TTS_HIGHLIGHT_COLOR, valid).apply()
+        touchProfileModified(context)
         notifyTtsChanged()
     }
 
@@ -866,6 +1114,7 @@ object SettingsManager {
         if (cachedTextAlignment == valid) return
         cachedTextAlignment = valid
         getPrefs(context).edit().putString(KEY_TEXT_ALIGNMENT, valid).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -881,6 +1130,7 @@ object SettingsManager {
         if (cachedSideMarginsDp == clamped) return
         cachedSideMarginsDp = clamped
         getPrefs(context).edit().putInt(KEY_SIDE_MARGINS_DP, clamped).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -910,6 +1160,7 @@ object SettingsManager {
         if (cachedAutoScrollSeconds == clamped) return
         cachedAutoScrollSeconds = clamped
         getPrefs(context).edit().putInt(KEY_AUTO_SCROLL_SECONDS_PER_PAGE, clamped).apply()
+        touchProfileModified(context)
         notifyAutoScrollChanged()
     }
 
@@ -924,6 +1175,7 @@ object SettingsManager {
         if (cachedStatusBarShowTimeLeft == enabled) return
         cachedStatusBarShowTimeLeft = enabled
         getPrefs(context).edit().putBoolean(KEY_STATUS_BAR_SHOW_TIME_LEFT, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -946,6 +1198,7 @@ object SettingsManager {
     fun resetReadingCharsPerMinute(context: Context) {
         cachedReadingCharsPerMinute = ReadingTimeEstimator.DEFAULT_CHARS_PER_MINUTE
         getPrefs(context).edit().putInt(KEY_READING_CHARS_PER_MINUTE, ReadingTimeEstimator.DEFAULT_CHARS_PER_MINUTE).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -960,6 +1213,7 @@ object SettingsManager {
         if (cachedTtsSleepFadeOutEnabled == enabled) return
         cachedTtsSleepFadeOutEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_TTS_SLEEP_FADE_OUT_ENABLED, enabled).apply()
+        touchProfileModified(context)
         notifyTtsChanged()
     }
 
@@ -974,6 +1228,22 @@ object SettingsManager {
         if (cachedTtsStopAtChapterEnd == enabled) return
         cachedTtsStopAtChapterEnd = enabled
         getPrefs(context).edit().putBoolean(KEY_TTS_STOP_AT_CHAPTER_END, enabled).apply()
+        touchProfileModified(context)
+        notifyTtsChanged()
+    }
+
+    fun isTtsSmartCleanupEnabled(context: Context): Boolean {
+        if (cachedTtsSmartCleanupEnabled == null) {
+            cachedTtsSmartCleanupEnabled = getPrefs(context).getBoolean(KEY_TTS_SMART_CLEANUP_ENABLED, true)
+        }
+        return cachedTtsSmartCleanupEnabled!!
+    }
+
+    fun setTtsSmartCleanupEnabled(context: Context, enabled: Boolean) {
+        if (cachedTtsSmartCleanupEnabled == enabled) return
+        cachedTtsSmartCleanupEnabled = enabled
+        getPrefs(context).edit().putBoolean(KEY_TTS_SMART_CLEANUP_ENABLED, enabled).apply()
+        touchProfileModified(context)
         notifyTtsChanged()
     }
 
@@ -988,6 +1258,7 @@ object SettingsManager {
         if (cachedFootnotePopupEnabled == enabled) return
         cachedFootnotePopupEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_FOOTNOTE_POPUP_ENABLED, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -1002,6 +1273,7 @@ object SettingsManager {
         if (cachedImageZoomEnabled == enabled) return
         cachedImageZoomEnabled = enabled
         getPrefs(context).edit().putBoolean(KEY_IMAGE_ZOOM_ENABLED, enabled).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 
@@ -1020,6 +1292,7 @@ object SettingsManager {
         if (cachedTapZoneScheme == normalized) return
         cachedTapZoneScheme = normalized
         getPrefs(context).edit().putString(KEY_TAP_ZONE_SCHEME, normalized).apply()
+        touchProfileModified(context)
         notifyChanged()
     }
 

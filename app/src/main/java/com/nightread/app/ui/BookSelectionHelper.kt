@@ -460,6 +460,12 @@ class BookSelectionHelper(
                             }
                             if (updated.isNotEmpty()) {
                                 updated.chunked(200).forEach { dao.updateBooks(it) }
+                                if (favOverride != null || wantOverride != null) {
+                                    com.nightread.app.data.LibraryFlagsSyncStore.recordBatchFlagChanges(
+                                        context,
+                                        updated.map { it.sha1 }
+                                    )
+                                }
                             }
                         }
                         adapter.exitSelectionMode()

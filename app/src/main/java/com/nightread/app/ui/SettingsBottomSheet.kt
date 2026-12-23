@@ -27,6 +27,7 @@ import com.nightread.app.R
 import com.nightread.app.data.ReaderTtsManager
 import com.nightread.app.data.ReadingTimeEstimator
 import com.nightread.app.data.SettingsManager
+import com.nightread.app.data.TtsPronunciationManager
 import com.nightread.app.data.TtsVoiceOption
 
 class SettingsBottomSheet : DialogFragment() {
@@ -1008,6 +1009,27 @@ class SettingsBottomSheet : DialogFragment() {
             }
         }
 
+        val switchTtsSmartCleanup = view.findViewById<SwitchCompat>(R.id.switchTtsSmartCleanup)
+        switchTtsSmartCleanup?.isChecked = SettingsManager.isTtsSmartCleanupEnabled(context)
+        switchTtsSmartCleanup?.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked != SettingsManager.isTtsSmartCleanupEnabled(context)) {
+                SettingsManager.setTtsSmartCleanupEnabled(context, isChecked)
+            }
+        }
+
+        val tvTtsPronunciationDictDesc = view.findViewById<TextView>(R.id.tvTtsPronunciationDictDesc)
+        fun refreshPronunciationDictCount() {
+            val enabledCount = TtsPronunciationManager.getRules(context).count { it.enabled }
+            tvTtsPronunciationDictDesc?.text = TtsPronunciationDialogHelper.formatRuleCountLabel(enabledCount)
+        }
+        refreshPronunciationDictCount()
+
+        view.findViewById<View>(R.id.rowTtsPronunciationDict)?.setOnClickListener {
+            TtsPronunciationDialogHelper.showDictionaryDialog(context) {
+                refreshPronunciationDictCount()
+            }
+        }
+
         // Apply initial colors based on current theme
         applyThemeColors(currentTheme, view)
     }
@@ -1118,6 +1140,7 @@ class SettingsBottomSheet : DialogFragment() {
         rootView.findViewById<TextView>(R.id.tvReadingPaceValue)?.setTextColor(accentColor)
 
         rootView.findViewById<TextView>(R.id.btnResetReadingPace)?.setTextColor(accentColor)
+        rootView.findViewById<TextView>(R.id.tvTtsPronunciationDictAction)?.setTextColor(accentColor)
 
         // 3. Secondary Labels and Descriptions
         listOf(
@@ -1164,6 +1187,8 @@ class SettingsBottomSheet : DialogFragment() {
             R.id.tvTtsHighlightColorDesc,
             R.id.tvTtsFadeOutDesc,
             R.id.tvTtsStopChapterEndDesc,
+            R.id.tvTtsSmartCleanupDesc,
+            R.id.tvTtsPronunciationDictDesc,
             R.id.tvSleepTimerDesc,
             R.id.tvSleepTimerDurationDesc,
             R.id.tvShakeToExtendDesc,
@@ -1250,7 +1275,8 @@ class SettingsBottomSheet : DialogFragment() {
             R.id.switchImageZoom,
             R.id.switchTtsHighlight,
             R.id.switchTtsFadeOut,
-            R.id.switchTtsStopChapterEnd
+            R.id.switchTtsStopChapterEnd,
+            R.id.switchTtsSmartCleanup
         ).forEach { id ->
             rootView.findViewById<SwitchCompat>(id)?.apply {
                 trackTintList = switchTrackStates

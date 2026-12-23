@@ -23,7 +23,8 @@ class BookBookmarkAdapter(
     private val onBookmarkDeleteClicked: (BookmarkEntity) -> Unit,
     private val onBookmarkLongClicked: (BookmarkEntity) -> Unit = {},
     private val onBookmarkEditClicked: (BookmarkEntity) -> Unit = {},
-    private val onBookmarkShareClicked: (BookmarkEntity) -> Unit = {}
+    private val onBookmarkShareClicked: (BookmarkEntity) -> Unit = {},
+    private val showBookTitle: Boolean = false
 ) : RecyclerView.Adapter<BookBookmarkAdapter.ViewHolder>() {
 
     private var list: List<BookmarkEntity> = emptyList()
@@ -60,6 +61,7 @@ class BookBookmarkAdapter(
 
     inner class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
         private val ivIcon: ImageView = itemView.findViewById(R.id.ivIcon)
+        private val tvBookTitle: TextView? = itemView.findViewById(R.id.tvBookTitle)
         private val tvPageNumber: TextView = itemView.findViewById(R.id.tvPageNumber)
         private val tvTimestamp: TextView = itemView.findViewById(R.id.tvTimestamp)
         private val btnShare: ImageButton = itemView.findViewById(R.id.btnShare)
@@ -68,6 +70,12 @@ class BookBookmarkAdapter(
         private val tvSnippet: TextView = itemView.findViewById(R.id.tvSnippet)
 
         fun bind(bookmark: BookmarkEntity) {
+            if (showBookTitle && bookmark.bookTitle.isNotBlank()) {
+                tvBookTitle?.visibility = View.VISIBLE
+                tvBookTitle?.text = bookmark.bookTitle
+            } else {
+                tvBookTitle?.visibility = View.GONE
+            }
             tvPageNumber.text = "Страница ${bookmark.pageIndex + 1}"
             
             val dateStr = dateFormat.format(Date(bookmark.timestamp))
@@ -131,6 +139,7 @@ class BookBookmarkAdapter(
             itemView.background = containerBg
 
             // Apply text colors
+            tvBookTitle?.setTextColor(accentColor)
             tvPageNumber.setTextColor(textPrimaryColor)
             tvTimestamp.setTextColor(textSecondaryColor)
             tvSnippet.setTextColor(textSecondaryColor)

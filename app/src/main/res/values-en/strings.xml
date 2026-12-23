@@ -14,7 +14,7 @@
     <string name="amber_filter_desc">Warm amber filter (Blue Light Filter)</string>
     <string name="amber_filter_intensity">Filter intensity</string>
     <string name="sleep_timer_title">Sleep Timer</string>
-    <string name="sleep_timer_desc">Automatically closes the reader</string>
+    <string name="sleep_timer_desc">Pauses narration and keeps your place in the book</string>
     <string name="sleep_timer_duration">Time to shutdown</string>
     <string name="shake_to_extend_title">Shake to Extend</string>
     <string name="shake_to_extend_desc">Shake your phone to add 10 minutes</string>
@@ -250,6 +250,10 @@
     <string name="tts_fade_out_desc">Lowers volume over last 60 s of sleep timer</string>
     <string name="tts_stop_chapter_end_title">Stop at end of chapter</string>
     <string name="tts_stop_chapter_end_desc">Auto-pause narration before the next chapter</string>
+    <string name="tts_smart_cleanup_title">Smart text cleanup</string>
+    <string name="tts_smart_cleanup_desc">Strip footnote markers [1], expand abbreviations and Roman numerals</string>
+    <string name="tts_pronunciation_dict_title">Pronunciation dictionary</string>
+    <string name="tts_pronunciation_dict_action">Edit</string>
 
     <!-- Reader Settings Categories -->
     <string name="bs_cat_theme_light">Theme &amp; light</string>

@@ -17,8 +17,19 @@ import org.json.JSONObject
 object SyncOutboxManager {
     private const val PREFS_NAME = "sync_outbox_prefs"
     private const val KEY_PROGRESS_ENTRIES = "pending_progress_entries"
+    private const val KEY_META_DIRTY_BOOKS = "pending_meta_books"
     private const val KEY_NOTES_DIRTY = "notes_dirty"
     private const val KEY_NOTES_DIRTY_TS = "notes_dirty_ts"
+    private const val KEY_BOOKMARKS_DIRTY = "bookmarks_dirty"
+    private const val KEY_BOOKMARKS_DIRTY_TS = "bookmarks_dirty_ts"
+    private const val KEY_PROFILE_DIRTY = "profile_dirty"
+    private const val KEY_PROFILE_DIRTY_TS = "profile_dirty_ts"
+    private const val KEY_LIBRARY_FLAGS_DIRTY = "library_flags_dirty"
+    private const val KEY_LIBRARY_FLAGS_DIRTY_TS = "library_flags_dirty_ts"
+    private const val KEY_TTS_DICT_DIRTY = "tts_dict_dirty"
+    private const val KEY_TTS_DICT_DIRTY_TS = "tts_dict_dirty_ts"
+    private const val KEY_STATS_DIRTY = "reading_stats_dirty"
+    private const val KEY_STATS_DIRTY_TS = "reading_stats_dirty_ts"
     private const val MAX_ENTRIES = 128
 
     private val lock = Any()
@@ -30,6 +41,32 @@ object SyncOutboxManager {
         val attempts: Int = 0,
         val lastError: String? = null
     )
+
+    data class OutboxSummary(
+        val progressEntries: List<PendingProgressEntry>,
+        val notesDirty: Boolean,
+        val notesDirtyTs: Long,
+        val bookmarksDirty: Boolean,
+        val bookmarksDirtyTs: Long,
+        val dirtyMetaBookIds: Set<String> = emptySet(),
+        val profileDirty: Boolean = false,
+        val profileDirtyTs: Long = 0L,
+        val libraryFlagsDirty: Boolean = false,
+        val libraryFlagsDirtyTs: Long = 0L,
+        val ttsDictionaryDirty: Boolean = false,
+        val ttsDictionaryDirtyTs: Long = 0L,
+        val readingStatsDirty: Boolean = false,
+        val readingStatsDirtyTs: Long = 0L
+    ) {
+        val totalCount: Int
+            get() = progressEntries.size +
+                (if (notesDirty) 1 else 0) +
+                (if (bookmarksDirty) 1 else 0) +
+                (if (profileDirty) 1 else 0) +
+                (if (libraryFlagsDirty) 1 else 0) +
+                (if (ttsDictionaryDirty) 1 else 0) +
+                (if (readingStatsDirty) 1 else 0)
+    }
 
     private val _pendingCountFlow = MutableStateFlow(0)
     val pendingCountFlow: StateFlow<Int> = _pendingCountFlow.asStateFlow()
@@ -63,7 +100,6 @@ object SyncOutboxManager {
     }
 
     private fun writeEntriesLocked(context: Context, entries: LinkedHashMap<String, PendingProgressEntry>) {
-        // Keep newest entries if queue ever grows beyond MAX_ENTRIES
         val trimmed = if (entries.size > MAX_ENTRIES) {
             val sorted = entries.values.sortedByDescending { it.timestamp }.take(MAX_ENTRIES)
             LinkedHashMap<String, PendingProgressEntry>().apply {
@@ -86,14 +122,22 @@ object SyncOutboxManager {
         }
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putString(KEY_PROGRESS_ENTRIES, arr.toString()).apply()
-        val notesDirty = prefs.getBoolean(KEY_NOTES_DIRTY, false)
-        _pendingCountFlow.value = trimmed.size + if (notesDirty) 1 else 0
+        _pendingCountFlow.value = computeCountLocked(prefs, trimmed.size)
+    }
+
+    private fun computeCountLocked(prefs: android.content.SharedPreferences, progressCount: Int): Int {
+        return progressCount +
+            (if (prefs.getBoolean(KEY_NOTES_DIRTY, false)) 1 else 0) +
+            (if (prefs.getBoolean(KEY_BOOKMARKS_DIRTY, false)) 1 else 0) +
+            (if (prefs.getBoolean(KEY_PROFILE_DIRTY, false)) 1 else 0) +
+            (if (prefs.getBoolean(KEY_LIBRARY_FLAGS_DIRTY, false)) 1 else 0) +
+            (if (prefs.getBoolean(KEY_TTS_DICT_DIRTY, false)) 1 else 0) +
+            (if (prefs.getBoolean(KEY_STATS_DIRTY, false)) 1 else 0)
     }
 
     private fun refreshCountLocked(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val count = readEntriesLocked(context).size + if (prefs.getBoolean(KEY_NOTES_DIRTY, false)) 1 else 0
-        _pendingCountFlow.value = count
+        _pendingCountFlow.value = computeCountLocked(prefs, readEntriesLocked(context).size)
     }
 
     fun refreshPendingCount(context: Context): Int = synchronized(lock) {
@@ -106,10 +150,6 @@ object SyncOutboxManager {
         _pendingCountFlow.value
     }
 
-    /**
-     * Adds or updates a dirty reading progress entry in the outbox.
-     * Newer timestamps always win; equal timestamps never overwrite a further offset with 0.
-     */
     fun enqueueProgress(
         context: Context,
         sha1: String,
@@ -123,7 +163,6 @@ object SyncOutboxManager {
             val existing = entries[sha1]
             if (existing != null) {
                 if (effectiveTs < existing.timestamp) {
-                    // Preserve newer queued entry
                     refreshCountLocked(context)
                     return
                 }
@@ -143,10 +182,6 @@ object SyncOutboxManager {
         }
     }
 
-    /**
-     * Removes a progress entry only if the uploaded snapshot is at least as new
-     * as what is currently queued, preventing race conditions with concurrent page turns.
-     */
     fun markProgressUploaded(
         context: Context,
         sha1: String,
@@ -188,12 +223,57 @@ object SyncOutboxManager {
         readEntriesLocked(context).values.sortedByDescending { it.timestamp }
     }
 
-    fun markNotesDirty(context: Context, timestamp: Long = System.currentTimeMillis()) = synchronized(lock) {
+    fun markBookMetaDirty(context: Context, bookSha1OrId: String, timestamp: Long = System.currentTimeMillis()) = synchronized(lock) {
+        if (bookSha1OrId.isBlank()) return@synchronized
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val current = prefs.getStringSet(KEY_META_DIRTY_BOOKS, emptySet())?.toMutableSet() ?: mutableSetOf()
+        current.add(bookSha1OrId.trim())
         prefs.edit()
+            .putStringSet(KEY_META_DIRTY_BOOKS, current)
+            .apply()
+        refreshCountLocked(context)
+    }
+
+    fun getDirtyMetaBookIds(context: Context): Set<String> = synchronized(lock) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getStringSet(KEY_META_DIRTY_BOOKS, emptySet())
+            ?.toSet()
+            ?: emptySet()
+    }
+
+    fun markBookMetaSynced(context: Context, bookId: String, syncedAtMs: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val current = prefs.getStringSet(KEY_META_DIRTY_BOOKS, emptySet())?.toMutableSet() ?: mutableSetOf()
+        current.remove(bookId.trim())
+        val editor = prefs.edit().putStringSet(KEY_META_DIRTY_BOOKS, current)
+        if (current.isEmpty()) {
+            if (prefs.getLong(KEY_NOTES_DIRTY_TS, 0L) <= syncedAtMs) {
+                editor.putBoolean(KEY_NOTES_DIRTY, false)
+            }
+            if (prefs.getLong(KEY_BOOKMARKS_DIRTY_TS, 0L) <= syncedAtMs) {
+                editor.putBoolean(KEY_BOOKMARKS_DIRTY, false)
+            }
+        }
+        editor.apply()
+        refreshCountLocked(context)
+    }
+
+    fun markNotesDirty(
+        context: Context,
+        timestamp: Long = System.currentTimeMillis(),
+        bookId: String? = null
+    ) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
             .putBoolean(KEY_NOTES_DIRTY, true)
             .putLong(KEY_NOTES_DIRTY_TS, timestamp)
-            .apply()
+        if (!bookId.isNullOrBlank()) {
+            val books = prefs.getStringSet(KEY_META_DIRTY_BOOKS, emptySet())?.toMutableSet() ?: mutableSetOf()
+            books.add(bookId.trim())
+            editor.putStringSet(KEY_META_DIRTY_BOOKS, books)
+        }
+        editor.apply()
         refreshCountLocked(context)
     }
 
@@ -201,9 +281,11 @@ object SyncOutboxManager {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val dirtyTs = prefs.getLong(KEY_NOTES_DIRTY_TS, 0L)
         if (dirtyTs <= syncedAtMs) {
-            prefs.edit()
-                .putBoolean(KEY_NOTES_DIRTY, false)
-                .apply()
+            val editor = prefs.edit().putBoolean(KEY_NOTES_DIRTY, false)
+            if (!prefs.getBoolean(KEY_BOOKMARKS_DIRTY, false)) {
+                editor.remove(KEY_META_DIRTY_BOOKS)
+            }
+            editor.apply()
         }
         refreshCountLocked(context)
     }
@@ -220,8 +302,195 @@ object SyncOutboxManager {
             .getLong(KEY_NOTES_DIRTY_TS, 0L)
     }
 
+    fun markBookmarksDirty(
+        context: Context,
+        timestamp: Long = System.currentTimeMillis(),
+        bookSha1: String? = null
+    ) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+            .putBoolean(KEY_BOOKMARKS_DIRTY, true)
+            .putLong(KEY_BOOKMARKS_DIRTY_TS, timestamp)
+        if (!bookSha1.isNullOrBlank()) {
+            val books = prefs.getStringSet(KEY_META_DIRTY_BOOKS, emptySet())?.toMutableSet() ?: mutableSetOf()
+            books.add(bookSha1.trim())
+            editor.putStringSet(KEY_META_DIRTY_BOOKS, books)
+        }
+        editor.apply()
+        refreshCountLocked(context)
+    }
+
+    fun markBookmarksSynced(context: Context, syncedAtMs: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val dirtyTs = prefs.getLong(KEY_BOOKMARKS_DIRTY_TS, 0L)
+        if (dirtyTs <= syncedAtMs) {
+            val editor = prefs.edit().putBoolean(KEY_BOOKMARKS_DIRTY, false)
+            if (!prefs.getBoolean(KEY_NOTES_DIRTY, false)) {
+                editor.remove(KEY_META_DIRTY_BOOKS)
+            }
+            editor.apply()
+        }
+        refreshCountLocked(context)
+    }
+
+    fun isBookmarksDirty(context: Context): Boolean = synchronized(lock) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BOOKMARKS_DIRTY, false)
+    }
+
+    fun getBookmarksDirtyTimestamp(context: Context): Long = synchronized(lock) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_BOOKMARKS_DIRTY_TS, 0L)
+    }
+
+    fun markProfileDirty(context: Context, timestamp: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean(KEY_PROFILE_DIRTY, true)
+            .putLong(KEY_PROFILE_DIRTY_TS, timestamp)
+            .apply()
+        refreshCountLocked(context)
+    }
+
+    fun markProfileSynced(context: Context, syncedAtMs: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getLong(KEY_PROFILE_DIRTY_TS, 0L) <= syncedAtMs) {
+            prefs.edit().putBoolean(KEY_PROFILE_DIRTY, false).apply()
+        }
+        refreshCountLocked(context)
+    }
+
+    fun isProfileDirty(context: Context): Boolean = synchronized(lock) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_PROFILE_DIRTY, false)
+    }
+
+    fun markLibraryFlagsDirty(context: Context, timestamp: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean(KEY_LIBRARY_FLAGS_DIRTY, true)
+            .putLong(KEY_LIBRARY_FLAGS_DIRTY_TS, timestamp)
+            .apply()
+        refreshCountLocked(context)
+    }
+
+    fun markLibraryFlagsSynced(context: Context, syncedAtMs: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getLong(KEY_LIBRARY_FLAGS_DIRTY_TS, 0L) <= syncedAtMs) {
+            prefs.edit().putBoolean(KEY_LIBRARY_FLAGS_DIRTY, false).apply()
+        }
+        refreshCountLocked(context)
+    }
+
+    fun isLibraryFlagsDirty(context: Context): Boolean = synchronized(lock) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_LIBRARY_FLAGS_DIRTY, false)
+    }
+
+    fun markTtsDictionaryDirty(context: Context, timestamp: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean(KEY_TTS_DICT_DIRTY, true)
+            .putLong(KEY_TTS_DICT_DIRTY_TS, timestamp)
+            .apply()
+        refreshCountLocked(context)
+    }
+
+    fun markTtsDictionarySynced(context: Context, syncedAtMs: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getLong(KEY_TTS_DICT_DIRTY_TS, 0L) <= syncedAtMs) {
+            prefs.edit().putBoolean(KEY_TTS_DICT_DIRTY, false).apply()
+        }
+        refreshCountLocked(context)
+    }
+
+    fun isTtsDictionaryDirty(context: Context): Boolean = synchronized(lock) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_TTS_DICT_DIRTY, false)
+    }
+
+    fun markReadingStatsDirty(context: Context, timestamp: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean(KEY_STATS_DIRTY, true)
+            .putLong(KEY_STATS_DIRTY_TS, timestamp)
+            .apply()
+        refreshCountLocked(context)
+    }
+
+    fun markReadingStatsSynced(context: Context, syncedAtMs: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getLong(KEY_STATS_DIRTY_TS, 0L) <= syncedAtMs) {
+            prefs.edit().putBoolean(KEY_STATS_DIRTY, false).apply()
+        }
+        refreshCountLocked(context)
+    }
+
+    fun isReadingStatsDirty(context: Context): Boolean = synchronized(lock) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_STATS_DIRTY, false)
+    }
+
+    fun getOutboxSummary(context: Context): OutboxSummary = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val entries = readEntriesLocked(context).values.sortedByDescending { it.timestamp }
+        OutboxSummary(
+            progressEntries = entries,
+            notesDirty = prefs.getBoolean(KEY_NOTES_DIRTY, false),
+            notesDirtyTs = prefs.getLong(KEY_NOTES_DIRTY_TS, 0L),
+            bookmarksDirty = prefs.getBoolean(KEY_BOOKMARKS_DIRTY, false),
+            bookmarksDirtyTs = prefs.getLong(KEY_BOOKMARKS_DIRTY_TS, 0L),
+            dirtyMetaBookIds = prefs.getStringSet(KEY_META_DIRTY_BOOKS, emptySet())?.toSet() ?: emptySet(),
+            profileDirty = prefs.getBoolean(KEY_PROFILE_DIRTY, false),
+            profileDirtyTs = prefs.getLong(KEY_PROFILE_DIRTY_TS, 0L),
+            libraryFlagsDirty = prefs.getBoolean(KEY_LIBRARY_FLAGS_DIRTY, false),
+            libraryFlagsDirtyTs = prefs.getLong(KEY_LIBRARY_FLAGS_DIRTY_TS, 0L),
+            ttsDictionaryDirty = prefs.getBoolean(KEY_TTS_DICT_DIRTY, false),
+            ttsDictionaryDirtyTs = prefs.getLong(KEY_TTS_DICT_DIRTY_TS, 0L),
+            readingStatsDirty = prefs.getBoolean(KEY_STATS_DIRTY, false),
+            readingStatsDirtyTs = prefs.getLong(KEY_STATS_DIRTY_TS, 0L)
+        )
+    }
+
+    fun clearProgressEntry(context: Context, sha1: String) = synchronized(lock) {
+        if (sha1.isBlank()) return@synchronized
+        val entries = readEntriesLocked(context)
+        if (entries.remove(sha1) != null) {
+            writeEntriesLocked(context, entries)
+        } else {
+            refreshCountLocked(context)
+        }
+    }
+
+    fun clearAll(context: Context) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .remove(KEY_PROGRESS_ENTRIES)
+            .remove(KEY_META_DIRTY_BOOKS)
+            .putBoolean(KEY_NOTES_DIRTY, false)
+            .putBoolean(KEY_BOOKMARKS_DIRTY, false)
+            .putBoolean(KEY_PROFILE_DIRTY, false)
+            .putBoolean(KEY_LIBRARY_FLAGS_DIRTY, false)
+            .putBoolean(KEY_TTS_DICT_DIRTY, false)
+            .putBoolean(KEY_STATS_DIRTY, false)
+            .apply()
+        _pendingCountFlow.value = 0
+    }
+
     fun hasPending(context: Context): Boolean = synchronized(lock) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        readEntriesLocked(context).isNotEmpty() || prefs.getBoolean(KEY_NOTES_DIRTY, false)
+        readEntriesLocked(context).isNotEmpty() ||
+            prefs.getBoolean(KEY_NOTES_DIRTY, false) ||
+            prefs.getBoolean(KEY_BOOKMARKS_DIRTY, false) ||
+            prefs.getBoolean(KEY_PROFILE_DIRTY, false) ||
+            prefs.getBoolean(KEY_LIBRARY_FLAGS_DIRTY, false) ||
+            prefs.getBoolean(KEY_TTS_DICT_DIRTY, false) ||
+            prefs.getBoolean(KEY_STATS_DIRTY, false)
     }
 }

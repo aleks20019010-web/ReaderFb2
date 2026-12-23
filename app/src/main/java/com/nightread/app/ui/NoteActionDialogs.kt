@@ -87,7 +87,7 @@ object NoteActionDialogs {
                 }
                 scope.launch(Dispatchers.IO) {
                     NoteManager(context).updateNote(note.id, updatedText, selectedColor)
-                    syncNotesSilently(context)
+                    syncNotesSilently(context, note.bookId)
                     withContext(Dispatchers.Main) {
                         CustomToast.show(context, "Заметка обновлена")
                         onUpdated()
@@ -124,7 +124,7 @@ object NoteActionDialogs {
             onPositive = {
                 scope.launch(Dispatchers.IO) {
                     NoteManager(context).deleteNote(note.id)
-                    syncNotesSilently(context)
+                    syncNotesSilently(context, note.bookId)
                     withContext(Dispatchers.Main) {
                         CustomToast.show(context, "Заметка удалена")
                         onDeleted()
@@ -157,15 +157,16 @@ object NoteActionDialogs {
         context.startActivity(Intent.createChooser(intent, "Поделиться заметкой"))
     }
 
-    private suspend fun syncNotesSilently(context: Context) {
+    private suspend fun syncNotesSilently(context: Context, targetBookSha1: String? = null) {
         val appCtx = context.applicationContext
         val backends = runCatching { SyncBackendFactory.getConfiguredBackends(appCtx) }.getOrDefault(emptyList())
         for (backend in backends) {
             if (backend.hasNetworkConnection(appCtx)) {
                 runCatching {
-                    CloudProgressSyncHelper.syncNotesWithBackend(appCtx, backend)
+                    CloudProgressSyncHelper.syncNotesWithBackend(appCtx, backend, targetBookSha1 = targetBookSha1)
                 }
             }
         }
+        com.nightread.app.service.ProgressSyncWorker.schedulePendingSync(appCtx)
     }
 }

@@ -26,22 +26,29 @@ class NoteManager(private val context: Context) {
         noteText: String,
         charOffset: Int = 0,
         locatorJson: String? = null,
-        color: Int = 0xFFFFEE58.toInt()
+        color: Int = 0xFFFFEE58.toInt(),
+        anchorSnippet: String = ""
     ): Long {
         return withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val uuid = java.util.UUID.randomUUID().toString()
             val entity = NoteEntity(
                 bookId = bookId,
                 bookTitle = bookTitle,
                 selectedText = selectedText,
                 noteText = noteText,
                 charOffset = charOffset,
-                timestamp = System.currentTimeMillis(),
+                timestamp = now,
                 locatorJson = locatorJson,
-                color = color
+                color = color,
+                syncUuid = uuid,
+                updatedAt = now,
+                isDeleted = false,
+                anchorSnippet = anchorSnippet
             )
             unmarkDeletedKey(appContext, buildSyncKey(bookTitle, charOffset, selectedText, noteText))
             val id = noteDao.insertNote(entity)
-            SyncOutboxManager.markNotesDirty(appContext, entity.timestamp)
+            SyncOutboxManager.markNotesDirty(appContext, now, bookId)
             id
         }
     }
@@ -50,14 +57,24 @@ class NoteManager(private val context: Context) {
         withContext(Dispatchers.IO) {
             val existing = noteDao.getNoteById(noteId)
             if (existing != null) {
+                val now = System.currentTimeMillis()
                 markDeletedKey(
                     appContext,
                     buildSyncKey(existing.bookTitle, existing.charOffset, existing.selectedText, existing.noteText)
                 )
-            }
-            noteDao.deleteNoteById(noteId)
-            if (existing != null) {
-                SyncOutboxManager.markNotesDirty(appContext)
+                if (existing.syncUuid.isBlank()) {
+                    val ensuredUuid = deterministicLegacyUuid(
+                        existing.bookTitle,
+                        existing.charOffset,
+                        existing.selectedText,
+                        existing.noteText
+                    )
+                    noteDao.updateSyncMetadata(existing.id, ensuredUuid, now)
+                }
+                noteDao.softDeleteNoteById(noteId, now)
+                SyncOutboxManager.markNotesDirty(appContext, now, existing.bookId)
+            } else {
+                noteDao.deleteNoteById(noteId)
             }
         }
     }
@@ -78,20 +95,20 @@ class NoteManager(private val context: Context) {
     suspend fun updateNote(noteId: Int, newNoteText: String, newColor: Int) {
         withContext(Dispatchers.IO) {
             val note = noteDao.getNoteById(noteId) ?: return@withContext
-            val oldKey = buildSyncKey(note.bookTitle, note.charOffset, note.selectedText, note.noteText)
-            val newKey = buildSyncKey(note.bookTitle, note.charOffset, note.selectedText, newNoteText)
-            if (oldKey != newKey) {
-                markDeletedKey(appContext, oldKey)
-                unmarkDeletedKey(appContext, newKey)
-            }
             val now = System.currentTimeMillis()
+            val ensuredUuid = note.syncUuid.takeIf { it.isNotBlank() }
+                ?: deterministicLegacyUuid(note.bookTitle, note.charOffset, note.selectedText, note.noteText)
+            unmarkDeletedKey(appContext, buildSyncKey(note.bookTitle, note.charOffset, note.selectedText, newNoteText))
             val updated = note.copy(
                 noteText = newNoteText,
                 color = newColor,
-                timestamp = now
+                timestamp = now,
+                syncUuid = ensuredUuid,
+                updatedAt = now,
+                isDeleted = false
             )
             noteDao.insertNote(updated)
-            SyncOutboxManager.markNotesDirty(appContext, now)
+            SyncOutboxManager.markNotesDirty(appContext, now, note.bookId)
         }
     }
 
@@ -106,6 +123,27 @@ class NoteManager(private val context: Context) {
             noteText: String
         ): String {
             return "${bookTitle.trim().lowercase(Locale.ROOT)}|$charOffset|${selectedText.trim()}|${noteText.trim()}"
+        }
+
+        fun buildContentIdentityKey(
+            bookTitle: String,
+            charOffset: Int,
+            selectedText: String,
+            noteText: String = ""
+        ): String {
+            val sel = selectedText.trim()
+            val basis = if (sel.isNotEmpty()) sel else noteText.trim()
+            return "${bookTitle.trim().lowercase(Locale.ROOT)}|$charOffset|$basis"
+        }
+
+        fun deterministicLegacyUuid(
+            bookTitle: String,
+            charOffset: Int,
+            selectedText: String,
+            noteText: String
+        ): String {
+            val seed = "nr_note_v1|${buildSyncKey(bookTitle, charOffset, selectedText, noteText)}"
+            return java.util.UUID.nameUUIDFromBytes(seed.toByteArray(Charsets.UTF_8)).toString()
         }
 
         fun getDeletedKeys(context: Context): Set<String> {

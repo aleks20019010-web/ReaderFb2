@@ -125,6 +125,23 @@ object DatabaseMigrations {
             database.execSQL("CREATE INDEX IF NOT EXISTS `index_notes_timestamp` ON `notes` (`timestamp`)")
         }
     }
+
+    private val MIGRATION_17_18 = object : Migration(17, 18) {
+        override fun migrate(database: SupportSQLiteDatabase) {
+            database.execSQL("ALTER TABLE `notes` ADD COLUMN `syncUuid` TEXT NOT NULL DEFAULT ''")
+            database.execSQL("ALTER TABLE `notes` ADD COLUMN `updatedAt` INTEGER NOT NULL DEFAULT 0")
+            database.execSQL("ALTER TABLE `notes` ADD COLUMN `isDeleted` INTEGER NOT NULL DEFAULT 0")
+            database.execSQL("ALTER TABLE `notes` ADD COLUMN `anchorSnippet` TEXT NOT NULL DEFAULT ''")
+            database.execSQL("UPDATE `notes` SET `updatedAt` = `timestamp` WHERE `updatedAt` = 0")
+            database.execSQL(
+                "UPDATE `notes` SET `syncUuid` = lower(" +
+                    "hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || " +
+                    "'-a' || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))" +
+                    ") WHERE `syncUuid` = ''"
+            )
+            database.execSQL("CREATE INDEX IF NOT EXISTS `index_notes_syncUuid` ON `notes` (`syncUuid`)")
+        }
+    }
     
     fun getAllMigrations(): Array<Migration> {
         return arrayOf(
@@ -137,7 +154,8 @@ object DatabaseMigrations {
             MIGRATION_7_8,
             MIGRATION_8_9,
             MIGRATION_15_16,
-            MIGRATION_16_17
+            MIGRATION_16_17,
+            MIGRATION_17_18
         )
     }
 }

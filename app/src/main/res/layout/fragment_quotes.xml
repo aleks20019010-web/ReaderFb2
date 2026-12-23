@@ -23,6 +23,46 @@
             android:paddingHorizontal="16dp"
             android:paddingTop="12dp">
 
+            <!-- Mode Tabs: Notes vs Bookmarks -->
+            <LinearLayout
+                android:id="@+id/layoutQuotesTabBar"
+                android:layout_width="match_parent"
+                android:layout_height="42dp"
+                android:layout_marginBottom="10dp"
+                android:background="@drawable/bg_glass_panel"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="4dp">
+
+                <TextView
+                    android:id="@+id/tabQuotesNotes"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="@string/quotes_tab_notes"
+                    android:textColor="#E5C07B"
+                    android:textSize="13.5sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tabQuotesBookmarks"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:text="@string/quotes_tab_bookmarks"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
             <!-- Search & Export Row -->
             <LinearLayout
                 android:layout_width="match_parent"
@@ -84,6 +124,7 @@
 
             <!-- Color tag filter chips -->
             <HorizontalScrollView
+                android:id="@+id/scrollColorFilterChips"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="10dp"
