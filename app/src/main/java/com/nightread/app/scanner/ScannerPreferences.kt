@@ -23,6 +23,7 @@ class ScannerPreferences(private val context: Context) {
         private const val KEY_CHECKED_NO_COVER = "checked_no_cover_sha1s"
         private const val KEY_NON_BOOK_ZIPS = "non_book_zip_cache"
         private const val KEY_DUPLICATE_SKIPPED_FILES = "duplicate_skipped_files_cache"
+        private const val KEY_AUTO_SERIES_BACKFILL_VERSION = "auto_series_backfill_version"
         private const val MAX_NON_BOOK_ZIP_CACHE = 2000
         private const val MAX_DUPLICATE_SKIPPED_CACHE = 20000
     }
@@ -176,6 +177,22 @@ class ScannerPreferences(private val context: Context) {
             prefs.edit().remove(KEY_DUPLICATE_SKIPPED_FILES).apply()
         } catch (e: Exception) {
             Log.e(TAG, "Error clearing duplicate skipped cache", e)
+        }
+    }
+
+    fun getAutoSeriesBackfillVersion(): Int {
+        return try {
+            prefs.getInt(KEY_AUTO_SERIES_BACKFILL_VERSION, 0)
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    fun setAutoSeriesBackfillVersion(version: Int) {
+        try {
+            prefs.edit().putInt(KEY_AUTO_SERIES_BACKFILL_VERSION, version).apply()
+        } catch (e: Exception) {
+            Log.e(TAG, "Error saving auto series backfill version", e)
         }
     }
     

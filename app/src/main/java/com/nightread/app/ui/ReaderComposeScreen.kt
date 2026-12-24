@@ -31,7 +31,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -77,6 +80,12 @@ enum class ThemeType(val displayName: String) {
     HIGH_CONTRAST("Высокая контрастность")
 }
 
+private data class PreparedReaderHtml(
+    val html: String,
+    val styleKey: String,
+    val animationMode: String
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReaderComposeScreen(
@@ -105,17 +114,6 @@ fun ReaderComposeScreen(
     val (bookNotes, noteHighlightsJson) = notesPair
     val ttsState by state.ttsManager.state.collectAsState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val alpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "alpha"
-    )
 
     val (bgColor, textColor) = state.themeColors
     val font = state.mappedFontFamily
@@ -184,6 +182,16 @@ fun ReaderComposeScreen(
                 .padding(paddingValues)
         ) {
             if (isLoading) {
+                val infiniteTransition = rememberInfiniteTransition(label = "pulse")
+                val loadingAlpha by infiniteTransition.animateFloat(
+                    initialValue = 0.3f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(800, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "alpha"
+                )
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -199,7 +207,7 @@ fun ReaderComposeScreen(
                         Spacer(modifier = Modifier.height(24.dp))
                         Text(
                             text = "Загрузка книги...",
-                            color = textColor.copy(alpha = alpha),
+                            color = textColor.copy(alpha = loadingAlpha),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = font
@@ -246,67 +254,95 @@ fun ReaderComposeScreen(
                             val leftPaddingDpVal = maxOf(state.sideMarginsDp, cutoutLeftDp + 6)
                             val rightPaddingDpVal = maxOf(state.sideMarginsDp, cutoutRightDp + 6)
 
-                            val currentTargetOffsetForHtml = state.savedTextOffset
+                            val currentStyleKeySnapshot = "${state.fontFamilyStr}-${state.fontSize}-${mappedFontWeight.weight.toFloat()}-${state.lineSpacing}-$textColorHex-$bgColorHex-${state.isHyphenationEnabled}-$topPaddingDpVal-$bottomPaddingDpVal-$leftPaddingDpVal-$rightPaddingDpVal-${state.textAlignment}-${state.paragraphIndentDp}-${state.letterSpacingEm}-${state.wordSpacingEm}"
+                            val bookKey = sha1.ifEmpty { "default" }
 
-                            val htmlContent = remember(
-                                mainText,
-                                widthDp,
-                                heightDp,
-                                topPaddingDpVal,
-                                leftPaddingDpVal,
-                                rightPaddingDpVal,
-                                bottomPaddingDpVal,
-                                state.fontFamilyStr,
-                                state.fontSize,
-                                mappedFontWeight.weight,
-                                state.lineSpacing,
-                                textColorHex,
-                                bgColorHex,
-                                state.pageAnimation,
-                                state.isHyphenationEnabled,
-                                state.textAlignment,
-                                state.paragraphIndentDp,
-                                state.letterSpacingEm,
-                                state.wordSpacingEm
+                            val preparedHtml by produceState<PreparedReaderHtml?>(
+                                initialValue = null,
+                                bookKey,
+                                mainText
                             ) {
-                                ReaderWebViewEngine.prepareHtmlForBook(
-                                    context = context,
-                                    bookId = sha1.ifEmpty { "default" },
-                                    mainText = mainText,
-                                    fontFamily = state.fontFamilyStr,
-                                    fontSize = state.fontSize,
-                                    fontWeight = mappedFontWeight.weight.toFloat(),
-                                    lineHeight = state.lineSpacing,
-                                    textColorHex = textColorHex,
-                                    bgColorHex = bgColorHex,
-                                    viewportWidth = widthDp,
-                                    viewportHeight = heightDp,
-                                    pageAnimation = state.pageAnimation,
-                                    topPaddingDp = topPaddingDpVal,
-                                    bottomPaddingDp = bottomPaddingDpVal,
-                                    leftPaddingDp = leftPaddingDpVal,
-                                    rightPaddingDp = rightPaddingDpVal,
-                                    isHyphenationEnabled = state.isHyphenationEnabled,
-                                    initialTargetOffset = currentTargetOffsetForHtml,
-                                    textAlignment = state.textAlignment,
-                                    paragraphIndentDp = state.paragraphIndentDp,
-                                    letterSpacingEm = state.letterSpacingEm,
-                                    wordSpacingEm = state.wordSpacingEm
+                                if (mainText.isEmpty() && !hasLoadError) {
+                                    value = null
+                                    return@produceState
+                                }
+                                val initialOffsetSnapshot = state.savedTextOffset
+                                val fontFamilySnapshot = state.fontFamilyStr
+                                val fontSizeSnapshot = state.fontSize
+                                val fontWeightSnapshot = mappedFontWeight.weight.toFloat()
+                                val lineSpacingSnapshot = state.lineSpacing
+                                val textColorSnapshot = textColorHex
+                                val bgColorSnapshot = bgColorHex
+                                val animSnapshot = state.pageAnimation
+                                val hyphensSnapshot = state.isHyphenationEnabled
+                                val alignSnapshot = state.textAlignment
+                                val indentSnapshot = state.paragraphIndentDp
+                                val lsSnapshot = state.letterSpacingEm
+                                val wsSnapshot = state.wordSpacingEm
+                                val topPadSnapshot = topPaddingDpVal
+                                val bottomPadSnapshot = bottomPaddingDpVal
+                                val leftPadSnapshot = leftPaddingDpVal
+                                val rightPadSnapshot = rightPaddingDpVal
+                                val builtStyleKey = currentStyleKeySnapshot
+                                val html = withContext(Dispatchers.Default) {
+                                    ReaderWebViewEngine.prepareHtmlForBook(
+                                        context = context,
+                                        bookId = bookKey,
+                                        mainText = mainText,
+                                        fontFamily = fontFamilySnapshot,
+                                        fontSize = fontSizeSnapshot,
+                                        fontWeight = fontWeightSnapshot,
+                                        lineHeight = lineSpacingSnapshot,
+                                        textColorHex = textColorSnapshot,
+                                        bgColorHex = bgColorSnapshot,
+                                        viewportWidth = widthDp,
+                                        viewportHeight = heightDp,
+                                        pageAnimation = animSnapshot,
+                                        topPaddingDp = topPadSnapshot,
+                                        bottomPaddingDp = bottomPadSnapshot,
+                                        leftPaddingDp = leftPadSnapshot,
+                                        rightPaddingDp = rightPadSnapshot,
+                                        isHyphenationEnabled = hyphensSnapshot,
+                                        initialTargetOffset = initialOffsetSnapshot,
+                                        textAlignment = alignSnapshot,
+                                        paragraphIndentDp = indentSnapshot,
+                                        letterSpacingEm = lsSnapshot,
+                                        wordSpacingEm = wsSnapshot
+                                    )
+                                }
+                                value = PreparedReaderHtml(
+                                    html = html,
+                                    styleKey = builtStyleKey,
+                                    animationMode = animSnapshot
                                 )
                             }
 
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clipToBounds(),
-                                contentAlignment = Alignment.TopStart
-                            ) {
-                                ReaderWebViewComponent(
+                            val readyHtml = preparedHtml
+                            if (readyHtml == null) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = textColor,
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                }
+                            } else {
+                                Box(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .testTag("reader_webview"),
-                                    htmlContent = htmlContent,
-                                    fontFamily = state.fontFamilyStr,
+                                        .clipToBounds(),
+                                    contentAlignment = Alignment.TopStart
+                                ) {
+                                    ReaderWebViewComponent(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .testTag("reader_webview"),
+                                        htmlContent = readyHtml.html,
+                                        initialLoadedStyleKey = readyHtml.styleKey,
+                                        initialLoadedAnimationMode = readyHtml.animationMode,
+                                        fontFamily = state.fontFamilyStr,
                                     fontSize = state.fontSize,
                                     fontWeight = mappedFontWeight.weight.toFloat(),
                                     lineHeight = state.lineSpacing,
@@ -382,6 +418,7 @@ fun ReaderComposeScreen(
                                     }
                                 )
                             }
+                        }
                         }
                     }
 

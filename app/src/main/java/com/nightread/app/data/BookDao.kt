@@ -21,6 +21,20 @@ data class BookMaintenanceRow(
     val coverPath: String?
 )
 
+data class BookSeriesBackfillRow(
+    val sha1: String,
+    val title: String,
+    val filePath: String?,
+    val series: String?,
+    val seriesIndex: Int?
+)
+
+data class BookSeriesBackfillUpdate(
+    val sha1: String,
+    val series: String?,
+    val seriesIndex: Int?
+)
+
 data class BookBackupRow(
     val sha1: String,
     val title: String,
@@ -76,6 +90,19 @@ interface BookDao {
 
     @Query("UPDATE books SET coverPath = :coverPath WHERE sha1 = :sha1")
     suspend fun updateCoverPath(sha1: String, coverPath: String)
+
+    @Query("SELECT sha1, title, filePath, series, seriesIndex FROM books WHERE series IS NULL OR TRIM(series) = '' OR seriesIndex IS NULL")
+    suspend fun getBooksNeedingSeriesBackfill(): List<BookSeriesBackfillRow>
+
+    @Query("UPDATE books SET series = :series, seriesIndex = :seriesIndex WHERE sha1 = :sha1")
+    suspend fun updateSeriesMetadata(sha1: String, series: String?, seriesIndex: Int?)
+
+    @androidx.room.Transaction
+    suspend fun applySeriesBackfillBatch(updates: List<BookSeriesBackfillUpdate>) {
+        for (update in updates) {
+            updateSeriesMetadata(update.sha1, update.series, update.seriesIndex)
+        }
+    }
 
     @Query("SELECT * FROM books WHERE sha1 = :sha1 LIMIT 1")
     suspend fun getBookBySha1(sha1: String): BookEntity?
@@ -139,6 +166,15 @@ interface BookDao {
         if (books.isEmpty()) return BookImportBatchResult(0, emptyList())
         val existingBooks = getAllBooksSync()
         val index = BookDeduplicationIndex(existingBooks)
+        return importOrUpdateBooksWithIndex(books, index)
+    }
+
+    @androidx.room.Transaction
+    suspend fun importOrUpdateBooksWithIndex(
+        books: List<BookEntity>,
+        index: BookDeduplicationIndex
+    ): BookImportBatchResult {
+        if (books.isEmpty()) return BookImportBatchResult(0, emptyList())
         var addedCount = 0
         val duplicateFilePaths = ArrayList<String>()
 

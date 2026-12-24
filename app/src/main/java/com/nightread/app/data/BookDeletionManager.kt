@@ -151,7 +151,16 @@ object BookDeletionManager {
             val sha1 = book.sha1
             deleteQuietly(File(appContext.cacheDir, "$sha1.html"))
             deleteQuietly(File(appContext.cacheDir, "$sha1.content"))
-            deleteQuietly(File(appContext.cacheDir, "$sha1.rich.content"))
+            for (suffix in BookHtmlCleaner.LEGACY_CACHE_SUFFIXES) {
+                deleteQuietly(File(appContext.cacheDir, "$sha1$suffix"))
+            }
+            deleteQuietly(File(appContext.cacheDir, "$sha1${BookHtmlCleaner.RICH_CACHE_SUFFIX}"))
+            deleteQuietly(BookMediaHelper.getNotesCacheFile(appContext, sha1))
+            val safeSha1 = sha1.ifBlank { "default" }.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            val mediaDir = File(appContext.cacheDir, "reader_media/$safeSha1")
+            if (mediaDir.exists()) {
+                runCatching { mediaDir.deleteRecursively() }
+            }
             deleteQuietly(File(appContext.filesDir, "covers/cover_$sha1.jpg"))
             deleteQuietly(File(appContext.filesDir, "covers/$sha1.jpg"))
 

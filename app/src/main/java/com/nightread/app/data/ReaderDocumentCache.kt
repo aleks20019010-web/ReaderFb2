@@ -22,8 +22,18 @@ object ReaderDocumentCache {
     private fun estimateStringBytes(s: String): Int =
         (s.length.toLong() * 2L + 40L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
 
+    private data class CachedBodyHtml(
+        val contentLength: Int,
+        val contentHash: Int,
+        val html: String
+    )
+
     private val rawContentCache = object : LruCache<String, String>(rawBudgetBytes) {
         override fun sizeOf(key: String, value: String): Int = estimateStringBytes(value)
+    }
+
+    private val bodyHtmlCache = object : LruCache<String, CachedBodyHtml>(rawBudgetBytes) {
+        override fun sizeOf(key: String, value: CachedBodyHtml): Int = estimateStringBytes(value.html)
     }
 
     private val chaptersCache = object : LruCache<String, List<ReaderChapter>>(CHAPTERS_BUDGET_BYTES) {
@@ -62,6 +72,26 @@ object ReaderDocumentCache {
     }
 
     @Synchronized
+    fun getBodyHtml(sha1OrPath: String, rawText: String): String? {
+        if (sha1OrPath.isEmpty() || rawText.isEmpty()) return null
+        val entry = bodyHtmlCache.get(sha1OrPath) ?: return null
+        return if (entry.contentLength == rawText.length && entry.contentHash == rawText.hashCode()) {
+            entry.html
+        } else {
+            bodyHtmlCache.remove(sha1OrPath)
+            null
+        }
+    }
+
+    @Synchronized
+    fun putBodyHtml(sha1OrPath: String, rawText: String, bodyHtml: String) {
+        if (sha1OrPath.isEmpty() || rawText.isEmpty() || bodyHtml.isEmpty()) return
+        val estimated = estimateStringBytes(bodyHtml)
+        if (estimated > (rawBudgetBytes * 0.6f).toInt()) return
+        bodyHtmlCache.put(sha1OrPath, CachedBodyHtml(rawText.length, rawText.hashCode(), bodyHtml))
+    }
+
+    @Synchronized
     fun getNotes(sha1OrPath: String): Map<String, String>? {
         if (sha1OrPath.isEmpty()) return null
         return notesCache.get(sha1OrPath)
@@ -91,6 +121,7 @@ object ReaderDocumentCache {
     fun invalidate(sha1OrPath: String) {
         if (sha1OrPath.isEmpty()) return
         rawContentCache.remove(sha1OrPath)
+        bodyHtmlCache.remove(sha1OrPath)
         chaptersCache.remove(sha1OrPath)
         notesCache.remove(sha1OrPath)
     }
@@ -98,6 +129,7 @@ object ReaderDocumentCache {
     @Synchronized
     fun clear() {
         rawContentCache.evictAll()
+        bodyHtmlCache.evictAll()
         chaptersCache.evictAll()
         notesCache.evictAll()
     }
@@ -111,6 +143,7 @@ object ReaderDocumentCache {
             ComponentCallbacks2.TRIM_MEMORY_COMPLETE,
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL -> {
                 rawContentCache.evictAll()
+                bodyHtmlCache.evictAll()
                 chaptersCache.evictAll()
                 notesCache.evictAll()
             }
@@ -118,11 +151,13 @@ object ReaderDocumentCache {
             ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW -> {
                 rawContentCache.trimToSize(rawBudgetBytes / 3)
+                bodyHtmlCache.trimToSize(rawBudgetBytes / 3)
                 chaptersCache.trimToSize(CHAPTERS_BUDGET_BYTES / 2)
                 notesCache.trimToSize(NOTES_BUDGET_BYTES / 2)
             }
             ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> {
                 rawContentCache.trimToSize(rawBudgetBytes / 2)
+                bodyHtmlCache.trimToSize(rawBudgetBytes / 2)
             }
         }
     }

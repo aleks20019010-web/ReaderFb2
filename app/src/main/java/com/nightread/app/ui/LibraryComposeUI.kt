@@ -48,7 +48,28 @@ import coil.compose.AsyncImage
 import com.nightread.app.R
 import com.nightread.app.data.BookEntity
 import com.nightread.app.data.BookReadingStatus
+import com.nightread.app.data.CoverUriCache
 import com.nightread.app.data.LibraryDisplayItem
+
+@Composable
+private fun rememberVerifiedCoverUri(coverPath: String?): Uri? {
+    val cachedInitial = remember(coverPath) { CoverUriCache.peekValidUri(coverPath) }
+    val uriState = produceState<Uri?>(initialValue = cachedInitial, key1 = coverPath) {
+        if (coverPath.isNullOrBlank()) {
+            value = null
+            return@produceState
+        }
+        if (CoverUriCache.hasFreshResult(coverPath)) {
+            value = CoverUriCache.peekValidUri(coverPath)
+            return@produceState
+        }
+        val resolved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            CoverUriCache.resolveOnIo(coverPath)
+        }
+        value = resolved
+    }
+    return uriState.value
+}
 
 // =========================================================
 // 1. ГЛАВНАЯ ТОЧКА ВХОДА (МАТЕРИАЛ 3 СТЕКЛОМОРФИЗМ)
@@ -749,16 +770,7 @@ internal fun GlassBookCard(
     onLongClicked: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val coverUri = remember(book.coverPath) {
-        if (!book.coverPath.isNullOrBlank()) {
-            try {
-                val file = java.io.File(book.coverPath)
-                if (file.exists() && file.length() > 0L) Uri.fromFile(file) else null
-            } catch (e: Exception) {
-                null
-            }
-        } else null
-    }
+    val coverUri = rememberVerifiedCoverUri(book.coverPath)
 
     val glowColor = remember(book.coverGradientStart) {
         try {
@@ -1035,26 +1047,8 @@ private fun GlassSeriesCard(
     val colorScheme = MaterialTheme.colorScheme
     val goldAccent = Color(0xFFE5C07B)
     val leadBook = group.leadBook
-    val coverUri = remember(leadBook.coverPath) {
-        if (!leadBook.coverPath.isNullOrBlank()) {
-            try {
-                val file = java.io.File(leadBook.coverPath)
-                if (file.exists() && file.length() > 0L) Uri.fromFile(file) else null
-            } catch (_: Exception) {
-                null
-            }
-        } else null
-    }
-    val secondaryCoverUri = remember(group.stackCoverPaths) {
-        group.stackCoverPaths.getOrNull(1)?.let { path ->
-            try {
-                val f = java.io.File(path)
-                if (f.exists() && f.length() > 0L) Uri.fromFile(f) else null
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
+    val coverUri = rememberVerifiedCoverUri(leadBook.coverPath)
+    val secondaryCoverUri = rememberVerifiedCoverUri(group.stackCoverPaths.getOrNull(1))
 
     val glowColor = remember(leadBook.coverGradientStart) {
         try {
@@ -1557,16 +1551,7 @@ internal fun GlassBookRowItem(
     onLongClicked: () -> Unit = {}
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val coverUri = remember(book.coverPath) {
-        if (!book.coverPath.isNullOrBlank()) {
-            try {
-                val file = java.io.File(book.coverPath)
-                if (file.exists() && file.length() > 0L) Uri.fromFile(file) else null
-            } catch (e: Exception) {
-                null
-            }
-        } else null
-    }
+    val coverUri = rememberVerifiedCoverUri(book.coverPath)
 
     val progress = com.nightread.app.data.BookReadingStatus.progressFraction(book)
 
@@ -1701,16 +1686,7 @@ private fun GlassSeriesRowItem(
     val colorScheme = MaterialTheme.colorScheme
     val goldAccent = Color(0xFFE5C07B)
     val leadBook = group.leadBook
-    val coverUri = remember(leadBook.coverPath) {
-        if (!leadBook.coverPath.isNullOrBlank()) {
-            try {
-                val file = java.io.File(leadBook.coverPath)
-                if (file.exists() && file.length() > 0L) Uri.fromFile(file) else null
-            } catch (_: Exception) {
-                null
-            }
-        } else null
-    }
+    val coverUri = rememberVerifiedCoverUri(leadBook.coverPath)
     val seriesProgress = remember(group.books) {
         if (group.books.isEmpty()) 0f
         else group.books.map { BookReadingStatus.progressFraction(it) }.average().toFloat().coerceIn(0f, 1f)

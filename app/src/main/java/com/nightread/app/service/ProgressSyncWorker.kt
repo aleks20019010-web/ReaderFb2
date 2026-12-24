@@ -122,10 +122,10 @@ class ProgressSyncWorker(
             }
 
             if (notesDirty || bookmarksDirty || dirtyMetaBookIds.isNotEmpty()) {
-                val syncStartMs = System.currentTimeMillis()
-                var metaSynced = false
+                var metaAttempted = false
                 for (backend in backends) {
                     if (!backend.isConfigured(ctx) || !backend.hasNetworkConnection(ctx)) continue
+                    metaAttempted = true
                     try {
                         if (dirtyMetaBookIds.isNotEmpty()) {
                             for (bookId in dirtyMetaBookIds) {
@@ -138,20 +138,18 @@ class ProgressSyncWorker(
                         } else {
                             CloudProgressSyncHelper.syncBookMetaWithBackend(ctx, backend)
                         }
-                        metaSynced = true
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         Log.w(TAG, "Failed syncing dirty book meta to ${backend.displayName}: ${e.message}")
                     }
                 }
-                if (metaSynced) {
-                    if (dirtyMetaBookIds.isEmpty()) {
-                        SyncOutboxManager.markNotesSynced(ctx, syncStartMs)
-                        SyncOutboxManager.markBookmarksSynced(ctx, syncStartMs)
-                    }
+                val stillMetaDirty = SyncOutboxManager.isNotesDirty(ctx) ||
+                    SyncOutboxManager.isBookmarksDirty(ctx) ||
+                    SyncOutboxManager.getDirtyMetaBookIds(ctx).isNotEmpty()
+                if (metaAttempted && !stillMetaDirty) {
                     anySuccess = true
-                } else {
+                } else if (stillMetaDirty) {
                     anyFailure = true
                 }
             }
@@ -176,13 +174,14 @@ class ProgressSyncWorker(
                         Log.w(TAG, "Failed syncing dirty profile data to ${backend.displayName}: ${e.message}")
                     }
                 }
-                if (profileSyncedAny) {
-                    anySuccess = true
-                } else if (SyncOutboxManager.isProfileDirty(ctx) ||
+                val stillProfileDirty = SyncOutboxManager.isProfileDirty(ctx) ||
                     SyncOutboxManager.isLibraryFlagsDirty(ctx) ||
                     SyncOutboxManager.isTtsDictionaryDirty(ctx) ||
                     SyncOutboxManager.isReadingStatsDirty(ctx)
-                ) {
+                if (profileSyncedAny) {
+                    anySuccess = true
+                }
+                if (stillProfileDirty) {
                     anyFailure = true
                 }
             }

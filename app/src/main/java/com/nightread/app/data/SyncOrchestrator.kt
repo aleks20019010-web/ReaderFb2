@@ -171,18 +171,50 @@ class SyncOrchestrator(
             }
 
             checkCancellation()
-            val progressItems = try {
-                backend.listFilesFast(context, progressFolder)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: retrofit2.HttpException) {
-                if (e.code() == 401 || e.code() == 403) throw e
-                Log.e(TAG, "[$providerLabel] Failed to fetch progress files list (HTTP ${e.code()})", e)
-                emptyList()
-            } catch (e: Exception) {
-                if (e.message?.contains("401") == true) throw e
-                Log.e(TAG, "[$providerLabel] Failed to fetch progress files list", e)
-                emptyList()
+            val progressItems = run {
+                var fetched: List<ResourceItem>? = null
+                for (attempt in 0..1) {
+                    checkCancellation()
+                    if (!backend.hasNetworkConnection(context)) break
+                    try {
+                        val listRes = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                            backend.listFilesFast(context, progressFolder)
+                        }
+                        if (listRes != null) {
+                            fetched = listRes
+                            break
+                        }
+                        if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                            Log.w(TAG, "[$providerLabel] Timeout listing Progress/; retrying once")
+                            kotlinx.coroutines.delay(500L)
+                        }
+                    } catch (e: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        if (SyncCancellationManager.isCancelled()) throw e
+                        if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                            kotlinx.coroutines.delay(500L)
+                        }
+                    } catch (e: retrofit2.HttpException) {
+                        if (e.code() == 401 || e.code() == 403) throw e
+                        if (attempt == 0 && CloudProfileSyncHelper.isTransientTransferError(e) && backend.hasNetworkConnection(context)) {
+                            Log.w(TAG, "[$providerLabel] Transient HTTP ${e.code()} listing Progress/; retrying once")
+                            kotlinx.coroutines.delay(500L)
+                        } else {
+                            Log.e(TAG, "[$providerLabel] Failed to fetch progress files list (HTTP ${e.code()})", e)
+                            break
+                        }
+                    } catch (e: Exception) {
+                        if (e.message?.contains("401") == true) throw e
+                        if (attempt == 0 && !CloudProfileSyncHelper.isFatalAuthOrHostFailure(e) && backend.hasNetworkConnection(context)) {
+                            Log.w(TAG, "[$providerLabel] Error listing Progress/ (${e.message}); retrying once")
+                            kotlinx.coroutines.delay(500L)
+                        } else {
+                            Log.e(TAG, "[$providerLabel] Failed to fetch progress files list", e)
+                            break
+                        }
+                    }
+                }
+                fetched ?: emptyList()
             }
 
             val manifestCutoff = if (hasManifest && cloudManifest != null) cloudManifest.lastUpdated - 60_000L else 0L
@@ -203,16 +235,20 @@ class SyncOrchestrator(
                 )
             }
 
+            val failedProgressKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
             if (itemsToFetch.isNotEmpty()) {
                 val progressSemaphore = Semaphore(10)
                 val progressFetchDone = java.util.concurrent.atomic.AtomicInteger(0)
                 val progressFetchAborted = java.util.concurrent.atomic.AtomicBoolean(false)
+                val consecutiveProgressFailures = java.util.concurrent.atomic.AtomicInteger(0)
                 coroutineScope {
                     val progressJobs = itemsToFetch.map { item ->
                         async {
                             progressSemaphore.withPermit {
                                 checkCancellation()
+                                val itemSyncKey = item.name.removeSuffix(".json")
                                 if (progressFetchAborted.get()) {
+                                    failedProgressKeys.add(itemSyncKey)
                                     val done = progressFetchDone.incrementAndGet()
                                     synchronized(progressTracker) {
                                         progressTracker.updateProgress(
@@ -225,39 +261,98 @@ class SyncOrchestrator(
                                 }
                                 try {
                                     val cleanPath = backend.normalizePath(item.path.ifBlank { "$progressFolder/${item.name}" })
-                                    val fetchOutcome = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
-                                        backend.downloadTextDetailed(context, cleanPath)
-                                    }
-                                    when (fetchOutcome) {
-                                        null -> {
-                                            Log.w(TAG, "[$providerLabel] Timeout downloading progress for ${item.name}; aborting remaining progress downloads")
-                                            progressFetchAborted.set(true)
-                                        }
-                                        is CloudTextResult.Found -> {
-                                            val jsonStr = fetchOutcome.text
-                                            val cloudProgress = if (jsonStr.isNotBlank()) progressAdapter.fromJson(jsonStr) else null
-                                            if (cloudProgress != null) {
-                                                cloudProgressMap.merge(cloudProgress.sha1, cloudProgress) { old, incoming ->
-                                                    if (incoming.lastReadTime >= old.lastReadTime) incoming else old
-                                                }
-                                            }
-                                        }
-                                        is CloudTextResult.NotFound -> Unit
-                                        is CloudTextResult.Error -> {
-                                            Log.e(TAG, "[$providerLabel] Error downloading progress for ${item.name}", fetchOutcome.error)
-                                            if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(fetchOutcome.error)) {
+                                    var itemCompleted = false
+                                    for (attempt in 0..1) {
+                                        checkCancellation()
+                                        if (progressFetchAborted.get() || !backend.hasNetworkConnection(context)) {
+                                            if (!backend.hasNetworkConnection(context)) {
                                                 progressFetchAborted.set(true)
                                             }
+                                            break
                                         }
+                                        val fetchOutcome = try {
+                                            kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                                                backend.downloadTextDetailed(context, cleanPath)
+                                            }
+                                        } catch (e: CancellationException) {
+                                            currentCoroutineContext().ensureActive()
+                                            if (SyncCancellationManager.isCancelled()) throw e
+                                            if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                                                kotlinx.coroutines.delay(500L)
+                                                continue
+                                            }
+                                            break
+                                        }
+                                        when (fetchOutcome) {
+                                            null -> {
+                                                if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                                                    Log.w(TAG, "[$providerLabel] Timeout downloading progress for ${item.name}; retrying once")
+                                                    kotlinx.coroutines.delay(500L)
+                                                    continue
+                                                }
+                                                val streak = consecutiveProgressFailures.incrementAndGet()
+                                                Log.w(TAG, "[$providerLabel] Timeout downloading progress for ${item.name} after retry (streak=$streak)")
+                                                if (!backend.hasNetworkConnection(context) || streak >= 6) {
+                                                    Log.w(TAG, "[$providerLabel] Aborting remaining progress downloads after $streak consecutive failures")
+                                                    progressFetchAborted.set(true)
+                                                }
+                                            }
+                                            is CloudTextResult.Found -> {
+                                                consecutiveProgressFailures.set(0)
+                                                itemCompleted = true
+                                                val jsonStr = fetchOutcome.text
+                                                val cloudProgress = if (jsonStr.isNotBlank()) {
+                                                    runCatching { progressAdapter.fromJson(jsonStr) }.getOrNull()
+                                                } else {
+                                                    null
+                                                }
+                                                if (cloudProgress != null) {
+                                                    cloudProgressMap.merge(cloudProgress.sha1, cloudProgress) { old, incoming ->
+                                                        if (incoming.lastReadTime >= old.lastReadTime) incoming else old
+                                                    }
+                                                }
+                                                break
+                                            }
+                                            is CloudTextResult.NotFound -> {
+                                                consecutiveProgressFailures.set(0)
+                                                itemCompleted = true
+                                                break
+                                            }
+                                            is CloudTextResult.Error -> {
+                                                if (CloudProfileSyncHelper.isFatalAuthOrHostFailure(fetchOutcome.error)) {
+                                                    Log.e(TAG, "[$providerLabel] Fatal auth/host error downloading progress for ${item.name}", fetchOutcome.error)
+                                                    progressFetchAborted.set(true)
+                                                    break
+                                                }
+                                                if (attempt == 0 && CloudProfileSyncHelper.isTransientTransferError(fetchOutcome.error) && backend.hasNetworkConnection(context)) {
+                                                    Log.w(TAG, "[$providerLabel] Transient error downloading progress for ${item.name}; retrying once")
+                                                    kotlinx.coroutines.delay(500L)
+                                                    continue
+                                                }
+                                                val streak = consecutiveProgressFailures.incrementAndGet()
+                                                Log.e(TAG, "[$providerLabel] Error downloading progress for ${item.name} (streak=$streak)", fetchOutcome.error)
+                                                if (!backend.hasNetworkConnection(context) || streak >= 6) {
+                                                    progressFetchAborted.set(true)
+                                                }
+                                                break
+                                            }
+                                        }
+                                    }
+                                    if (!itemCompleted) {
+                                        failedProgressKeys.add(itemSyncKey)
                                     }
                                 } catch (e: CancellationException) {
                                     currentCoroutineContext().ensureActive()
                                     if (SyncCancellationManager.isCancelled()) throw e
+                                    failedProgressKeys.add(itemSyncKey)
                                     Log.w(TAG, "[$providerLabel] Progress download cancelled for ${item.name}: ${e.message}")
-                                    progressFetchAborted.set(true)
+                                    if (!backend.hasNetworkConnection(context)) {
+                                        progressFetchAborted.set(true)
+                                    }
                                 } catch (e: Exception) {
+                                    failedProgressKeys.add(itemSyncKey)
                                     Log.e(TAG, "[$providerLabel] Error downloading progress for ${item.name}", e)
-                                    if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(e)) {
+                                    if (CloudProfileSyncHelper.isFatalAuthOrHostFailure(e) || !backend.hasNetworkConnection(context)) {
                                         progressFetchAborted.set(true)
                                     }
                                 } finally {
@@ -1067,6 +1162,10 @@ class SyncOrchestrator(
                 val syncKey = SyncKeyHelper.getSyncKey(fileName, localBook.sha1)
                 if (syncKey.isEmpty()) return@mapNotNull null
                 val cloudProgress = uploadCloudProgressIndex.findMatch(localBook, syncKey)
+                if (cloudProgress == null && (syncKey in failedProgressKeys || localBook.sha1 in failedProgressKeys)) {
+                    Log.w(TAG, "[$providerLabel] Skipping progress upload for '${localBook.title}': remote download failed earlier")
+                    return@mapNotNull null
+                }
                 if (BookReadingStatus.shouldUploadLocalProgress(localBook, cloudProgress)) {
                     Triple(localBook, syncKey, "$syncKey.json")
                 } else {
@@ -1099,8 +1198,25 @@ class SyncOrchestrator(
                                     )
                                     val json = progressAdapter.toJson(payload)
                                     val cleanPath = backend.normalizePath("$progressFolder/$cloudProgressName")
-                                    if (backend.uploadJson(context, cleanPath, json)) {
+                                    var uploadedOk = backend.uploadJson(context, cleanPath, json)
+                                    if (!uploadedOk && backend.hasNetworkConnection(context)) {
+                                        kotlinx.coroutines.delay(400L)
+                                        uploadedOk = backend.uploadJson(context, cleanPath, json)
+                                    }
+                                    if (uploadedOk) {
                                         cloudProgressMap[syncKey] = payload
+                                        SyncSettingsManager.markProgressPushed(
+                                            context,
+                                            localBook.sha1,
+                                            localBook.currentProgressChar,
+                                            localBook.lastReadTime
+                                        )
+                                        SyncOutboxManager.markProgressUploaded(
+                                            context,
+                                            localBook.sha1,
+                                            localBook.currentProgressChar,
+                                            localBook.lastReadTime
+                                        )
                                     }
                                 } catch (e: CancellationException) {
                                     throw e
@@ -1137,6 +1253,7 @@ class SyncOrchestrator(
                     val syncKey = SyncKeyHelper.getSyncKey(fileName, book.sha1)
                     if (syncKey.isEmpty()) continue
                     val existing = mergedMap[syncKey] ?: manifestIndex.findMatch(book, syncKey)
+                    if (existing == null && (syncKey in failedProgressKeys || book.sha1 in failedProgressKeys)) continue
                     if (BookReadingStatus.shouldUploadLocalProgress(book, existing)) {
                         val anchorSnippet = ReadingPositionAnchorHelper.getLastAnchorSnippet(context, book.sha1)
                         val history = PositionHistoryManager.getHistoryForBook(context, book.sha1)

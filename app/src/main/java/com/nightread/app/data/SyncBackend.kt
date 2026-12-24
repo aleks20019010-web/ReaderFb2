@@ -891,13 +891,44 @@ object CloudProgressSyncHelper {
             val manifestAdapter = YandexDiskManager.moshi.adapter(SyncManifestPayload::class.java)
             val cloudProgressMap = ConcurrentHashMap<String, BookProgressPayload>()
 
-            val cloudManifest = try {
-                val manifestStr = backend.downloadText(context, backend.normalizePath("$syncFolder/sync_index.json"))
-                if (!manifestStr.isNullOrBlank()) manifestAdapter.fromJson(manifestStr) else null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
+            val cloudManifest = run {
+                var parsed: SyncManifestPayload? = null
+                for (attempt in 0..1) {
+                    currentCoroutineContext().ensureActive()
+                    if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+                    if (!backend.hasNetworkConnection(context)) break
+                    val res = try {
+                        kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
+                            backend.downloadTextDetailed(context, backend.normalizePath("$syncFolder/sync_index.json"))
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        CloudTextResult.Error(e)
+                    }
+                    when (res) {
+                        null -> if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                            kotlinx.coroutines.delay(400L)
+                            continue
+                        }
+                        is CloudTextResult.Found -> {
+                            parsed = if (res.text.isNotBlank()) runCatching { manifestAdapter.fromJson(res.text) }.getOrNull() else null
+                            break
+                        }
+                        is CloudTextResult.NotFound -> break
+                        is CloudTextResult.Error -> {
+                            if (attempt == 0 && !CloudProfileSyncHelper.isFatalAuthOrHostFailure(res.error) &&
+                                CloudProfileSyncHelper.isTransientTransferError(res.error) &&
+                                backend.hasNetworkConnection(context)
+                            ) {
+                                kotlinx.coroutines.delay(400L)
+                                continue
+                            }
+                            break
+                        }
+                    }
+                }
+                parsed
             }
 
             val hasManifest = cloudManifest != null && cloudManifest.items.isNotEmpty()
@@ -910,12 +941,37 @@ object CloudProgressSyncHelper {
                 }
             }
 
-            val progressItems = try {
-                backend.listFiles(context, progressFolder)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyList()
+            val progressItems = run {
+                var list: List<ResourceItem>? = null
+                for (attempt in 0..1) {
+                    currentCoroutineContext().ensureActive()
+                    if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+                    if (!backend.hasNetworkConnection(context)) break
+                    try {
+                        val res = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                            backend.listFilesFast(context, progressFolder)
+                        }
+                        if (res != null) {
+                            list = res
+                            break
+                        }
+                        if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                            kotlinx.coroutines.delay(400L)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (attempt == 0 && !CloudProfileSyncHelper.isFatalAuthOrHostFailure(e) &&
+                            CloudProfileSyncHelper.isTransientTransferError(e) &&
+                            backend.hasNetworkConnection(context)
+                        ) {
+                            kotlinx.coroutines.delay(400L)
+                        } else {
+                            break
+                        }
+                    }
+                }
+                list ?: emptyList()
             }
 
             val manifestCutoff = if (hasManifest && cloudManifest != null) cloudManifest.lastUpdated - 60_000L else 0L
@@ -929,27 +985,80 @@ object CloudProgressSyncHelper {
 
             if (itemsToFetch.isNotEmpty()) {
                 val semaphore = Semaphore(6)
+                val aborted = java.util.concurrent.atomic.AtomicBoolean(false)
+                val consecutiveFailures = java.util.concurrent.atomic.AtomicInteger(0)
                 coroutineScope {
                     itemsToFetch.map { item ->
                         async {
                             semaphore.withPermit {
                                 currentCoroutineContext().ensureActive()
                                 if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
-                                try {
-                                    val cleanPath = backend.normalizePath(item.path.ifBlank { "$progressFolder/${item.name}" })
-                                    val jsonStr = backend.downloadText(context, cleanPath)
-                                    if (!jsonStr.isNullOrBlank()) {
-                                        val cloudProgress = progressAdapter.fromJson(jsonStr)
-                                        if (cloudProgress != null) {
-                                            cloudProgressMap.merge(cloudProgress.sha1, cloudProgress) { old, incoming ->
-                                                if (incoming.lastReadTime >= old.lastReadTime) incoming else old
+                                if (aborted.get()) return@withPermit
+                                val cleanPath = backend.normalizePath(item.path.ifBlank { "$progressFolder/${item.name}" })
+                                for (attempt in 0..1) {
+                                    currentCoroutineContext().ensureActive()
+                                    if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+                                    if (aborted.get() || !backend.hasNetworkConnection(context)) {
+                                        if (!backend.hasNetworkConnection(context)) aborted.set(true)
+                                        break
+                                    }
+                                    val res = try {
+                                        kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
+                                            backend.downloadTextDetailed(context, cleanPath)
+                                        }
+                                    } catch (e: CancellationException) {
+                                        currentCoroutineContext().ensureActive()
+                                        if (SyncCancellationManager.isCancelled()) throw e
+                                        if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                                            kotlinx.coroutines.delay(400L)
+                                            continue
+                                        }
+                                        break
+                                    } catch (e: Exception) {
+                                        CloudTextResult.Error(e)
+                                    }
+                                    when (res) {
+                                        null -> {
+                                            if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                                                kotlinx.coroutines.delay(400L)
+                                                continue
+                                            }
+                                            if (!backend.hasNetworkConnection(context) || consecutiveFailures.incrementAndGet() >= 6) {
+                                                aborted.set(true)
                                             }
                                         }
+                                        is CloudTextResult.Found -> {
+                                            consecutiveFailures.set(0)
+                                            if (res.text.isNotBlank()) {
+                                                val cloudProgress = runCatching { progressAdapter.fromJson(res.text) }.getOrNull()
+                                                if (cloudProgress != null) {
+                                                    cloudProgressMap.merge(cloudProgress.sha1, cloudProgress) { old, incoming ->
+                                                        if (incoming.lastReadTime >= old.lastReadTime) incoming else old
+                                                    }
+                                                }
+                                            }
+                                            break
+                                        }
+                                        is CloudTextResult.NotFound -> {
+                                            consecutiveFailures.set(0)
+                                            break
+                                        }
+                                        is CloudTextResult.Error -> {
+                                            if (CloudProfileSyncHelper.isFatalAuthOrHostFailure(res.error)) {
+                                                aborted.set(true)
+                                                break
+                                            }
+                                            if (attempt == 0 && CloudProfileSyncHelper.isTransientTransferError(res.error) && backend.hasNetworkConnection(context)) {
+                                                kotlinx.coroutines.delay(400L)
+                                                continue
+                                            }
+                                            Log.w(TAG, "Error downloading progress file ${item.name} from ${backend.displayName}: ${res.error.message}")
+                                            if (!backend.hasNetworkConnection(context) || consecutiveFailures.incrementAndGet() >= 6) {
+                                                aborted.set(true)
+                                            }
+                                            break
+                                        }
                                     }
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (e: Exception) {
-                                    Log.w(TAG, "Error downloading progress file ${item.name} from ${backend.displayName}: ${e.message}")
                                 }
                             }
                         }
@@ -1172,17 +1281,68 @@ object CloudProgressSyncHelper {
         var legacyDownloadError = false
         val backendUnreachable = java.util.concurrent.atomic.AtomicBoolean(false)
 
+        suspend fun downloadTextWithRetry(remotePath: String, label: String): CloudTextResult? {
+            for (attempt in 0..1) {
+                currentCoroutineContext().ensureActive()
+                if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+                if (!backend.hasNetworkConnection(context)) {
+                    backendUnreachable.set(true)
+                    return null
+                }
+                val res = try {
+                    kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
+                        backend.downloadTextDetailed(context, remotePath)
+                    }
+                } catch (e: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    if (SyncCancellationManager.isCancelled()) throw e
+                    if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                        kotlinx.coroutines.delay(500L)
+                        continue
+                    }
+                    return null
+                } catch (e: Exception) {
+                    CloudTextResult.Error(e)
+                }
+                when (res) {
+                    null -> {
+                        if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                            Log.w(TAG, "[${backend.displayName}] Timeout downloading $label; retrying once")
+                            kotlinx.coroutines.delay(500L)
+                            continue
+                        }
+                        return null
+                    }
+                    is CloudTextResult.Error -> {
+                        if (CloudProfileSyncHelper.isFatalAuthOrHostFailure(res.error)) {
+                            backendUnreachable.set(true)
+                            return res
+                        }
+                        if (attempt == 0 && CloudProfileSyncHelper.isTransientTransferError(res.error) && backend.hasNetworkConnection(context)) {
+                            Log.w(TAG, "[${backend.displayName}] Transient error downloading $label (${res.error.message}); retrying once")
+                            kotlinx.coroutines.delay(500L)
+                            continue
+                        }
+                        return res
+                    }
+                    else -> return res
+                }
+            }
+            return null
+        }
+
         if (targetBookSha1 == null && !SyncSettingsManager.isLegacyMetaMigrated(context, backend.provider, folder)) {
             legacyMigrationAttempted = true
             val legacyNotesAdapter = YandexDiskManager.moshi.adapter(SyncNotesBundlePayload::class.java)
-            val legacyNotesRes = kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
-                backend.downloadTextDetailed(context, backend.normalizePath("$folder/sync_notes.json"))
-            }
+            val legacyNotesRes = downloadTextWithRetry(
+                backend.normalizePath("$folder/sync_notes.json"),
+                "legacy sync_notes.json"
+            )
             when (legacyNotesRes) {
                 null -> {
-                    Log.w(TAG, "[${backend.displayName}] Timeout reading legacy sync_notes.json; aborting meta stage")
+                    Log.w(TAG, "[${backend.displayName}] Timeout reading legacy sync_notes.json after retry")
                     legacyDownloadError = true
-                    backendUnreachable.set(true)
+                    if (!backend.hasNetworkConnection(context)) backendUnreachable.set(true)
                 }
                 is CloudTextResult.Found -> {
                     val items = runCatching { legacyNotesAdapter.fromJson(legacyNotesRes.text)?.notes.orEmpty() }
@@ -1206,7 +1366,7 @@ object CloudProgressSyncHelper {
                 is CloudTextResult.NotFound -> Unit
                 is CloudTextResult.Error -> {
                     legacyDownloadError = true
-                    if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(legacyNotesRes.error)) {
+                    if (CloudProfileSyncHelper.isFatalAuthOrHostFailure(legacyNotesRes.error) || !backend.hasNetworkConnection(context)) {
                         backendUnreachable.set(true)
                     }
                 }
@@ -1214,14 +1374,15 @@ object CloudProgressSyncHelper {
 
             if (!backendUnreachable.get()) {
                 val legacyBookmarksAdapter = YandexDiskManager.moshi.adapter(SyncBookmarksBundlePayload::class.java)
-                val legacyBookmarksRes = kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
-                    backend.downloadTextDetailed(context, backend.normalizePath("$folder/sync_bookmarks.json"))
-                }
+                val legacyBookmarksRes = downloadTextWithRetry(
+                    backend.normalizePath("$folder/sync_bookmarks.json"),
+                    "legacy sync_bookmarks.json"
+                )
                 when (legacyBookmarksRes) {
                     null -> {
-                        Log.w(TAG, "[${backend.displayName}] Timeout reading legacy sync_bookmarks.json; aborting meta stage")
+                        Log.w(TAG, "[${backend.displayName}] Timeout reading legacy sync_bookmarks.json after retry")
                         legacyDownloadError = true
-                        backendUnreachable.set(true)
+                        if (!backend.hasNetworkConnection(context)) backendUnreachable.set(true)
                     }
                     is CloudTextResult.Found -> {
                         val items = runCatching { legacyBookmarksAdapter.fromJson(legacyBookmarksRes.text)?.bookmarks.orEmpty() }
@@ -1245,7 +1406,7 @@ object CloudProgressSyncHelper {
                     is CloudTextResult.NotFound -> Unit
                     is CloudTextResult.Error -> {
                         legacyDownloadError = true
-                        if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(legacyBookmarksRes.error)) {
+                        if (CloudProfileSyncHelper.isFatalAuthOrHostFailure(legacyBookmarksRes.error) || !backend.hasNetworkConnection(context)) {
                             backendUnreachable.set(true)
                         }
                     }
@@ -1266,31 +1427,57 @@ object CloudProgressSyncHelper {
             val targetKey = resolveSyncKey(targetBookSha1, targetTitle)
             if (targetKey.isNotBlank()) candidateKeys.add(targetKey)
         } else if (!backendUnreachable.get()) {
-            val remoteFiles = try {
-                val fetched = kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
-                    backend.listFilesFast(context, metaFolder)
+            val remoteFiles = run {
+                var resultList: List<ResourceItem>? = null
+                for (attempt in 0..1) {
+                    currentCoroutineContext().ensureActive()
+                    if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+                    if (!backend.hasNetworkConnection(context)) {
+                        listFailed = true
+                        backendUnreachable.set(true)
+                        break
+                    }
+                    try {
+                        val fetched = kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
+                            backend.listFilesFast(context, metaFolder)
+                        }
+                        if (fetched != null) {
+                            resultList = fetched
+                            break
+                        }
+                        if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                            Log.w(TAG, "[${backend.displayName}] Timeout listing Meta/; retrying once")
+                            kotlinx.coroutines.delay(500L)
+                        } else {
+                            Log.w(TAG, "[${backend.displayName}] Timeout listing Meta/ after retry")
+                            listFailed = true
+                            if (!backend.hasNetworkConnection(context)) backendUnreachable.set(true)
+                        }
+                    } catch (e: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        if (SyncCancellationManager.isCancelled()) throw e
+                        listFailed = true
+                        if (!backend.hasNetworkConnection(context)) backendUnreachable.set(true)
+                        break
+                    } catch (e: Exception) {
+                        if (CloudProfileSyncHelper.isFatalAuthOrHostFailure(e)) {
+                            Log.w(TAG, "[${backend.displayName}] Fatal error listing Meta/: ${e.message}")
+                            listFailed = true
+                            backendUnreachable.set(true)
+                            break
+                        }
+                        if (attempt == 0 && CloudProfileSyncHelper.isTransientTransferError(e) && backend.hasNetworkConnection(context)) {
+                            Log.w(TAG, "[${backend.displayName}] Transient error listing Meta/ (${e.message}); retrying once")
+                            kotlinx.coroutines.delay(500L)
+                        } else {
+                            Log.w(TAG, "[${backend.displayName}] Failed listing Meta/: ${e.message}")
+                            listFailed = true
+                            if (!backend.hasNetworkConnection(context)) backendUnreachable.set(true)
+                            break
+                        }
+                    }
                 }
-                if (fetched == null) {
-                    Log.w(TAG, "[${backend.displayName}] Timeout listing Meta/; aborting meta stage")
-                    listFailed = true
-                    backendUnreachable.set(true)
-                    emptyList()
-                } else {
-                    fetched
-                }
-            } catch (e: CancellationException) {
-                currentCoroutineContext().ensureActive()
-                if (SyncCancellationManager.isCancelled()) throw e
-                listFailed = true
-                backendUnreachable.set(true)
-                emptyList()
-            } catch (e: Exception) {
-                Log.w(TAG, "[${backend.displayName}] Failed listing Meta/: ${e.message}")
-                listFailed = true
-                if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(e)) {
-                    backendUnreachable.set(true)
-                }
-                emptyList()
+                resultList ?: emptyList()
             }
             for (item in remoteFiles) {
                 if (item.name.endsWith(".json", ignoreCase = true)) {
@@ -1359,6 +1546,7 @@ object CloudProgressSyncHelper {
         if (keysToProcess.isNotEmpty()) {
             val totalMeta = keysToProcess.size
             val doneCounter = java.util.concurrent.atomic.AtomicInteger(0)
+            val consecutiveMetaDlFailures = java.util.concurrent.atomic.AtomicInteger(0)
             onProgress?.invoke(0, totalMeta, "Заметки и закладки")
             val sem = Semaphore(4)
             coroutineScope {
@@ -1374,23 +1562,19 @@ object CloudProgressSyncHelper {
                                 return@withPermit
                             }
                             val remotePath = backend.normalizePath("$metaFolder/$sk.json")
-                            val outcome = try {
-                                kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
-                                    backend.downloadTextDetailed(context, remotePath)
-                                }
-                            } catch (e: CancellationException) {
-                                currentCoroutineContext().ensureActive()
-                                if (SyncCancellationManager.isCancelled()) throw e
-                                backendUnreachable.set(true)
-                                null
-                            }
+                            val outcome = downloadTextWithRetry(remotePath, "Meta $sk")
                             when (outcome) {
                                 null -> {
-                                    Log.w(TAG, "Timeout downloading Meta $sk on ${backend.displayName}; aborting remaining meta downloads")
+                                    val streak = consecutiveMetaDlFailures.incrementAndGet()
+                                    Log.w(TAG, "Timeout downloading Meta $sk on ${backend.displayName} after retry (streak=$streak)")
                                     downloadErrors[sk] = true
-                                    backendUnreachable.set(true)
+                                    if (!backend.hasNetworkConnection(context) || streak >= 4) {
+                                        Log.w(TAG, "Aborting remaining meta downloads after $streak consecutive failures")
+                                        backendUnreachable.set(true)
+                                    }
                                 }
                                 is CloudTextResult.Found -> {
+                                    consecutiveMetaDlFailures.set(0)
                                     if (outcome.text.isBlank()) {
                                         downloadedBundles[sk] = null
                                     } else {
@@ -1404,11 +1588,18 @@ object CloudProgressSyncHelper {
                                         }
                                     }
                                 }
-                                is CloudTextResult.NotFound -> downloadedBundles[sk] = null
+                                is CloudTextResult.NotFound -> {
+                                    consecutiveMetaDlFailures.set(0)
+                                    downloadedBundles[sk] = null
+                                }
                                 is CloudTextResult.Error -> {
-                                    Log.w(TAG, "Error downloading Meta $sk on ${backend.displayName}: ${outcome.error.message}")
+                                    val streak = consecutiveMetaDlFailures.incrementAndGet()
+                                    Log.w(TAG, "Error downloading Meta $sk on ${backend.displayName} (streak=$streak): ${outcome.error.message}")
                                     downloadErrors[sk] = true
-                                    if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(outcome.error)) {
+                                    if (CloudProfileSyncHelper.isFatalAuthOrHostFailure(outcome.error) ||
+                                        !backend.hasNetworkConnection(context) ||
+                                        streak >= 4
+                                    ) {
                                         backendUnreachable.set(true)
                                     }
                                 }
@@ -1427,6 +1618,8 @@ object CloudProgressSyncHelper {
         var uploadedCount = 0
         var ensuredMetaDir = false
         var uploadFailed = false
+
+        var consecutiveMetaUploadFailures = 0
 
         for (sk in keysToProcess) {
             if (downloadErrors[sk] == true) continue
@@ -1765,19 +1958,33 @@ object CloudProgressSyncHelper {
                     continue
                 }
                 if (!ensuredMetaDir) {
-                    val dirOk = try {
-                        kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
-                            backend.ensureDirectory(context, folder)
-                            backend.ensureDirectory(context, metaFolder)
-                            true
-                        } == true
-                    } catch (e: CancellationException) {
+                    var dirOk = false
+                    for (attempt in 0..1) {
                         currentCoroutineContext().ensureActive()
-                        if (SyncCancellationManager.isCancelled()) throw e
-                        false
-                    } catch (e: Exception) {
-                        Log.w(TAG, "[${backend.displayName}] ensureDirectory($metaFolder) failed: ${e.message}")
-                        false
+                        if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+                        if (!backend.hasNetworkConnection(context)) break
+                        val stepOk = try {
+                            kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
+                                backend.ensureDirectory(context, folder)
+                                backend.ensureDirectory(context, metaFolder)
+                                true
+                            } == true
+                        } catch (e: CancellationException) {
+                            currentCoroutineContext().ensureActive()
+                            if (SyncCancellationManager.isCancelled()) throw e
+                            false
+                        } catch (e: Exception) {
+                            Log.w(TAG, "[${backend.displayName}] ensureDirectory($metaFolder) failed: ${e.message}")
+                            if (CloudProfileSyncHelper.isFatalAuthOrHostFailure(e)) break
+                            false
+                        }
+                        if (stepOk) {
+                            dirOk = true
+                            break
+                        }
+                        if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                            kotlinx.coroutines.delay(500L)
+                        }
                     }
                     if (!dirOk) {
                         backendUnreachable.set(true)
@@ -1804,30 +2011,50 @@ object CloudProgressSyncHelper {
                     notes = mergedNoteMap.values.sortedBy { it.charOffset },
                     bookmarks = mergedBmMap.values.sortedBy { it.charOffset }
                 )
-                val uploaded = try {
-                    kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
-                        backend.uploadJson(
-                            context,
-                            backend.normalizePath("$metaFolder/$sk.json"),
-                            metaAdapter.toJson(bundle)
-                        )
-                    } == true
-                } catch (e: CancellationException) {
+                val metaJson = metaAdapter.toJson(bundle)
+                val remoteMetaPath = backend.normalizePath("$metaFolder/$sk.json")
+                var uploaded = false
+                var fatalUploadErr = false
+                for (attempt in 0..1) {
                     currentCoroutineContext().ensureActive()
-                    if (SyncCancellationManager.isCancelled()) throw e
-                    false
-                } catch (e: Exception) {
-                    Log.w(TAG, "[${backend.displayName}] Upload failed for Meta $sk: ${e.message}")
-                    if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(e)) {
-                        backendUnreachable.set(true)
+                    if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+                    if (!backend.hasNetworkConnection(context)) {
+                        fatalUploadErr = true
+                        break
                     }
-                    false
+                    val stepOk = try {
+                        kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
+                            backend.uploadJson(context, remoteMetaPath, metaJson)
+                        } == true
+                    } catch (e: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        if (SyncCancellationManager.isCancelled()) throw e
+                        false
+                    } catch (e: Exception) {
+                        Log.w(TAG, "[${backend.displayName}] Upload failed for Meta $sk: ${e.message}")
+                        if (CloudProfileSyncHelper.isFatalAuthOrHostFailure(e)) {
+                            fatalUploadErr = true
+                        }
+                        false
+                    }
+                    if (stepOk) {
+                        uploaded = true
+                        break
+                    }
+                    if (fatalUploadErr) break
+                    if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                        kotlinx.coroutines.delay(500L)
+                    }
                 }
                 if (uploaded) {
+                    consecutiveMetaUploadFailures = 0
                     resultingRevisions[sk] = now
                 } else {
                     uploadFailed = true
-                    backendUnreachable.set(true)
+                    consecutiveMetaUploadFailures++
+                    if (fatalUploadErr || !backend.hasNetworkConnection(context) || consecutiveMetaUploadFailures >= 3) {
+                        backendUnreachable.set(true)
+                    }
                 }
             } else if (currentRemoteRev > 0L) {
                 resultingRevisions[sk] = currentRemoteRev

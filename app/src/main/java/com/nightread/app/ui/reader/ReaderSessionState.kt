@@ -51,6 +51,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nightread.app.data.AppDatabase
+import com.nightread.app.data.BookDeduplicator
 import com.nightread.app.data.BookEntity
 import com.nightread.app.data.BookMediaHelper
 import com.nightread.app.data.BookReadingStatus
@@ -98,6 +99,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -847,7 +849,7 @@ internal fun rememberReaderSessionState(
     }
 
     LaunchedEffect(mainText) {
-        ttsManager.prepareBook(mainText)
+        ttsManager.prepareBookAsync(mainText)
     }
     LaunchedEffect(sha1, bookTitle, authorAndChapter) {
         ttsManager.setBookMetadata(sha1 = sha1, title = bookTitle, author = authorAndChapter)
@@ -913,7 +915,19 @@ internal fun rememberReaderSessionState(
                     val currentBook = dao.getBookBySha1(sha1)
                     val seriesName = currentBook?.series?.trim()
                     if (!seriesName.isNullOrEmpty()) {
-                        val seriesBooks = dao.getBooksBySeriesSync(seriesName)
+                        val targetNorm = BookDeduplicator.normalizeSeries(seriesName)
+                        val seriesBooks = if (targetNorm.isNotEmpty()) {
+                            dao.getAllBooksSync()
+                                .filter { BookDeduplicator.normalizeSeries(it.series) == targetNorm }
+                                .sortedWith(
+                                    compareBy(
+                                        { it.seriesIndex ?: Int.MAX_VALUE },
+                                        { it.title.lowercase(Locale.ROOT) }
+                                    )
+                                )
+                        } else {
+                            dao.getBooksBySeriesSync(seriesName)
+                        }
                         val idx = seriesBooks.indexOfFirst { it.sha1 == sha1 }
                         if (idx != -1 && idx + 1 < seriesBooks.size) {
                             state.nextSeriesBook = seriesBooks[idx + 1]

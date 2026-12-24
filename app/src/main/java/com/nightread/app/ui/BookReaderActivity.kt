@@ -100,11 +100,13 @@ class BookReaderActivity : FragmentActivity() {
                                     openedBookText = bookText
                                     checkCloudProgressOnOpen(sha1)
                                 } else {
-                                    val legacyContentFile = File(cacheDir, "$sha1.rich.content")
-                                    if (legacyContentFile.exists()) {
-                                        runCatching { legacyContentFile.delete() }
+                                    for (legacySuffix in com.nightread.app.data.BookHtmlCleaner.LEGACY_CACHE_SUFFIXES) {
+                                        val legacyContentFile = File(cacheDir, "$sha1$legacySuffix")
+                                        if (legacyContentFile.exists()) {
+                                            runCatching { legacyContentFile.delete() }
+                                        }
                                     }
-                                    val contentFile = File(cacheDir, "$sha1.rich.v2.content")
+                                    val contentFile = File(cacheDir, "$sha1${com.nightread.app.data.BookHtmlCleaner.RICH_CACHE_SUFFIX}")
                                     val rawPath = book.filePath
                                     val quickFile = rawPath?.takeIf { it.isNotEmpty() && !it.startsWith("content://") }
                                         ?.let { File(it.removePrefix("file://")) }
@@ -136,16 +138,11 @@ class BookReaderActivity : FragmentActivity() {
                                     var pendingCacheText: String? = null
                                     var pendingNotesToSave: Map<String, String>? = null
                                     if (cachedContent != null) {
-                                        val fromCache = cleanHtmlContent(cachedContent)
-                                        if (fromCache.isNotBlank()) {
-                                            parsedText = fromCache
-                                            val diskNotes = com.nightread.app.data.BookMediaHelper.loadNotes(applicationContext, sha1)
-                                            bookNotesMap = diskNotes
-                                            if (diskNotes.isNotEmpty()) {
-                                                com.nightread.app.data.ReaderDocumentCache.putNotes(sha1, diskNotes)
-                                            }
-                                        } else {
-                                            runCatching { contentFile.delete() }
+                                        parsedText = cachedContent
+                                        val diskNotes = com.nightread.app.data.BookMediaHelper.loadNotes(applicationContext, sha1)
+                                        bookNotesMap = diskNotes
+                                        if (diskNotes.isNotEmpty()) {
+                                            com.nightread.app.data.ReaderDocumentCache.putNotes(sha1, diskNotes)
                                         }
                                     }
 
@@ -227,7 +224,12 @@ class BookReaderActivity : FragmentActivity() {
                                             com.nightread.app.util.AppScopes.io.launch {
                                                 if (cacheToWrite != null) {
                                                     try {
-                                                        contentFile.writeText(cacheToWrite)
+                                                        val tmpFile = File(appCtx.cacheDir, "$sha1${com.nightread.app.data.BookHtmlCleaner.RICH_CACHE_SUFFIX}.tmp")
+                                                        tmpFile.writeText(cacheToWrite)
+                                                        if (!tmpFile.renameTo(contentFile)) {
+                                                            contentFile.writeText(cacheToWrite)
+                                                            tmpFile.delete()
+                                                        }
                                                     } catch (e: Exception) {
                                                         android.util.Log.w("BookReaderActivity", "Failed to write content cache for $sha1", e)
                                                     }
@@ -633,131 +635,8 @@ class BookReaderActivity : FragmentActivity() {
         val notes: Map<String, String> = emptyMap()
     )
 
-    private fun cleanHtmlContent(html: String): String {
-        if (html.isBlank()) return ""
-        val hasHtmlTags = Regex("<(?:p|div|br|h[1-6]|html|body|span|section|blockquote|li|tr)\\b", RegexOption.IGNORE_CASE).containsMatchIn(html)
-        if (!hasHtmlTags) {
-            return html
-                .replace(Regex("\\[\\[NR_IMG:[^\\]]+\\]\\]"), "")
-                .replace("\r\n", "\n")
-                .replace("\r", "\n")
-                .replace("&nbsp;", " ")
-                .replace("&mdash;", "—")
-                .replace("&ndash;", "–")
-                .replace("&laquo;", "«")
-                .replace("&raquo;", "»")
-                .replace("&hellip;", "…")
-                .replace("&quot;", "\"")
-                .replace("&apos;", "'")
-                .replace(Regex("[ \t]+\\n"), "\n")
-                .replace(Regex("\\n[ \t]+"), "\n")
-                .replace(Regex("\\n{3,}"), "\n\n")
-                .trim()
-        }
-        return try {
-            val stashedTags = mutableListOf<String>()
-            fun stashSafeTag(tagHtml: String): String {
-                val idx = stashedTags.size
-                stashedTags.add(tagHtml)
-                return "@@NR_SAFE_${idx}@@"
-            }
-
-            var preprocessed = html.replace(Regex("\\[\\[NR_IMG:[^\\]]+\\]\\]"), "")
-
-            // Preserve safe local book illustrations (<img src="file://..."|data:image/...>)
-            val imgRegex = Regex("<img\\b([^>]*)/?>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-            preprocessed = imgRegex.replace(preprocessed) { m ->
-                val attrs = m.groupValues[1]
-                val src = Regex("""\bsrc\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-                    .find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
-                if (src.startsWith("file://", ignoreCase = true) || src.startsWith("data:image/", ignoreCase = true)) {
-                    val alt = Regex("""\balt\s*=\s*["']([^"']*)["']""", RegexOption.IGNORE_CASE)
-                        .find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
-                    val safeSrc = src.replace("\"", "&quot;")
-                    val safeAlt = alt.replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
-                    "\n\n" + stashSafeTag("<img class=\"book-illustration\" src=\"$safeSrc\" alt=\"$safeAlt\" />") + "\n\n"
-                } else {
-                    ""
-                }
-            }
-
-            // Preserve safe internal footnote anchors (<a href="#..." ...>...</a>)
-            val anchorRegex = Regex("<a\\b([^>]*)>(.*?)</a>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-            preprocessed = anchorRegex.replace(preprocessed) { m ->
-                val attrs = m.groupValues[1]
-                val innerRaw = m.groupValues[2]
-                val href = Regex("""\bhref\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-                    .find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
-                val cls = Regex("""\bclass\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-                    .find(attrs)?.groupValues?.get(1)?.trim().orEmpty()
-                val isSafeInternal = href.startsWith("#") ||
-                    (cls.contains("footnote-ref", ignoreCase = true) && !href.contains("javascript:", ignoreCase = true))
-                if (isSafeInternal && href.isNotEmpty()) {
-                    val targetId = href.substringAfter('#', href).trim()
-                    val safeHref = "#${targetId.replace("\"", "&quot;")}"
-                    val cleanInner = innerRaw
-                        .replace(Regex("<(?!/?(?:sup|sub|b|i|span)\\b)[^>]*>", RegexOption.IGNORE_CASE), "")
-                        .replace(Regex("\\s+"), " ")
-                        .trim()
-                    if (cleanInner.isNotEmpty() && targetId.isNotEmpty()) {
-                        stashSafeTag("<a class=\"footnote-ref\" href=\"$safeHref\">$cleanInner</a>")
-                    } else {
-                        innerRaw
-                    }
-                } else {
-                    innerRaw
-                }
-            }
-
-            var normalizedHtml = preprocessed
-                .replace(Regex("<script[^>]*>.*?</script>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "")
-                .replace(Regex("<style[^>]*>.*?</style>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)), "")
-                .replace(Regex("<h[1-3][^>]*>(.*?)</h[1-3]>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))) { m ->
-                    val heading = m.groupValues[1].replace(Regex("<[^>]*>"), "").trim()
-                    if (heading.isNotEmpty()) "\n[CHAPTER]$heading[/CHAPTER]\n\n" else ""
-                }
-                .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
-                .replace(Regex("</(?:p|div|li|blockquote|section|tr|h[4-6])>", RegexOption.IGNORE_CASE), "\n\n")
-                .replace(Regex("<(?:strong|b)\\b[^>]*>", RegexOption.IGNORE_CASE), "<b>")
-                .replace(Regex("</(?:strong|b)>", RegexOption.IGNORE_CASE), "</b>")
-                .replace(Regex("<(?:em|i)\\b[^>]*>", RegexOption.IGNORE_CASE), "<i>")
-                .replace(Regex("</(?:em|i)>", RegexOption.IGNORE_CASE), "</i>")
-                .replace(Regex("<u\\b[^>]*>", RegexOption.IGNORE_CASE), "<u>")
-                .replace(Regex("</u>", RegexOption.IGNORE_CASE), "</u>")
-                .replace(Regex("<(?:s|del|strike)\\b[^>]*>", RegexOption.IGNORE_CASE), "<s>")
-                .replace(Regex("</(?:s|del|strike)>", RegexOption.IGNORE_CASE), "</s>")
-                .replace(Regex("<(sup|sub|code)\\b[^>]*>", RegexOption.IGNORE_CASE), "<$1>")
-                .replace(Regex("<(?!/?(?:b|i|u|s|sup|sub|code)\\b)[^>]*>", RegexOption.IGNORE_CASE), "")
-
-            if (stashedTags.isNotEmpty()) {
-                normalizedHtml = Regex("@@NR_SAFE_(\\d+)@@").replace(normalizedHtml) { m ->
-                    val idx = m.groupValues[1].toIntOrNull() ?: -1
-                    if (idx in stashedTags.indices) stashedTags[idx] else ""
-                }
-            }
-
-            normalizedHtml
-                .replace("&nbsp;", " ")
-                .replace("&mdash;", "—")
-                .replace("&ndash;", "–")
-                .replace("&laquo;", "«")
-                .replace("&raquo;", "»")
-                .replace("&hellip;", "…")
-                .replace("&quot;", "\"")
-                .replace("&apos;", "'")
-                .replace(Regex("[ \t]+\\n"), "\n")
-                .replace(Regex("\\n[ \t]+"), "\n")
-                .replace(Regex("\\n{3,}"), "\n\n")
-                .trim()
-        } catch (e: Exception) {
-            html.replace(Regex("<(?!/?(?:b|i|u|s|sup|sub|code)\\b)[^>]*>", RegexOption.IGNORE_CASE), "")
-                .replace("&nbsp;", " ")
-                .replace("&quot;", "\"")
-                .replace("&apos;", "'")
-                .replace(Regex("\\n{3,}"), "\n\n")
-                .trim()
-        }
-    }
+    private fun cleanHtmlContent(html: String): String =
+        com.nightread.app.data.BookHtmlCleaner.cleanHtmlContent(html)
 
     private fun readZipFile(file: File, mediaDir: File): ZipReadResult {
         if (com.nightread.app.service.Fb3Parser.isFb3(file)) {

@@ -12,7 +12,12 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.nightread.app.R
 import com.nightread.app.data.AppDatabase
+import com.nightread.app.data.BookDeduplicator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 class SeriesBooksActivity : BaseActivity() {
 
@@ -75,19 +80,38 @@ class SeriesBooksActivity : BaseActivity() {
     }
 
     private fun loadBooks(series: String) {
+        val targetNorm = BookDeduplicator.normalizeSeries(series)
         lifecycleScope.launch {
             val db = AppDatabase.getDatabase(this@SeriesBooksActivity)
-            db.bookDao().getBooksBySeries(series).collect { books ->
-                adapter.updateData(books)
-                val readCount = books.count { com.nightread.app.data.BookReadingStatus.isFinished(it) }
-                val newTitle = if (books.isNotEmpty()) {
-                    "$series • $readCount/${books.size} прочит."
-                } else {
-                    series
+            db.bookDao().getAllBooks()
+                .map { allBooks ->
+                    allBooks
+                        .filter { book ->
+                            if (targetNorm.isNotEmpty()) {
+                                BookDeduplicator.normalizeSeries(book.series) == targetNorm
+                            } else {
+                                book.series?.trim()?.equals(series.trim(), ignoreCase = true) == true
+                            }
+                        }
+                        .sortedWith(
+                            compareBy(
+                                { it.seriesIndex ?: Int.MAX_VALUE },
+                                { it.title.lowercase(Locale.ROOT) }
+                            )
+                        )
                 }
-                selectionHelper.updateNormalTitle(newTitle)
-                selectionHelper.refreshHeaderUi()
-            }
+                .flowOn(Dispatchers.Default)
+                .collect { books ->
+                    adapter.updateData(books)
+                    val readCount = books.count { com.nightread.app.data.BookReadingStatus.isFinished(it) }
+                    val newTitle = if (books.isNotEmpty()) {
+                        "$series • $readCount/${books.size} прочит."
+                    } else {
+                        series
+                    }
+                    selectionHelper.updateNormalTitle(newTitle)
+                    selectionHelper.refreshHeaderUi()
+                }
         }
     }
 }

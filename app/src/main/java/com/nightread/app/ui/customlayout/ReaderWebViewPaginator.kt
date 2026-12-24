@@ -26,7 +26,8 @@ object ReaderWebViewPaginator {
         textAlignment: String = "justify",
         paragraphIndentDp: Int = 12,
         letterSpacingEm: Float = 0.0f,
-        wordSpacingEm: Float = 0.0f
+        wordSpacingEm: Float = 0.0f,
+        bookId: String? = null
     ): String {
         Log.d(
             TAG,
@@ -48,7 +49,15 @@ object ReaderWebViewPaginator {
         val safeLetterSpacing = letterSpacingEm.coerceIn(-0.05f, 0.25f)
         val safeWordSpacing = wordSpacingEm.coerceIn(-0.10f, 0.60f)
 
-        val processedHtml = processBookMarkupToHtml(rawText)
+        val cacheKey = bookId?.takeIf { it.isNotBlank() && it != "default" }
+        val processedHtml = if (cacheKey != null) {
+            com.nightread.app.data.ReaderDocumentCache.getBodyHtml(cacheKey, rawText)
+                ?: processBookMarkupToHtml(rawText).also { built ->
+                    com.nightread.app.data.ReaderDocumentCache.putBodyHtml(cacheKey, rawText, built)
+                }
+        } else {
+            processBookMarkupToHtml(rawText)
+        }
         val resolvedFontStack = resolveCssFontStack(fontFamily)
         val weightCss = computeFontWeightCss(fontFamily, fontWeight)
         val isDarkBg = isHexColorDark(bgColorHex)
@@ -2312,11 +2321,41 @@ object ReaderWebViewPaginator {
         "\\[/?(?:CHAPTER|ANNOTATION|PROLOGUE|CITE|SUP|NOTE)]|</?CHAPTER>",
         RegexOption.IGNORE_CASE
     )
+    private val HTML_TAG_STRIP_REGEX = Regex("<[^>]*>")
+    private val MULTI_SPACE_REGEX = Regex("\\s+")
+    private val ANNOTATION_OPEN_REGEX = Regex("\\[ANNOTATION]", RegexOption.IGNORE_CASE)
+    private val ANNOTATION_CLOSE_REGEX = Regex("\\[/ANNOTATION]", RegexOption.IGNORE_CASE)
+    private val PROLOGUE_OPEN_REGEX = Regex("\\[PROLOGUE]", RegexOption.IGNORE_CASE)
+    private val PROLOGUE_CLOSE_REGEX = Regex("\\[/PROLOGUE]", RegexOption.IGNORE_CASE)
+    private val CITE_OPEN_REGEX = Regex("\\[CITE]", RegexOption.IGNORE_CASE)
+    private val CITE_CLOSE_REGEX = Regex("\\[/CITE]", RegexOption.IGNORE_CASE)
+    private val SUP_OPEN_REGEX = Regex("\\[SUP]", RegexOption.IGNORE_CASE)
+    private val SUP_CLOSE_REGEX = Regex("\\[/SUP]", RegexOption.IGNORE_CASE)
+    private val STARTS_WITH_BLOCK_TAG_REGEX = Regex(
+        "^<(?:p|div|blockquote|h[1-6]|ul|ol|table|hr|img|figure)\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private val CHAPTER_EXACT_REGEX = Regex(
+        "^(?:глава|chapter|часть|part|эпилог|epilogue|пролог|prologue|аннотация|annotation)[:.]?$",
+        RegexOption.IGNORE_CASE
+    )
+    private val CHAPTER_NUMBERED_REGEX = Regex(
+        "^(?:глава|chapter|часть|part|книга|book|раздел)\\s*(?:[0-9]+|[ivxldcm]+)\\b.*",
+        RegexOption.IGNORE_CASE
+    )
+    private val CHAPTER_WORD_NUM_REGEX = Regex(
+        "^(?:глава|chapter|часть|part|книга|book|раздел)\\s+(?:первая|вторая|третья|четвертая|пятая|шестая|седьмая|восьмая|девятая|десятая|первый|второй|третий|четвертый|пятый|1-я|2-я|3-я|one|two|three|four|five|first|second|third)\\b.*",
+        RegexOption.IGNORE_CASE
+    )
+    private val CHAPTER_PUNCT_REGEX = Regex(
+        """^(?:глава|chapter|часть|part|книга|book|раздел)\s*[:.\-—].*""",
+        RegexOption.IGNORE_CASE
+    )
 
     private fun processBookMarkupToHtml(raw: String): String {
-        val sb = StringBuilder()
-        var currentOffset = 0
-        val lines = raw.split('\n')
+        val sb = StringBuilder((raw.length * 5 / 4).coerceAtLeast(1024))
+        val rawLen = raw.length
+        var pos = 0
 
         var inAnnotation = false
         var inPrologue = false
@@ -2325,34 +2364,45 @@ object ReaderWebViewPaginator {
         val chapterBuffer = StringBuilder()
 
         fun flushChapterBuffer() {
-            val cleanTitle = chapterBuffer.toString()
-                .replace(ANY_MARKUP_TAG_REGEX, "")
-                .replace(Regex("<[^>]*>"), "")
-                .replace(Regex("\\s+"), " ")
-                .trim()
+            var cleanTitle = chapterBuffer.toString().replace(ANY_MARKUP_TAG_REGEX, "")
+            if (cleanTitle.contains('<')) {
+                cleanTitle = cleanTitle.replace(HTML_TAG_STRIP_REGEX, "")
+            }
+            cleanTitle = cleanTitle.replace(MULTI_SPACE_REGEX, " ").trim()
             chapterBuffer.clear()
             if (cleanTitle.isNotEmpty()) {
                 sb.append("<h1 class=\"chapter-title\" data-offset=\"$chapterStartOffset\">${escapeHtmlPreservingTags(cleanTitle)}</h1>\n")
             }
         }
 
-        for (line in lines) {
-            val lineStartOffset = currentOffset
-            currentOffset += line.length + 1
+        while (pos <= rawLen) {
+            val lineStartOffset = pos
+            val nextNl = raw.indexOf('\n', pos)
+            val lineEnd = if (nextNl == -1) rawLen else nextNl
+            pos = if (nextNl == -1) rawLen + 1 else nextNl + 1
 
-            if (line.isBlank()) {
+            var firstNonWs = lineStartOffset
+            while (firstNonWs < lineEnd && raw[firstNonWs].isWhitespace()) {
+                firstNonWs++
+            }
+            if (firstNonWs >= lineEnd) {
                 continue
             }
-
-            var processedLine = line.trim()
-
-            if (processedLine.contains("\u000C")) {
-                processedLine = processedLine.replace("\u000C", "")
-                if (processedLine.isBlank()) continue
+            var lastNonWs = lineEnd - 1
+            while (lastNonWs > firstNonWs && raw[lastNonWs].isWhitespace()) {
+                lastNonWs--
             }
 
-            val hasChapterOpen = CHAPTER_OPEN_REGEX.containsMatchIn(processedLine)
-            val hasChapterClose = CHAPTER_CLOSE_REGEX.containsMatchIn(processedLine)
+            var processedLine = raw.substring(firstNonWs, lastNonWs + 1)
+
+            if (processedLine.contains('\u000C')) {
+                processedLine = processedLine.replace("\u000C", "").trim()
+                if (processedLine.isEmpty()) continue
+            }
+
+            val mayHaveAngleOrBracket = processedLine.contains('[') || processedLine.contains('<')
+            val hasChapterOpen = mayHaveAngleOrBracket && CHAPTER_OPEN_REGEX.containsMatchIn(processedLine)
+            val hasChapterClose = mayHaveAngleOrBracket && CHAPTER_CLOSE_REGEX.containsMatchIn(processedLine)
 
             if (inChapter) {
                 val stripped = processedLine
@@ -2397,12 +2447,12 @@ object ReaderWebViewPaginator {
                 if (processedLine.isEmpty()) continue
             }
 
-            if (processedLine.contains("[ANNOTATION]", ignoreCase = true)) {
+            if (mayHaveAngleOrBracket && processedLine.contains("[ANNOTATION]", ignoreCase = true)) {
                 inAnnotation = true
-                processedLine = processedLine.replace(Regex("\\[ANNOTATION]", RegexOption.IGNORE_CASE), "")
+                processedLine = processedLine.replace(ANNOTATION_OPEN_REGEX, "")
                 sb.append("<h1 class=\"annotation-title\" data-offset=\"$lineStartOffset\">Аннотация</h1>\n")
                 if (processedLine.contains("[/ANNOTATION]", ignoreCase = true)) {
-                    processedLine = processedLine.replace(Regex("\\[/ANNOTATION]", RegexOption.IGNORE_CASE), "")
+                    processedLine = processedLine.replace(ANNOTATION_CLOSE_REGEX, "")
                     inAnnotation = false
                 }
                 val cleanAnn = processedLine.replace(ANY_MARKUP_TAG_REGEX, "").trim()
@@ -2410,7 +2460,7 @@ object ReaderWebViewPaginator {
                     sb.append("<p data-offset=\"$lineStartOffset\">${escapeHtmlPreservingTags(cleanAnn)}</p>\n")
                 }
                 continue
-            } else if (processedLine.contains("[/ANNOTATION]", ignoreCase = true)) {
+            } else if (mayHaveAngleOrBracket && processedLine.contains("[/ANNOTATION]", ignoreCase = true)) {
                 inAnnotation = false
                 val cleanAnn = processedLine.replace(ANY_MARKUP_TAG_REGEX, "").trim()
                 if (cleanAnn.isNotEmpty()) {
@@ -2418,19 +2468,19 @@ object ReaderWebViewPaginator {
                 }
                 continue
             } else if (inAnnotation) {
-                val cleanAnn = processedLine.replace(ANY_MARKUP_TAG_REGEX, "").trim()
+                val cleanAnn = if (mayHaveAngleOrBracket) processedLine.replace(ANY_MARKUP_TAG_REGEX, "").trim() else processedLine
                 if (cleanAnn.isNotEmpty()) {
                     sb.append("<p data-offset=\"$lineStartOffset\">${escapeHtmlPreservingTags(cleanAnn)}</p>\n")
                 }
                 continue
             }
 
-            if (processedLine.contains("[PROLOGUE]", ignoreCase = true)) {
+            if (mayHaveAngleOrBracket && processedLine.contains("[PROLOGUE]", ignoreCase = true)) {
                 inPrologue = true
-                processedLine = processedLine.replace(Regex("\\[PROLOGUE]", RegexOption.IGNORE_CASE), "")
+                processedLine = processedLine.replace(PROLOGUE_OPEN_REGEX, "")
                 sb.append("<h1 class=\"prologue-title\" data-offset=\"$lineStartOffset\">Пролог</h1>\n")
                 if (processedLine.contains("[/PROLOGUE]", ignoreCase = true)) {
-                    processedLine = processedLine.replace(Regex("\\[/PROLOGUE]", RegexOption.IGNORE_CASE), "")
+                    processedLine = processedLine.replace(PROLOGUE_CLOSE_REGEX, "")
                     inPrologue = false
                 }
                 val cleanProl = processedLine.replace(ANY_MARKUP_TAG_REGEX, "").trim()
@@ -2438,7 +2488,7 @@ object ReaderWebViewPaginator {
                     sb.append("<p data-offset=\"$lineStartOffset\">${escapeHtmlPreservingTags(cleanProl)}</p>\n")
                 }
                 continue
-            } else if (processedLine.contains("[/PROLOGUE]", ignoreCase = true)) {
+            } else if (mayHaveAngleOrBracket && processedLine.contains("[/PROLOGUE]", ignoreCase = true)) {
                 inPrologue = false
                 val cleanProl = processedLine.replace(ANY_MARKUP_TAG_REGEX, "").trim()
                 if (cleanProl.isNotEmpty()) {
@@ -2446,21 +2496,23 @@ object ReaderWebViewPaginator {
                 }
                 continue
             } else if (inPrologue) {
-                val cleanProl = processedLine.replace(ANY_MARKUP_TAG_REGEX, "").trim()
+                val cleanProl = if (mayHaveAngleOrBracket) processedLine.replace(ANY_MARKUP_TAG_REGEX, "").trim() else processedLine
                 if (cleanProl.isNotEmpty()) {
                     sb.append("<p data-offset=\"$lineStartOffset\">${escapeHtmlPreservingTags(cleanProl)}</p>\n")
                 }
                 continue
             }
 
-            val isHtmlHeading = processedLine.startsWith("<title", ignoreCase = true) ||
-                processedLine.startsWith("<h1", ignoreCase = true) ||
-                processedLine.startsWith("<h2", ignoreCase = true)
+            val isHtmlHeading = processedLine.startsWith('<') && (
+                processedLine.startsWith("<title", ignoreCase = true) ||
+                    processedLine.startsWith("<h1", ignoreCase = true) ||
+                    processedLine.startsWith("<h2", ignoreCase = true)
+                )
 
             if (isHtmlHeading) {
                 val cleanChapterContent = processedLine
                     .replace(ANY_MARKUP_TAG_REGEX, "")
-                    .replace(Regex("<[^>]*>"), "")
+                    .replace(HTML_TAG_STRIP_REGEX, "")
                     .trim()
                 if (cleanChapterContent.isNotEmpty()) {
                     sb.append("<h1 class=\"chapter-title\" data-offset=\"$lineStartOffset\">${escapeHtmlPreservingTags(cleanChapterContent)}</h1>\n")
@@ -2468,44 +2520,49 @@ object ReaderWebViewPaginator {
                 continue
             }
 
-            val lower = processedLine.lowercase()
-            if (lower == "аннотация" || lower == "аннотация:" || lower == "annotation") {
-                sb.append("<h1 class=\"annotation-title\" data-offset=\"$lineStartOffset\">${escapeHtmlPreservingTags(processedLine)}</h1>\n")
-                inAnnotation = true
-                continue
-            }
+            if (processedLine.length <= 20) {
+                val lower = processedLine.lowercase()
+                if (lower == "аннотация" || lower == "аннотация:" || lower == "annotation") {
+                    sb.append("<h1 class=\"annotation-title\" data-offset=\"$lineStartOffset\">${escapeHtmlPreservingTags(processedLine)}</h1>\n")
+                    inAnnotation = true
+                    continue
+                }
 
-            if (lower == "пролог" || lower == "пролог." || lower == "prologue") {
-                sb.append("<h1 class=\"prologue-title\" data-offset=\"$lineStartOffset\">${escapeHtmlPreservingTags(processedLine)}</h1>\n")
-                inPrologue = true
-                continue
+                if (lower == "пролог" || lower == "пролог." || lower == "prologue") {
+                    sb.append("<h1 class=\"prologue-title\" data-offset=\"$lineStartOffset\">${escapeHtmlPreservingTags(processedLine)}</h1>\n")
+                    inPrologue = true
+                    continue
+                }
             }
 
             if (isChapterHeaderLine(processedLine)) {
-                val cleanTitle = processedLine
-                    .replace(ANY_MARKUP_TAG_REGEX, "")
-                    .replace(Regex("<[^>]*>"), "")
-                    .trim()
+                var cleanTitle = if (mayHaveAngleOrBracket) processedLine.replace(ANY_MARKUP_TAG_REGEX, "") else processedLine
+                if (cleanTitle.contains('<')) {
+                    cleanTitle = cleanTitle.replace(HTML_TAG_STRIP_REGEX, "")
+                }
+                cleanTitle = cleanTitle.trim()
                 if (cleanTitle.isNotEmpty()) {
                     sb.append("<h1 class=\"chapter-title\" data-offset=\"$lineStartOffset\">${escapeHtmlPreservingTags(cleanTitle)}</h1>\n")
                 }
                 continue
             }
 
-            if (processedLine.contains("[CITE]", ignoreCase = true)) {
+            if (mayHaveAngleOrBracket && processedLine.contains("[CITE]", ignoreCase = true)) {
                 processedLine = processedLine
-                    .replace(Regex("\\[CITE]", RegexOption.IGNORE_CASE), "<blockquote data-offset=\"$lineStartOffset\">")
-                    .replace(Regex("\\[/CITE]", RegexOption.IGNORE_CASE), "</blockquote>")
+                    .replace(CITE_OPEN_REGEX, "<blockquote data-offset=\"$lineStartOffset\">")
+                    .replace(CITE_CLOSE_REGEX, "</blockquote>")
                     .replace(ANY_MARKUP_TAG_REGEX, "")
-            } else if (processedLine.contains("[SUP]", ignoreCase = true)) {
+            } else if (mayHaveAngleOrBracket && processedLine.contains("[SUP]", ignoreCase = true)) {
                 processedLine = processedLine
-                    .replace(Regex("\\[SUP]", RegexOption.IGNORE_CASE), "<sup>")
-                    .replace(Regex("\\[/SUP]", RegexOption.IGNORE_CASE), "</sup>")
+                    .replace(SUP_OPEN_REGEX, "<sup>")
+                    .replace(SUP_CLOSE_REGEX, "</sup>")
                     .replace(ANY_MARKUP_TAG_REGEX, "")
             } else {
-                processedLine = processedLine.replace(ANY_MARKUP_TAG_REGEX, "").trim()
-                if (processedLine.isEmpty()) continue
-                val startsWithBlockTag = Regex("^<(?:p|div|blockquote|h[1-6]|ul|ol|table|hr|img|figure)\\b", RegexOption.IGNORE_CASE).containsMatchIn(processedLine)
+                if (mayHaveAngleOrBracket) {
+                    processedLine = processedLine.replace(ANY_MARKUP_TAG_REGEX, "").trim()
+                    if (processedLine.isEmpty()) continue
+                }
+                val startsWithBlockTag = processedLine.startsWith('<') && STARTS_WITH_BLOCK_TAG_REGEX.containsMatchIn(processedLine)
                 if (!startsWithBlockTag) {
                     val escaped = escapeHtmlPreservingTags(processedLine)
                     processedLine = "<p data-offset=\"$lineStartOffset\">$escaped</p>"
@@ -2539,25 +2596,27 @@ object ReaderWebViewPaginator {
     }
 
     private fun isChapterHeaderLine(line: String): Boolean {
-        val trimmed = line.replace(Regex("<[^>]*>"), "")
-            .replace("[CHAPTER]", "")
-            .replace("[/CHAPTER]", "")
-            .trim()
+        if (line.length > 160 && !line.contains('<')) return false
+        var trimmed = if (line.contains('<')) line.replace(HTML_TAG_STRIP_REGEX, "") else line
+        if (trimmed.contains('[')) {
+            trimmed = trimmed.replace("[CHAPTER]", "").replace("[/CHAPTER]", "")
+        }
+        trimmed = trimmed.trim()
         if (trimmed.isEmpty() || trimmed.length > 80) return false
 
-        if (Regex("^(?i)(?:глава|chapter|часть|part|эпилог|epilogue|пролог|prologue|аннотация|annotation)[:.]?$").matches(trimmed)) {
+        if (CHAPTER_EXACT_REGEX.matches(trimmed)) {
             return true
         }
 
-        if (Regex("^(?i)(?:глава|chapter|часть|part|книга|book|раздел)\\s*(?:[0-9]+|[ivxldcm]+)\\b.*").matches(trimmed)) {
+        if (CHAPTER_NUMBERED_REGEX.matches(trimmed)) {
             return true
         }
 
-        if (Regex("^(?i)(?:глава|chapter|часть|part|книга|book|раздел)\\s+(?:первая|вторая|третья|четвертая|пятая|шестая|седьмая|восьмая|девятая|десятая|первый|второй|третий|четвертый|пятый|1-я|2-я|3-я|one|two|three|four|five|first|second|third)\\b.*").matches(trimmed)) {
+        if (CHAPTER_WORD_NUM_REGEX.matches(trimmed)) {
             return true
         }
 
-        if (Regex("""^(?i)(?:глава|chapter|часть|part|книга|book|раздел)\s*[:.\-—].*""").matches(trimmed)) {
+        if (CHAPTER_PUNCT_REGEX.matches(trimmed)) {
             return true
         }
 

@@ -149,8 +149,24 @@ class LibraryFragment : Fragment() {
                     }
                 }
 
-                val displayItems = remember(sortedBooks, groupBySeries) {
-                    LibrarySeriesGrouping.buildDisplayItems(sortedBooks, groupBySeries)
+                var displayItems by remember {
+                    mutableStateOf(
+                        if (!groupBySeries || sortedBooks.isEmpty()) {
+                            LibrarySeriesGrouping.buildDisplayItems(sortedBooks, groupBySeries = false)
+                        } else {
+                            emptyList()
+                        }
+                    )
+                }
+                LaunchedEffect(sortedBooks, groupBySeries) {
+                    if (!groupBySeries || sortedBooks.isEmpty()) {
+                        displayItems = LibrarySeriesGrouping.buildDisplayItems(sortedBooks, groupBySeries = false)
+                    } else {
+                        val computed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            LibrarySeriesGrouping.buildDisplayItems(sortedBooks, groupBySeries = true)
+                        }
+                        displayItems = computed
+                    }
                 }
 
                 val scanState by viewModel.scanState.collectAsState()

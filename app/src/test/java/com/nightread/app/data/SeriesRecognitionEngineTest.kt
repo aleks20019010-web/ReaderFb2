@@ -55,4 +55,34 @@ class SeriesRecognitionEngineTest {
         assertEquals("Моя серия", result.series)
         assertEquals(9, result.seriesIndex)
     }
+
+    @Test
+    fun extractSeries_parsesSubtitlesRomanNumeralsAndTrailingTags() {
+        val sub = SeriesRecognitionEngine.extractSeries("Хроники Дюны — Книга 1: Дюна")
+        assertNotNull(sub)
+        assertEquals("Хроники Дюны", sub?.seriesName)
+        assertEquals(1f, sub?.seriesIndex)
+
+        val romanSub = SeriesRecognitionEngine.extractSeries("Ведьмак. Том IV — Крещение огнём")
+        assertNotNull(romanSub)
+        assertEquals("Ведьмак", romanSub?.seriesName)
+        assertEquals(4f, romanSub?.seriesIndex)
+
+        val hashSub = SeriesRecognitionEngine.extractSeries("Ведьмак #3: Кровь эльфов")
+        assertNotNull(hashSub)
+        assertEquals("Ведьмак", hashSub?.seriesName)
+        assertEquals(3f, hashSub?.seriesIndex)
+
+        val bracketRoman = SeriesRecognitionEngine.extractSeries("Основание [III]")
+        assertNotNull(bracketRoman)
+        assertEquals("Основание", bracketRoman?.seriesName)
+        assertEquals(3f, bracketRoman?.seriesIndex)
+
+        val tagged = SeriesRecognitionEngine.extractSeries("Ведьмак Книга 3 [fb2]")
+        assertNotNull(tagged)
+        assertEquals("Ведьмак", tagged?.seriesName)
+        assertEquals(3f, tagged?.seriesIndex)
+
+        assertNull(SeriesRecognitionEngine.extractSeries("Книга - 3"))
+    }
 }

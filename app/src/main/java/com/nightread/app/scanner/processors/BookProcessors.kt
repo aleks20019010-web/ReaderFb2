@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import com.nightread.app.data.BookEntity
 import com.nightread.app.data.EpubIdentifierHelper
+import com.nightread.app.data.SeriesRecognitionEngine
 import com.nightread.app.data.getRandomGradientEndColor
 import com.nightread.app.data.getRandomGradientStartColor
 import com.nightread.app.service.Fb2Parser
@@ -56,21 +57,24 @@ class Fb2Processor : BookProcessor {
                 }
             }
             
-            BookEntity(
-                sha1 = sha1,
-                title = metadata.title.ifBlank { book.name.substringBeforeLast('.') },
-                author = metadata.author,
-                annotation = metadata.annotation,
-                category = "Local",
-                filePath = resolveBookPath(book, context),
-                fileSize = book.size,
-                coverPath = coverPath,
-                series = metadata.series,
-                seriesIndex = metadata.seriesIndex,
-                language = metadata.language,
-                isNew = true,
-                coverGradientStart = getRandomGradientStartColor(),
-                coverGradientEnd = getRandomGradientEndColor()
+            SeriesRecognitionEngine.applyAutoSeries(
+                BookEntity(
+                    sha1 = sha1,
+                    title = metadata.title.ifBlank { book.name.substringBeforeLast('.') },
+                    author = metadata.author,
+                    annotation = metadata.annotation,
+                    category = "Local",
+                    filePath = resolveBookPath(book, context),
+                    fileSize = book.size,
+                    coverPath = coverPath,
+                    series = metadata.series,
+                    seriesIndex = metadata.seriesIndex,
+                    language = metadata.language,
+                    isNew = true,
+                    coverGradientStart = getRandomGradientStartColor(),
+                    coverGradientEnd = getRandomGradientEndColor()
+                ),
+                fallbackFileName = book.name
             )
         } catch (e: Throwable) {
             Log.e("Fb2Processor", "Error: ${book.name}", e)
@@ -102,21 +106,24 @@ class Fb3Processor : BookProcessor {
                 }
             } else null
             
-            BookEntity(
-                sha1 = sha1,
-                title = result.title,
-                author = result.author,
-                annotation = result.annotation,
-                category = "Local",
-                filePath = resolveBookPath(book, context),
-                fileSize = book.size,
-                coverPath = coverPath,
-                series = result.series,
-                seriesIndex = result.seriesIndex,
-                language = result.language,
-                isNew = true,
-                coverGradientStart = getRandomGradientStartColor(),
-                coverGradientEnd = getRandomGradientEndColor()
+            SeriesRecognitionEngine.applyAutoSeries(
+                BookEntity(
+                    sha1 = sha1,
+                    title = result.title,
+                    author = result.author,
+                    annotation = result.annotation,
+                    category = "Local",
+                    filePath = resolveBookPath(book, context),
+                    fileSize = book.size,
+                    coverPath = coverPath,
+                    series = result.series,
+                    seriesIndex = result.seriesIndex,
+                    language = result.language,
+                    isNew = true,
+                    coverGradientStart = getRandomGradientStartColor(),
+                    coverGradientEnd = getRandomGradientEndColor()
+                ),
+                fallbackFileName = book.name
             )
         } catch (e: Throwable) {
             Log.e("Fb3Processor", "Error: ${book.name}", e)
@@ -160,19 +167,22 @@ class EpubProcessor : BookProcessor {
                 }
             }
             
-            BookEntity(
-                sha1 = sha1,
-                title = meta.title,
-                author = meta.author,
-                annotation = meta.description,
-                category = "Local",
-                filePath = resolveBookPath(book, context),
-                fileSize = book.size,
-                coverPath = savedCover,
-                language = "unknown",
-                isNew = true,
-                coverGradientStart = getRandomGradientStartColor(),
-                coverGradientEnd = getRandomGradientEndColor()
+            SeriesRecognitionEngine.applyAutoSeries(
+                BookEntity(
+                    sha1 = sha1,
+                    title = meta.title,
+                    author = meta.author,
+                    annotation = meta.description,
+                    category = "Local",
+                    filePath = resolveBookPath(book, context),
+                    fileSize = book.size,
+                    coverPath = savedCover,
+                    language = "unknown",
+                    isNew = true,
+                    coverGradientStart = getRandomGradientStartColor(),
+                    coverGradientEnd = getRandomGradientEndColor()
+                ),
+                fallbackFileName = book.name
             )
         } catch (e: Throwable) {
             Log.e("EpubProcessor", "Error: ${book.name}", e)
@@ -221,18 +231,21 @@ class MobiProcessor : BookProcessor {
                 null
             }
             
-            BookEntity(
-                sha1 = sha1,
-                title = meta.title,
-                author = meta.author,
-                annotation = meta.annotation,
-                category = "Local",
-                filePath = resolveBookPath(book, context),
-                fileSize = book.size,
-                coverPath = coverPath,
-                isNew = true,
-                coverGradientStart = getRandomGradientStartColor(),
-                coverGradientEnd = getRandomGradientEndColor()
+            SeriesRecognitionEngine.applyAutoSeries(
+                BookEntity(
+                    sha1 = sha1,
+                    title = meta.title,
+                    author = meta.author,
+                    annotation = meta.annotation,
+                    category = "Local",
+                    filePath = resolveBookPath(book, context),
+                    fileSize = book.size,
+                    coverPath = coverPath,
+                    isNew = true,
+                    coverGradientStart = getRandomGradientStartColor(),
+                    coverGradientEnd = getRandomGradientEndColor()
+                ),
+                fallbackFileName = book.name
             )
         } catch (e: Throwable) {
             Log.e("MobiProcessor", "Error: ${book.name}", e)
@@ -605,10 +618,13 @@ class ZipProcessor : BookProcessor {
             val entity = processor?.process(innerBookSource, context)
 
             if (entity != null) {
-                entity.copy(
-                    sha1 = sha1,
-                    filePath = resolveBookPath(book, context),
-                    fileSize = book.size
+                SeriesRecognitionEngine.applyAutoSeries(
+                    entity.copy(
+                        sha1 = sha1,
+                        filePath = resolveBookPath(book, context),
+                        fileSize = book.size
+                    ),
+                    fallbackFileName = book.name
                 )
             } else {
                 null

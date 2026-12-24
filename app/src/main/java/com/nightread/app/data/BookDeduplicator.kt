@@ -30,10 +30,11 @@ object BookDeduplicator {
         RegexOption.IGNORE_CASE
     )
     private val COPY_SUFFIX_REGEX = Regex(
-        "(?:\\s*(?:\\(\\d+\\)|\\[\\d+\\]|\\(копия\\)|\\(copy\\)|[_\\-\\s]+(?:copy|копия)))+$",
+        "(?:\\s*(?:\\(\\d+\\)|\\[\\d+\\]|\\((?:копия|copy|fb2|epub|fb3|mobi|azw3|ocr|fixed|new|испр\\.?|ред\\.?|v\\d+)\\)|\\[(?:копия|copy|fb2|epub|fb3|mobi|azw3|ocr|fixed|new|испр\\.?|ред\\.?|v\\d+)\\]|[_\\-\\s]+(?:copy|копия)))+$",
         RegexOption.IGNORE_CASE
     )
     private val NON_ALNUM_REGEX = Regex("[^\\p{L}\\p{Nd}]+")
+    private val DIGITS_REGEX = Regex("\\d+")
     private val GENERIC_VOLUME_TITLE_REGEX = Regex(
         "^(?:том|книга|часть|глава|выпуск|серия|сборник|эпизод|файл|book|vol|volume|part|chapter|tome|episode)\\s*\\d+$"
     )
@@ -192,7 +193,7 @@ object BookDeduplicator {
 
     private fun extractNumbersSignature(text: String): List<String> {
         if (text.isEmpty()) return emptyList()
-        return Regex("\\d+").findAll(text).map { it.value.trimStart('0').ifEmpty { "0" } }.toList()
+        return DIGITS_REGEX.findAll(text).map { it.value.trimStart('0').ifEmpty { "0" } }.toList()
     }
 
     /**

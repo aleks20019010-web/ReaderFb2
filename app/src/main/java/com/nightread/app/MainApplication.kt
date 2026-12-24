@@ -99,6 +99,8 @@ class MainApplication : Application(), ImageLoaderFactory, androidx.work.Configu
                 Log.e("SYNC_ERROR", "Error during sync state cleanup on app startup", e)
             }
 
+            runCatching { com.nightread.app.data.BookCacheCleaner.cleanupStaleTempAndLegacy(appCtx) }
+
             runCatching { appCtx.deleteDatabase("sync_progress.db") }
 
             // Schedule automatic background book discovery (periodic + instant MediaStore watcher)

@@ -35,18 +35,38 @@ abstract class BookmarkDatabase : RoomDatabase() {
 
         fun getDatabase(context: Context): BookmarkDatabase {
             return INSTANCE ?: synchronized(this) {
-                val dbFile = AppDatabase.getDatabaseFile(context, "bookmarks.db")
-                val instance = Room.databaseBuilder(
-                    context.applicationContext,
-                    BookmarkDatabase::class.java,
-                    dbFile.absolutePath
-                )
-                    .addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigration()
-                    .fallbackToDestructiveMigrationOnDowngrade()
-                    .build()
-                INSTANCE = instance
-                instance
+                INSTANCE ?: run {
+                    val appContext = context.applicationContext
+                    val dbFile = AppDatabase.getDatabaseFile(appContext, "bookmarks.db")
+                    DatabaseProvider.backupDatabaseBeforeUpgradeIfNeeded(
+                        dbFile = dbFile,
+                        targetVersion = 2,
+                        tag = "BookmarkDatabase"
+                    )
+                    val instance = Room.databaseBuilder(
+                        appContext,
+                        BookmarkDatabase::class.java,
+                        dbFile.absolutePath
+                    )
+                        .addMigrations(MIGRATION_1_2)
+                        .fallbackToDestructiveMigration()
+                        .fallbackToDestructiveMigrationOnDowngrade()
+                        .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+                        .addCallback(object : RoomDatabase.Callback() {
+                            override fun onOpen(db: SupportSQLiteDatabase) {
+                                super.onOpen(db)
+                                runCatching { db.query("PRAGMA busy_timeout = 5000").close() }
+                                runCatching { db.execSQL("PRAGMA synchronous = NORMAL") }
+                                runCatching { db.execSQL("PRAGMA temp_store = MEMORY") }
+                                runCatching { db.execSQL("PRAGMA cache_size = -4000") }
+                            }
+                        })
+                        .setQueryExecutor(DatabaseExecutors.queryExecutor)
+                        .setTransactionExecutor(DatabaseExecutors.transactionExecutor)
+                        .build()
+                    INSTANCE = instance
+                    instance
+                }
             }
         }
     }

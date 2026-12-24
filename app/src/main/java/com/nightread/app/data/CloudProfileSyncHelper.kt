@@ -25,54 +25,133 @@ object CloudProfileSyncHelper {
     private const val TAG = "CloudProfileSyncHelper"
     private const val PROFILE_STEP_TIMEOUT_MS = 12_000L
 
-    internal fun isConnectivityOrAuthFailure(error: Throwable): Boolean {
-        return error is java.net.SocketTimeoutException ||
-            error is java.net.ConnectException ||
-            error is java.net.UnknownHostException ||
-            error is javax.net.ssl.SSLException ||
-            error is java.io.InterruptedIOException ||
-            error is java.io.EOFException ||
-            error is java.net.ProtocolException ||
-            (error is retrofit2.HttpException && (error.code() == 401 || error.code() == 403)) ||
+    private const val PROFILE_RETRY_DELAY_MS = 500L
+
+    private fun unwrapCause(error: Throwable): Throwable {
+        var cur: Throwable = error
+        var depth = 0
+        while (depth < 12) {
+            if (cur is java.net.ConnectException ||
+                cur is javax.net.ssl.SSLException ||
+                cur is java.net.UnknownHostException ||
+                cur is java.net.SocketTimeoutException ||
+                cur is java.io.InterruptedIOException ||
+                cur is java.io.EOFException ||
+                cur is java.net.ProtocolException ||
+                cur is java.net.SocketException ||
+                cur is retrofit2.HttpException
+            ) {
+                return cur
+            }
+            val next = cur.cause ?: break
+            if (next === cur) break
+            cur = next
+            depth++
+        }
+        return cur
+    }
+
+    internal fun isFatalAuthOrHostFailure(error: Throwable): Boolean {
+        val root = unwrapCause(error)
+        return root is java.net.ConnectException ||
+            root is java.net.UnknownHostException ||
+            root is javax.net.ssl.SSLException ||
+            (root is retrofit2.HttpException && (root.code() == 401 || root.code() == 403)) ||
+            root.message?.contains("HTTP 401", ignoreCase = true) == true ||
+            root.message?.contains("HTTP 403", ignoreCase = true) == true ||
             error.message?.contains("HTTP 401", ignoreCase = true) == true ||
-            error.message?.contains("HTTP 403", ignoreCase = true) == true ||
+            error.message?.contains("HTTP 403", ignoreCase = true) == true
+    }
+
+    private class TransientProfileUploadException(message: String) : java.io.IOException(message)
+
+    internal fun isTransientTransferError(error: Throwable): Boolean {
+        val root = unwrapCause(error)
+        return root is TransientProfileUploadException ||
+            root is java.net.SocketTimeoutException ||
+            root is java.io.InterruptedIOException ||
+            root is java.io.EOFException ||
+            root is java.net.ProtocolException ||
+            root is java.net.SocketException ||
+            (root is retrofit2.HttpException && root.code() in listOf(408, 429, 500, 502, 503, 504)) ||
+            root.message?.contains("unexpected end of stream", ignoreCase = true) == true ||
+            root.message?.contains("timeout", ignoreCase = true) == true ||
             error.message?.contains("unexpected end of stream", ignoreCase = true) == true
     }
 
+    internal fun isConnectivityOrAuthFailure(error: Throwable): Boolean {
+        return isFatalAuthOrHostFailure(error) || isTransientTransferError(error)
+    }
+
     private suspend fun runProfileStep(
-        backendName: String,
+        context: Context,
+        backend: SyncBackend,
         stepName: String,
         fallbackTs: Long,
         onAbortRemaining: () -> Unit,
         block: suspend () -> Long
     ): Long {
+        val backendName = backend.displayName
         val started = System.currentTimeMillis()
         Log.d(TAG, "[$backendName] Starting $stepName")
-        return try {
-            val result = withTimeoutOrNull(PROFILE_STEP_TIMEOUT_MS) {
-                block()
-            }
-            val elapsed = System.currentTimeMillis() - started
-            if (result == null) {
-                Log.w(TAG, "[$backendName] $stepName timed out after ${elapsed}ms; skipping remaining profile steps")
-                onAbortRemaining()
-                fallbackTs
-            } else {
-                Log.d(TAG, "[$backendName] Finished $stepName in ${elapsed}ms")
-                result
-            }
-        } catch (e: CancellationException) {
+        for (attempt in 0..1) {
             currentCoroutineContext().ensureActive()
-            if (SyncCancellationManager.isCancelled()) throw e
-            Log.w(TAG, "[$backendName] $stepName cancelled unexpectedly: ${e.message}")
-            fallbackTs
-        } catch (t: Throwable) {
-            Log.w(TAG, "[$backendName] $stepName failed: ${t.javaClass.simpleName}: ${t.message}", t)
-            if (isConnectivityOrAuthFailure(t)) {
-                onAbortRemaining()
+            if (SyncCancellationManager.isCancelled()) {
+                throw CancellationException("Синхронизация отменена")
             }
-            fallbackTs
+            if (!backend.hasNetworkConnection(context)) {
+                Log.w(TAG, "[$backendName] $stepName skipped: network unavailable")
+                onAbortRemaining()
+                return fallbackTs
+            }
+            try {
+                val result = withTimeoutOrNull(PROFILE_STEP_TIMEOUT_MS) {
+                    block()
+                }
+                val elapsed = System.currentTimeMillis() - started
+                if (result != null) {
+                    Log.d(TAG, "[$backendName] Finished $stepName in ${elapsed}ms")
+                    return result
+                }
+                if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                    Log.w(TAG, "[$backendName] $stepName timed out after ${elapsed}ms; retrying once")
+                    kotlinx.coroutines.delay(PROFILE_RETRY_DELAY_MS)
+                    continue
+                }
+                Log.w(TAG, "[$backendName] $stepName timed out after ${elapsed}ms; continuing other profile steps")
+                if (!backend.hasNetworkConnection(context)) {
+                    onAbortRemaining()
+                }
+                return fallbackTs
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                if (SyncCancellationManager.isCancelled()) throw e
+                if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                    Log.w(TAG, "[$backendName] $stepName cancelled unexpectedly (${e.message}); retrying once")
+                    kotlinx.coroutines.delay(PROFILE_RETRY_DELAY_MS)
+                    continue
+                }
+                Log.w(TAG, "[$backendName] $stepName cancelled unexpectedly: ${e.message}")
+                return fallbackTs
+            } catch (t: Throwable) {
+                if (isFatalAuthOrHostFailure(t)) {
+                    Log.w(TAG, "[$backendName] $stepName fatal auth/host error: ${t.javaClass.simpleName}: ${t.message}", t)
+                    onAbortRemaining()
+                    return fallbackTs
+                }
+                if (attempt == 0 && isTransientTransferError(t) && backend.hasNetworkConnection(context)) {
+                    Log.w(TAG, "[$backendName] $stepName transient error (${t.javaClass.simpleName}: ${t.message}); retrying once")
+                    kotlinx.coroutines.delay(PROFILE_RETRY_DELAY_MS)
+                    continue
+                }
+                Log.w(TAG, "[$backendName] $stepName failed: ${t.javaClass.simpleName}: ${t.message}", t)
+                if (!backend.hasNetworkConnection(context)) {
+                    onAbortRemaining()
+                }
+                return fallbackTs
+            }
         }
+        return fallbackTs
     }
 
     private suspend fun ensureProfileDirectorySafe(
@@ -81,27 +160,42 @@ object CloudProfileSyncHelper {
         folder: String,
         profileFolder: String
     ): Boolean {
-        return try {
-            val ok = withTimeoutOrNull(PROFILE_STEP_TIMEOUT_MS) {
-                backend.ensureDirectory(context, folder)
-                backend.ensureDirectory(context, profileFolder)
-                true
-            }
-            if (ok != true) {
-                Log.w(TAG, "[${backend.displayName}] ensureDirectory($profileFolder) timed out after ${PROFILE_STEP_TIMEOUT_MS}ms")
-                false
-            } else {
-                true
-            }
-        } catch (e: CancellationException) {
+        for (attempt in 0..1) {
             currentCoroutineContext().ensureActive()
-            if (SyncCancellationManager.isCancelled()) throw e
-            Log.w(TAG, "[${backend.displayName}] ensureDirectory cancelled unexpectedly: ${e.message}")
-            false
-        } catch (e: Exception) {
-            Log.w(TAG, "[${backend.displayName}] ensureDirectory failed for $profileFolder: ${e.message}")
-            false
+            if (SyncCancellationManager.isCancelled()) {
+                throw CancellationException("Синхронизация отменена")
+            }
+            if (!backend.hasNetworkConnection(context)) return false
+            try {
+                val ok = withTimeoutOrNull(PROFILE_STEP_TIMEOUT_MS) {
+                    backend.ensureDirectory(context, folder)
+                    backend.ensureDirectory(context, profileFolder)
+                    true
+                }
+                if (ok == true) return true
+                if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                    Log.w(TAG, "[${backend.displayName}] ensureDirectory($profileFolder) timed out; retrying once")
+                    kotlinx.coroutines.delay(PROFILE_RETRY_DELAY_MS)
+                    continue
+                }
+                Log.w(TAG, "[${backend.displayName}] ensureDirectory($profileFolder) timed out after ${PROFILE_STEP_TIMEOUT_MS}ms")
+                return false
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                if (SyncCancellationManager.isCancelled()) throw e
+                Log.w(TAG, "[${backend.displayName}] ensureDirectory cancelled unexpectedly: ${e.message}")
+                return false
+            } catch (e: Exception) {
+                if (attempt == 0 && !isFatalAuthOrHostFailure(e) && isTransientTransferError(e) && backend.hasNetworkConnection(context)) {
+                    Log.w(TAG, "[${backend.displayName}] ensureDirectory transient error (${e.message}); retrying once")
+                    kotlinx.coroutines.delay(PROFILE_RETRY_DELAY_MS)
+                    continue
+                }
+                Log.w(TAG, "[${backend.displayName}] ensureDirectory failed for $profileFolder: ${e.message}")
+                return false
+            }
         }
+        return false
     }
 
     suspend fun syncAllProfileData(
@@ -161,9 +255,10 @@ object CloudProfileSyncHelper {
         if (syncProfileAndTts && !backendUnreachable) {
             onProgress?.invoke(completedSteps, totalSteps, "Настройки читалки")
             outProfileTs = runProfileStep(
-                backend.displayName,
-                "syncReaderProfile",
-                outProfileTs,
+                context = context,
+                backend = backend,
+                stepName = "syncReaderProfile",
+                fallbackTs = outProfileTs,
                 onAbortRemaining = { backendUnreachable = true }
             ) {
                 syncReaderProfile(
@@ -185,9 +280,10 @@ object CloudProfileSyncHelper {
         if (!backendUnreachable) {
             onProgress?.invoke(completedSteps, totalSteps, "Избранное и списки книг")
             outFlagsTs = runProfileStep(
-                backend.displayName,
-                "syncLibraryFlags",
-                outFlagsTs,
+                context = context,
+                backend = backend,
+                stepName = "syncLibraryFlags",
+                fallbackTs = outFlagsTs,
                 onAbortRemaining = { backendUnreachable = true }
             ) {
                 syncLibraryFlags(
@@ -209,9 +305,10 @@ object CloudProfileSyncHelper {
         if (syncProfileAndTts && !backendUnreachable) {
             onProgress?.invoke(completedSteps, totalSteps, "Словарь произношения TTS")
             outTtsTs = runProfileStep(
-                backend.displayName,
-                "syncTtsDictionary",
-                outTtsTs,
+                context = context,
+                backend = backend,
+                stepName = "syncTtsDictionary",
+                fallbackTs = outTtsTs,
                 onAbortRemaining = { backendUnreachable = true }
             ) {
                 syncTtsDictionary(
@@ -233,9 +330,10 @@ object CloudProfileSyncHelper {
         if (syncStats && !backendUnreachable) {
             onProgress?.invoke(completedSteps, totalSteps, "Статистика чтения")
             outStatsTs = runProfileStep(
-                backend.displayName,
-                "syncReadingStats",
-                outStatsTs,
+                context = context,
+                backend = backend,
+                stepName = "syncReadingStats",
+                fallbackTs = outStatsTs,
                 onAbortRemaining = { backendUnreachable = true }
             ) {
                 syncReadingStats(
@@ -306,23 +404,38 @@ object CloudProfileSyncHelper {
         }
 
         suspend fun runDirtyStep(stepName: String, block: suspend () -> Long): Boolean {
-            return try {
-                val res = withTimeoutOrNull(PROFILE_STEP_TIMEOUT_MS) { block() }
-                if (res == null) {
-                    Log.w(TAG, "[${backend.displayName}] $stepName (dirty) timed out after ${PROFILE_STEP_TIMEOUT_MS}ms")
-                    false
-                } else {
-                    true
-                }
-            } catch (e: CancellationException) {
+            for (attempt in 0..1) {
                 currentCoroutineContext().ensureActive()
-                if (SyncCancellationManager.isCancelled()) throw e
-                Log.w(TAG, "[${backend.displayName}] $stepName (dirty) cancelled unexpectedly: ${e.message}")
-                false
-            } catch (t: Throwable) {
-                Log.w(TAG, "[${backend.displayName}] $stepName (dirty) failed: ${t.javaClass.simpleName}: ${t.message}", t)
-                false
+                if (SyncCancellationManager.isCancelled()) {
+                    throw CancellationException("Синхронизация отменена")
+                }
+                if (!backend.hasNetworkConnection(context)) return false
+                try {
+                    val res = withTimeoutOrNull(PROFILE_STEP_TIMEOUT_MS) { block() }
+                    if (res != null) return true
+                    if (attempt == 0 && backend.hasNetworkConnection(context)) {
+                        Log.w(TAG, "[${backend.displayName}] $stepName (dirty) timed out; retrying once")
+                        kotlinx.coroutines.delay(PROFILE_RETRY_DELAY_MS)
+                        continue
+                    }
+                    Log.w(TAG, "[${backend.displayName}] $stepName (dirty) timed out after ${PROFILE_STEP_TIMEOUT_MS}ms")
+                    return false
+                } catch (e: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    if (SyncCancellationManager.isCancelled()) throw e
+                    Log.w(TAG, "[${backend.displayName}] $stepName (dirty) cancelled unexpectedly: ${e.message}")
+                    return false
+                } catch (t: Throwable) {
+                    if (attempt == 0 && !isFatalAuthOrHostFailure(t) && isTransientTransferError(t) && backend.hasNetworkConnection(context)) {
+                        Log.w(TAG, "[${backend.displayName}] $stepName (dirty) transient error (${t.message}); retrying once")
+                        kotlinx.coroutines.delay(PROFILE_RETRY_DELAY_MS)
+                        continue
+                    }
+                    Log.w(TAG, "[${backend.displayName}] $stepName (dirty) failed: ${t.javaClass.simpleName}: ${t.message}", t)
+                    return false
+                }
             }
+            return false
         }
 
         var allOk = true
@@ -383,6 +496,7 @@ object CloudProfileSyncHelper {
                             SyncOutboxManager.markProfileSynced(context, syncStartedAt)
                             return payload.updatedAt
                         }
+                        throw TransientProfileUploadException("Failed uploading reader_settings.json to ${backend.displayName}")
                     }
                     return localTs
                 }
@@ -399,7 +513,7 @@ object CloudProfileSyncHelper {
                             SyncOutboxManager.markProfileSynced(context, syncStartedAt)
                             payload.updatedAt
                         } else {
-                            maxOf(localTs, remote.updatedAt)
+                            throw TransientProfileUploadException("Failed uploading reader_settings.json to ${backend.displayName}")
                         }
                     }
                     else -> {
@@ -415,13 +529,13 @@ object CloudProfileSyncHelper {
                     SyncOutboxManager.markProfileSynced(context, syncStartedAt)
                     payload.updatedAt
                 } else {
-                    localTs
+                    throw TransientProfileUploadException("Failed creating reader_settings.json on ${backend.displayName}")
                 }
             }
             is CloudTextResult.Error -> {
                 Log.w(TAG, "[${backend.displayName}] Profile download failed: ${res.error.message}")
-                if (isConnectivityOrAuthFailure(res.error)) onNetworkFailure?.invoke()
-                maxOf(localTs, knownRemoteTs)
+                if (isFatalAuthOrHostFailure(res.error)) onNetworkFailure?.invoke()
+                throw res.error
             }
         }
     }
@@ -459,6 +573,7 @@ object CloudProfileSyncHelper {
                             SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
                             return bundle.lastUpdated
                         }
+                        throw TransientProfileUploadException("Failed uploading library_flags.json to ${backend.displayName}")
                     }
                     return localTs
                 }
@@ -471,7 +586,7 @@ object CloudProfileSyncHelper {
                         SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
                         maxOf(bundle.lastUpdated, remote.lastUpdated)
                     } else {
-                        maxOf(localTs, remote.lastUpdated)
+                        throw TransientProfileUploadException("Failed uploading library_flags.json to ${backend.displayName}")
                     }
                 } else {
                     SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
@@ -487,7 +602,7 @@ object CloudProfileSyncHelper {
                         SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
                         bundle.lastUpdated
                     } else {
-                        localTs
+                        throw TransientProfileUploadException("Failed creating library_flags.json on ${backend.displayName}")
                     }
                 } else {
                     SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
@@ -496,8 +611,8 @@ object CloudProfileSyncHelper {
             }
             is CloudTextResult.Error -> {
                 Log.w(TAG, "[${backend.displayName}] Library flags download failed: ${res.error.message}")
-                if (isConnectivityOrAuthFailure(res.error)) onNetworkFailure?.invoke()
-                maxOf(localTs, knownRemoteTs)
+                if (isFatalAuthOrHostFailure(res.error)) onNetworkFailure?.invoke()
+                throw res.error
             }
         }
     }
@@ -533,6 +648,7 @@ object CloudProfileSyncHelper {
                             SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
                             return bundle.lastUpdated
                         }
+                        throw TransientProfileUploadException("Failed uploading tts_dictionary.json to ${backend.displayName}")
                     }
                     return localTs
                 }
@@ -544,7 +660,7 @@ object CloudProfileSyncHelper {
                         SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
                         maxOf(bundle.lastUpdated, remote.lastUpdated)
                     } else {
-                        maxOf(localTs, remote.lastUpdated)
+                        throw TransientProfileUploadException("Failed uploading tts_dictionary.json to ${backend.displayName}")
                     }
                 } else {
                     SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
@@ -559,7 +675,7 @@ object CloudProfileSyncHelper {
                         SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
                         bundle.lastUpdated
                     } else {
-                        localTs
+                        throw TransientProfileUploadException("Failed creating tts_dictionary.json on ${backend.displayName}")
                     }
                 } else {
                     SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
@@ -568,8 +684,8 @@ object CloudProfileSyncHelper {
             }
             is CloudTextResult.Error -> {
                 Log.w(TAG, "[${backend.displayName}] TTS dictionary download failed: ${res.error.message}")
-                if (isConnectivityOrAuthFailure(res.error)) onNetworkFailure?.invoke()
-                maxOf(localTs, knownRemoteTs)
+                if (isFatalAuthOrHostFailure(res.error)) onNetworkFailure?.invoke()
+                throw res.error
             }
         }
     }
@@ -605,6 +721,7 @@ object CloudProfileSyncHelper {
                             SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
                             return payload.lastUpdated
                         }
+                        throw TransientProfileUploadException("Failed uploading reading_stats.json to ${backend.displayName}")
                     }
                     return localTs
                 }
@@ -616,7 +733,7 @@ object CloudProfileSyncHelper {
                         SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
                         maxOf(payload.lastUpdated, remote.lastUpdated)
                     } else {
-                        maxOf(localTs, remote.lastUpdated)
+                        throw TransientProfileUploadException("Failed uploading reading_stats.json to ${backend.displayName}")
                     }
                 } else {
                     SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
@@ -631,7 +748,7 @@ object CloudProfileSyncHelper {
                         SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
                         payload.lastUpdated
                     } else {
-                        localTs
+                        throw TransientProfileUploadException("Failed creating reading_stats.json on ${backend.displayName}")
                     }
                 } else {
                     SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
@@ -640,8 +757,8 @@ object CloudProfileSyncHelper {
             }
             is CloudTextResult.Error -> {
                 Log.w(TAG, "[${backend.displayName}] Reading stats download failed: ${res.error.message}")
-                if (isConnectivityOrAuthFailure(res.error)) onNetworkFailure?.invoke()
-                maxOf(localTs, knownRemoteTs)
+                if (isFatalAuthOrHostFailure(res.error)) onNetworkFailure?.invoke()
+                throw res.error
             }
         }
     }

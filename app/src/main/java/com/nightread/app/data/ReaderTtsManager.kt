@@ -17,12 +17,15 @@ import android.speech.tts.Voice
 import androidx.core.content.ContextCompat
 import com.nightread.app.service.ReaderTtsMediaService
 import com.nightread.app.service.TtsMediaController
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class TtsVoiceOption(
     val name: String,
@@ -80,6 +83,7 @@ class ReaderTtsManager(
     private var tts: TextToSpeech? = null
     private var segments: List<TtsSegment> = emptyList()
     private var lastPreparedText: String = ""
+    private var prepareGeneration: Long = 0L
     private var preferredLocale: Locale = Locale("ru", "RU")
     private var playbackGeneration: Long = 0L
     private val queuedUtteranceMap = ConcurrentHashMap<String, Pair<Long, Int>>()
@@ -236,10 +240,31 @@ class ReaderTtsManager(
     }
 
     fun prepareBook(mainText: String) {
+        if (mainText == lastPreparedText && segments.isNotEmpty()) return
         lastPreparedText = mainText
+        prepareGeneration++
         smartCleanupEnabled = SettingsManager.isTtsSmartCleanupEnabled(appContext)
         pronunciationRulesSnapshot = TtsPronunciationManager.getRules(appContext)
-        val parsed = parseSegments(mainText, pronunciationRulesSnapshot, smartCleanupEnabled)
+        val parsed = parseSegments(mainText, pronunciationRulesSnapshot, smartCleanupEnabled, normalizeEagerly = false)
+        applyPreparedSegments(parsed)
+    }
+
+    suspend fun prepareBookAsync(mainText: String) {
+        if (mainText == lastPreparedText && segments.isNotEmpty()) return
+        val gen = ++prepareGeneration
+        val smart = SettingsManager.isTtsSmartCleanupEnabled(appContext)
+        val rules = runCatching { TtsPronunciationManager.getRules(appContext) }.getOrDefault(emptyList())
+        smartCleanupEnabled = smart
+        pronunciationRulesSnapshot = rules
+        val parsed = withContext(Dispatchers.Default) {
+            parseSegments(mainText, rules, smart, normalizeEagerly = false)
+        }
+        if (isReleased || gen != prepareGeneration) return
+        lastPreparedText = mainText
+        applyPreparedSegments(parsed)
+    }
+
+    private fun applyPreparedSegments(parsed: List<TtsSegment>) {
         segments = parsed
         preferredLocale = detectLanguageLocale(parsed)
         val curIdx = _state.value.currentSegmentIndex.coerceIn(0, (parsed.size - 1).coerceAtLeast(0))
@@ -496,15 +521,21 @@ class ReaderTtsManager(
     }
 
     private fun refreshPronunciation() {
-        if (segments.isEmpty()) return
-        val rules = pronunciationRulesSnapshot
-        val smart = smartCleanupEnabled
-        segments = segments.map { seg ->
-            val spoken = TtsPronunciationManager
-                .normalizeForSpeech(seg.text, rules, smart)
-                .ifBlank { seg.text }
-            seg.copy(spokenText = spoken)
-        }
+        // Spoken text is now normalized lazily right before enqueueing each utterance,
+        // so updating pronunciationRulesSnapshot / smartCleanupEnabled takes effect immediately
+        // without re-running regexes over the entire book on the main thread.
+    }
+
+    private fun resolveSpokenText(seg: TtsSegment): String {
+        val raw = seg.text
+        if (raw.isBlank()) return ""
+        return runCatching {
+            TtsPronunciationManager.normalizeForSpeech(
+                displayText = raw,
+                rules = pronunciationRulesSnapshot,
+                isSmartCleanupEnabled = smartCleanupEnabled
+            )
+        }.getOrDefault(raw).ifBlank { raw }
     }
 
     fun stopAndClose() {
@@ -568,7 +599,7 @@ class ReaderTtsManager(
         if (isReleased || generation != playbackGeneration) return false
         val engine = tts ?: return false
         val seg = segments.getOrNull(index) ?: return false
-        val spoken = seg.spokenText.ifBlank { seg.text }
+        val spoken = resolveSpokenText(seg)
         if (spoken.isBlank()) return false
 
         val token = "tts_${generation}_${index}_${UUID.randomUUID()}"
@@ -987,18 +1018,43 @@ class ReaderTtsManager(
                 return
             }
             val appCtx = context.applicationContext ?: context
+            val completed = AtomicBoolean(false)
             var tempEngine: TextToSpeech? = null
-            tempEngine = TextToSpeech(appCtx) { status ->
-                mainHandler.post {
-                    val engine = tempEngine
-                    val list = if (status == TextToSpeech.SUCCESS && engine != null) {
-                        cacheVoicesFromEngine(engine)
-                    } else {
-                        emptyList()
-                    }
-                    runCatching { engine?.shutdown() }
+            val timeoutRunnable = Runnable {
+                if (completed.compareAndSet(false, true)) {
+                    runCatching { tempEngine?.shutdown() }
                     tempEngine = null
-                    onLoaded(list)
+                    onLoaded(emptyList())
+                }
+            }
+            mainHandler.postDelayed(timeoutRunnable, 8_000L)
+
+            val created = runCatching {
+                TextToSpeech(appCtx) { status ->
+                    mainHandler.post {
+                        mainHandler.removeCallbacks(timeoutRunnable)
+                        if (!completed.compareAndSet(false, true)) {
+                            runCatching { tempEngine?.shutdown() }
+                            tempEngine = null
+                            return@post
+                        }
+                        val engine = tempEngine
+                        val list = if (status == TextToSpeech.SUCCESS && engine != null) {
+                            cacheVoicesFromEngine(engine)
+                        } else {
+                            emptyList()
+                        }
+                        runCatching { engine?.shutdown() }
+                        tempEngine = null
+                        onLoaded(list)
+                    }
+                }
+            }
+            tempEngine = created.getOrNull()
+            if (created.isFailure) {
+                mainHandler.removeCallbacks(timeoutRunnable)
+                if (completed.compareAndSet(false, true)) {
+                    mainHandler.post { onLoaded(emptyList()) }
                 }
             }
         }
@@ -1061,7 +1117,8 @@ class ReaderTtsManager(
         fun parseSegments(
             mainText: String,
             rules: List<TtsPronunciationRule> = emptyList(),
-            smartCleanupEnabled: Boolean = true
+            smartCleanupEnabled: Boolean = true,
+            normalizeEagerly: Boolean = false
         ): List<TtsSegment> {
             if (mainText.isBlank()) return emptyList()
             val result = mutableListOf<TtsSegment>()
@@ -1093,11 +1150,15 @@ class ReaderTtsManager(
                     val rawSpan = (lineEnd - lineStart).coerceAtLeast(1)
                     var cleanCursor = 0
                     for (chunk in chunks) {
-                        val spoken = TtsPronunciationManager.normalizeForSpeech(
-                            displayText = chunk,
-                            rules = rules,
-                            isSmartCleanupEnabled = smartCleanupEnabled
-                        )
+                        val spoken = if (normalizeEagerly) {
+                            TtsPronunciationManager.normalizeForSpeech(
+                                displayText = chunk,
+                                rules = rules,
+                                isSmartCleanupEnabled = smartCleanupEnabled
+                            )
+                        } else {
+                            chunk
+                        }
                         val relStart = (cleanCursor.toFloat() / totalCleanLen * rawSpan).toInt()
                         val relEnd = ((cleanCursor + chunk.length).toFloat() / totalCleanLen * rawSpan)
                             .toInt()

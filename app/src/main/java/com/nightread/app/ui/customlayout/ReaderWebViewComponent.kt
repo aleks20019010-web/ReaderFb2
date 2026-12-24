@@ -72,6 +72,8 @@ private fun escapeJsSingleQuoted(raw: String): String =
 fun ReaderWebViewComponent(
     modifier: Modifier = Modifier,
     htmlContent: String,
+    initialLoadedStyleKey: String? = null,
+    initialLoadedAnimationMode: String? = null,
     fontFamily: String = "Serif",
     fontSize: Float,
     fontWeight: Float,
@@ -799,8 +801,8 @@ fun ReaderWebViewComponent(
                 }
 
                 lastLoadedHtml = htmlContent
-                lastStyleKey = "$fontFamily-$fontSize-$fontWeight-$lineHeight-$textColorHex-$bgColorHex-$isHyphenationEnabled-$topPaddingDp-$bottomPaddingDp-$leftPaddingDp-$rightPaddingDp-$textAlignment-$paragraphIndentDp-$letterSpacingEm-$wordSpacingEm"
-                lastAnimationMode = pageAnimation
+                lastStyleKey = initialLoadedStyleKey ?: "$fontFamily-$fontSize-$fontWeight-$lineHeight-$textColorHex-$bgColorHex-$isHyphenationEnabled-$topPaddingDp-$bottomPaddingDp-$leftPaddingDp-$rightPaddingDp-$textAlignment-$paragraphIndentDp-$letterSpacingEm-$wordSpacingEm"
+                lastAnimationMode = initialLoadedAnimationMode ?: pageAnimation
                 val baseUrl = "file://${context.cacheDir.absolutePath}/"
                 loadDataWithBaseURL(baseUrl, htmlContent, "text/html", "UTF-8", null)
                 latestOnWebViewCreated(this)
