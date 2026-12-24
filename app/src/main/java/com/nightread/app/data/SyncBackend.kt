@@ -606,13 +606,21 @@ object CloudProgressSyncHelper {
             history = pending.history
         )
         val isRegression = BookReadingStatus.isBackwardRegression(localBook, payload)
+        val isLocalFarBehind = BookReadingStatus.isLocalFarBehindCloud(localBook, payload)
+        val isMeaningful = BookReadingStatus.isMeaningfulDivergence(localBook, payload)
+        val cloudPercent = computeCloudPercent(localBook, payload, localPercent)
+        val filteredAlternates = pending.alternateOptions.filter { alt ->
+            kotlin.math.abs(alt.progress - cloudPercent) >= BookReadingStatus.CONFLICT_THRESHOLD_PERCENT.toInt()
+        }
+        if (!isRegression && !isLocalFarBehind && !isMeaningful && filteredAlternates.isEmpty()) {
+            return@withContext null
+        }
         val resolved = if (!isRegression) BookReadingStatus.resolveIncomingCloudProgress(localBook, payload) else null
         val effectiveTotalChars = when {
             payload.totalChars > 0 -> payload.totalChars
             localBook.totalCharacters > 0 -> localBook.totalCharacters
             else -> maxOf(payload.charOffset, 1000)
         }
-        val cloudPercent = computeCloudPercent(localBook, payload, localPercent)
         localBook to CloudBookProgressCheck(
             backendName = pending.backendName,
             deviceName = pending.deviceName.ifBlank { "Другое устройство" },
@@ -631,7 +639,7 @@ object CloudProgressSyncHelper {
             isRegression = isRegression,
             autoApply = false,
             history = PositionHistoryManager.getHistoryForBook(context, pending.sha1),
-            alternateOptions = pending.alternateOptions
+            alternateOptions = filteredAlternates
         )
     }
 
@@ -749,12 +757,9 @@ object CloudProgressSyncHelper {
 
         val alternateOptions = sortedCandidates.drop(1)
             .filter { (_, other) ->
-                val charDiff = kotlin.math.abs(other.charOffset - candidate.charOffset)
                 val otherPct = computeCloudPercent(localBook, other, localPercent)
                 val candPct = computeCloudPercent(localBook, candidate, localPercent)
-                charDiff >= 500 ||
-                    kotlin.math.abs(otherPct - candPct) >= 1 ||
-                    (other.page > 0 && candidate.page > 0 && kotlin.math.abs(other.page - candidate.page) >= 2)
+                kotlin.math.abs(otherPct - candPct) >= BookReadingStatus.CONFLICT_THRESHOLD_PERCENT.toInt()
             }
             .map { (altBackend, altPayload) ->
                 val altTotalChars = when {
@@ -809,7 +814,12 @@ object CloudProgressSyncHelper {
         val isRegression = BookReadingStatus.isBackwardRegression(localBook, candidate)
         val isLocalFarBehind = BookReadingStatus.isLocalFarBehindCloud(localBook, candidate)
         val isMeaningful = BookReadingStatus.isMeaningfulDivergence(localBook, candidate)
-        if (!isMeaningful && !isRegression && !isLocalFarBehind && alternateOptions.isEmpty()) return@withContext null
+        if (!isMeaningful && !isRegression && !isLocalFarBehind && alternateOptions.isEmpty()) {
+            if (pendingConflict != null) {
+                PositionHistoryManager.clearPendingCloudConflict(context, sha1)
+            }
+            return@withContext null
+        }
 
         val lastPushedTs = SyncSettingsManager.getLastPushedTimestamp(context, sha1)
         val isAnotherDevice = candidate.deviceId.isBlank() || candidate.deviceId != myDeviceId

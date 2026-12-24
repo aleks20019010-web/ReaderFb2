@@ -9,6 +9,7 @@ import kotlin.math.roundToInt
  */
 object BookReadingStatus {
     const val FINISHED_THRESHOLD_PERCENT = 98f
+    const val CONFLICT_THRESHOLD_PERCENT = 10f
 
     enum class ReadingCategory {
         UNREAD,
@@ -190,43 +191,72 @@ object BookReadingStatus {
         }.coerceAtLeast(0)
     }
 
+    fun cloudProgressPercentFloat(localBook: BookEntity, cloud: BookProgressPayload): Float {
+        if (isCloudFinished(cloud)) return 100f
+        val effectiveTotal = when {
+            cloud.totalChars > 0 -> cloud.totalChars
+            localBook.totalCharacters > 0 -> localBook.totalCharacters
+            else -> 0
+        }
+        if (effectiveTotal > 0 && cloud.charOffset > 0) {
+            return (cloud.charOffset.toFloat() * 100f / effectiveTotal.toFloat()).coerceIn(0f, 100f)
+        }
+        return cloud.progress.toFloat().coerceIn(0f, 100f)
+    }
+
+    fun progressDiffPercentFloat(localBook: BookEntity, cloud: BookProgressPayload): Float {
+        val localPct = if (isFinished(localBook)) 100f else progressPercentFloat(localBook)
+        val cloudPct = cloudProgressPercentFloat(localBook, cloud)
+        return kotlin.math.abs(cloudPct - localPct)
+    }
+
     /**
-     * Возвращает true, если облачный прогресс отматывает уже начатую локальную книгу заметно назад.
+     * Возвращает true, если облачный прогресс отматывает уже начатую локальную книгу заметно назад (>= 10%).
      * При фоновой синхронизации такой откат не применяется молча — вместо этого сохраняется конфликт для диалога.
      */
     fun isBackwardRegression(localBook: BookEntity, cloud: BookProgressPayload): Boolean {
         if (!hasStartedReading(localBook) || !isCloudPayloadNonZero(cloud)) return false
         val cloudFinished = isCloudFinished(cloud)
         if (cloudFinished && !isFinished(localBook)) return false
-        val projected = projectedCloudOffset(localBook, cloud)
-        return localBook.currentProgressChar - projected > 250
+        val hasPercentBasis = localBook.totalCharacters > 0 || cloud.totalChars > 0 || cloud.progress > 0
+        return if (hasPercentBasis) {
+            val localPct = if (isFinished(localBook)) 100f else progressPercentFloat(localBook)
+            val cloudPct = cloudProgressPercentFloat(localBook, cloud)
+            (localPct - cloudPct) >= CONFLICT_THRESHOLD_PERCENT
+        } else {
+            val projected = projectedCloudOffset(localBook, cloud)
+            localBook.currentProgressChar - projected > 250
+        }
     }
 
     /**
-     * Возвращает true, если облачный прогресс заметно впереди локального.
+     * Возвращает true, если облачный прогресс заметно впереди локального (>= 10%).
      * Используется для защиты прогресса на диске от перезаписи после переустановки приложения,
      * когда пользователь открыл книгу и случайно сдвинулся на первую страницу.
      */
     fun isLocalFarBehindCloud(localBook: BookEntity, cloud: BookProgressPayload): Boolean {
         if (!isCloudPayloadNonZero(cloud)) return false
-        val cloudFinished = isCloudFinished(cloud)
-        if (cloudFinished && !isFinished(localBook)) return true
-        val projected = projectedCloudOffset(localBook, cloud)
-        if (projected - localBook.currentProgressChar > 250) return true
-        return cloud.page > localBook.currentPageIndex + 2
+        val hasPercentBasis = localBook.totalCharacters > 0 || cloud.totalChars > 0 || cloud.progress > 0
+        return if (hasPercentBasis) {
+            val localPct = if (isFinished(localBook)) 100f else progressPercentFloat(localBook)
+            val cloudPct = cloudProgressPercentFloat(localBook, cloud)
+            (cloudPct - localPct) >= CONFLICT_THRESHOLD_PERCENT
+        } else {
+            val projected = projectedCloudOffset(localBook, cloud)
+            if (projected - localBook.currentProgressChar > 250) return true
+            cloud.page > localBook.currentPageIndex + 2
+        }
     }
 
     fun isMeaningfulDivergence(localBook: BookEntity, cloud: BookProgressPayload): Boolean {
         if (!isCloudPayloadNonZero(cloud)) return false
-        val localFinished = isFinished(localBook)
-        val cloudFinished = isCloudFinished(cloud)
-        if (cloudFinished && !localFinished) return true
-        val projected = projectedCloudOffset(localBook, cloud)
-        val offsetDiff = kotlin.math.abs(projected - localBook.currentProgressChar)
-        if (offsetDiff >= 300) return true
-        val localPct = displayProgressPercent(localBook)
-        val cloudPct = cloud.progress.coerceIn(0, 100)
-        return kotlin.math.abs(cloudPct - localPct) >= 1
+        val hasPercentBasis = localBook.totalCharacters > 0 || cloud.totalChars > 0 || cloud.progress > 0
+        return if (hasPercentBasis) {
+            progressDiffPercentFloat(localBook, cloud) >= CONFLICT_THRESHOLD_PERCENT
+        } else {
+            val projected = projectedCloudOffset(localBook, cloud)
+            kotlin.math.abs(projected - localBook.currentProgressChar) >= 300
+        }
     }
 
     /**
