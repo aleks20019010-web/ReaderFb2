@@ -34,10 +34,16 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.nightread.app.MainActivity
 import com.nightread.app.R
+import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.CloudProgressSyncHelper
+import com.nightread.app.data.DiscoveredWebDavServer
 import com.nightread.app.data.KaraDavConfig
+import com.nightread.app.data.KaraDavDiscoveryHelper
 import com.nightread.app.data.KaraDavManager
 import com.nightread.app.data.KaraDavSyncBackend
+import com.nightread.app.data.PositionHistoryManager
+import com.nightread.app.data.ReadingPositionAnchorHelper
+import com.nightread.app.data.SafeProgressManager
 import com.nightread.app.data.SettingsManager
 import com.nightread.app.data.SyncBackendFactory
 import com.nightread.app.data.SyncCancellationManager
@@ -50,6 +56,7 @@ import com.nightread.app.data.YandexSyncState
 import com.nightread.app.service.SyncWorker
 import com.nightread.app.ui.theme.MyApplicationTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -135,6 +142,8 @@ class YandexSyncFragment : Fragment() {
     private var activeDialog: AlertDialog? = null
     private var progressPullJob: kotlinx.coroutines.Job? = null
     private var yandexInfoJob: kotlinx.coroutines.Job? = null
+    private var pendingConflictsCard: LinearLayout? = null
+    private var txtPendingConflictsTitle: TextView? = null
 
     private val authLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (!isAdded) return@registerForActivityResult
@@ -244,6 +253,7 @@ class YandexSyncFragment : Fragment() {
         }
 
         txtLastSync = view.findViewById(R.id.txtLastSync)
+        setupPendingConflictsCard(view.context, txtLastSync)
 
         selectedProvider = SyncSettingsManager.getSelectedProvider(requireContext())
 
@@ -403,6 +413,7 @@ class YandexSyncFragment : Fragment() {
             }
             progressPullJob?.cancel()
             progressPullJob = viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                PositionHistoryManager.refreshPendingConflictsCount(ctx)
                 if (SyncSettingsManager.isSyncing(ctx) || YandexSyncState.state.value.isRunning) {
                     return@launch
                 }
@@ -417,6 +428,7 @@ class YandexSyncFragment : Fragment() {
                 val activeBackend = SyncBackendFactory.create(ctx, selectedProvider)
                 if (activeBackend.isConfigured(ctx)) {
                     CloudProgressSyncHelper.downloadProgressFromBackend(ctx, activeBackend)
+                    PositionHistoryManager.refreshPendingConflictsCount(ctx)
                 }
             }
         } catch (e: Exception) {
@@ -486,6 +498,7 @@ class YandexSyncFragment : Fragment() {
             }
 
             refreshLastSyncTime()
+            updatePendingConflictsCardUi(PositionHistoryManager.refreshPendingConflictsCount(ctx))
         } else {
             cardSync.visibility = View.GONE
             layoutSyncProgress.visibility = View.GONE
@@ -669,11 +682,39 @@ class YandexSyncFragment : Fragment() {
             inputTypeFlags = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
         )
         TextView(ctx).apply {
-            text = "Укажите IP и порт ПК в домашней сети Wi-Fi/LAN"
+            text = "Укажите IP и порт ПК в домашней сети Wi-Fi/LAN или нажмите «Найти сервер»"
             textSize = 11f
             setTextColor(textSecondary)
             setPadding(0, (4 * density).toInt(), 0, 0)
         }.also { container.addView(it) }
+
+        val btnDiscover = MaterialButton(
+            ctx,
+            null,
+            com.google.android.material.R.attr.borderlessButtonStyle
+        ).apply {
+            text = "Найти сервер в сети"
+            isAllCaps = false
+            setTextColor(goldColor)
+            backgroundTintList = ColorStateList.valueOf(Color.TRANSPARENT)
+            setPadding(0, (2 * density).toInt(), 0, (2 * density).toInt())
+        }
+        container.addView(btnDiscover)
+
+        val txtDiscoverStatus = TextView(ctx).apply {
+            textSize = 12f
+            setTextColor(textSecondary)
+            visibility = View.GONE
+            setPadding(0, 0, 0, (4 * density).toInt())
+        }
+        container.addView(txtDiscoverStatus)
+
+        val discoveredListContainer = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, 0, 0, (4 * density).toInt())
+        }
+        container.addView(discoveredListContainer)
 
         addFieldLabel("Папка на сервере")
         val etFolder = makeInput(
@@ -740,7 +781,148 @@ class YandexSyncFragment : Fragment() {
             )
         }
 
+        var discoveryJob: Job? = null
+        val foundServers = mutableListOf<DiscoveredWebDavServer>()
+
+        fun applyDiscoveredServer(server: DiscoveredWebDavServer) {
+            etUrl.setText(server.url)
+            etUrl.setSelection(server.url.length)
+            txtDiscoverStatus.visibility = View.VISIBLE
+            txtDiscoverStatus.setTextColor(GlassDialogHelper.SUCCESS)
+            val authHint = if (server.requiresAuth) " (нужен логин/пароль)" else ""
+            val httpsHint = if (server.isHttps) " • проверьте SSL при необходимости" else ""
+            txtDiscoverStatus.text = "Подставлен адрес: ${server.url}$authHint$httpsHint"
+        }
+
+        fun rebuildDiscoveredList() {
+            discoveredListContainer.removeAllViews()
+            if (foundServers.size <= 1) {
+                discoveredListContainer.visibility = View.GONE
+                return
+            }
+            discoveredListContainer.visibility = View.VISIBLE
+            TextView(ctx).apply {
+                text = "Найденные серверы (нажмите для выбора):"
+                textSize = 11f
+                setTextColor(textSecondary)
+                setPadding(0, (2 * density).toInt(), 0, (4 * density).toInt())
+            }.also { discoveredListContainer.addView(it) }
+
+            for (server in foundServers) {
+                val authTag = if (server.requiresAuth) " • авторизация" else ""
+                MaterialButton(
+                    ctx,
+                    null,
+                    com.google.android.material.R.attr.borderlessButtonStyle
+                ).apply {
+                    text = "${server.name}\n${server.url}$authTag"
+                    isAllCaps = false
+                    textSize = 12f
+                    gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
+                    setTextColor(goldColor)
+                    backgroundTintList = ColorStateList.valueOf(Color.argb(36, 229, 192, 123))
+                    cornerRadius = (10 * density).toInt()
+                    setPadding(
+                        (12 * density).toInt(),
+                        (8 * density).toInt(),
+                        (12 * density).toInt(),
+                        (8 * density).toInt()
+                    )
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = (6 * density).toInt()
+                    }
+                    setOnClickListener {
+                        applyDiscoveredServer(server)
+                    }
+                }.also { discoveredListContainer.addView(it) }
+            }
+        }
+
+        fun stopDiscovery(resetLabel: Boolean = true) {
+            discoveryJob?.cancel()
+            discoveryJob = null
+            if (resetLabel) {
+                btnDiscover.text = "Найти сервер в сети"
+            }
+        }
+
+        fun startDiscovery(autoFillFirstIfEmpty: Boolean) {
+            stopDiscovery(resetLabel = false)
+            if (!SyncNetworkChecker(ctx).isLocalOrInternetConnected()) {
+                txtDiscoverStatus.visibility = View.VISIBLE
+                txtDiscoverStatus.setTextColor(GlassDialogHelper.DANGER)
+                txtDiscoverStatus.text = "Подключитесь к Wi-Fi или локальной сети для поиска"
+                btnDiscover.text = "Найти сервер в сети"
+                return
+            }
+            foundServers.clear()
+            discoveredListContainer.removeAllViews()
+            discoveredListContainer.visibility = View.GONE
+            txtDiscoverStatus.visibility = View.VISIBLE
+            txtDiscoverStatus.setTextColor(textSecondary)
+            txtDiscoverStatus.text = "Поиск WebDAV-серверов в локальной сети..."
+            btnDiscover.text = "Остановить поиск"
+            var autoFilled = false
+
+            discoveryJob = viewLifecycleOwner.lifecycleScope.launch {
+                val results = KaraDavDiscoveryHelper.discoverServers(
+                    context = ctx,
+                    onServerFound = { server ->
+                        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.Main) {
+                            if (!isAdded || discoveryJob == null) return@launch
+                            if (foundServers.none { it.url.equals(server.url, ignoreCase = true) }) {
+                                foundServers.add(server)
+                                rebuildDiscoveredList()
+                                if (!autoFilled && (etUrl.text.isNullOrBlank() || autoFillFirstIfEmpty)) {
+                                    autoFilled = true
+                                    applyDiscoveredServer(server)
+                                } else {
+                                    txtDiscoverStatus.visibility = View.VISIBLE
+                                    txtDiscoverStatus.setTextColor(GlassDialogHelper.SUCCESS)
+                                    txtDiscoverStatus.text = "Найдено серверов: ${foundServers.size} (поиск продолжается...)"
+                                }
+                            }
+                        }
+                    }
+                )
+                if (!isAdded) return@launch
+                discoveryJob = null
+                btnDiscover.text = "Найти сервер в сети"
+                if (results.isEmpty()) {
+                    txtDiscoverStatus.visibility = View.VISIBLE
+                    txtDiscoverStatus.setTextColor(textSecondary)
+                    txtDiscoverStatus.text = "Серверы не найдены. Убедитесь, что KaraDAV запущен и телефон в той же сети Wi-Fi."
+                } else {
+                    foundServers.clear()
+                    foundServers.addAll(results)
+                    rebuildDiscoveredList()
+                    if (!autoFilled && (etUrl.text.isNullOrBlank() || results.size == 1)) {
+                        applyDiscoveredServer(results.first())
+                    } else if (results.size > 1) {
+                        txtDiscoverStatus.visibility = View.VISIBLE
+                        txtDiscoverStatus.setTextColor(GlassDialogHelper.SUCCESS)
+                        txtDiscoverStatus.text = "Найдено серверов: ${results.size}. Выберите нужный ниже."
+                    }
+                }
+            }
+        }
+
+        btnDiscover.setOnClickListener {
+            if (discoveryJob != null) {
+                stopDiscovery()
+                txtDiscoverStatus.visibility = View.VISIBLE
+                txtDiscoverStatus.setTextColor(textSecondary)
+                txtDiscoverStatus.text = if (foundServers.isEmpty()) "Поиск остановлен" else "Найдено серверов: ${foundServers.size}"
+            } else {
+                startDiscovery(autoFillFirstIfEmpty = true)
+            }
+        }
+
         btnTest.setOnClickListener {
+            stopDiscovery()
             val testCfg = collectConfig()
             txtTestResult.visibility = View.VISIBLE
             txtTestResult.setTextColor(textSecondary)
@@ -767,6 +949,7 @@ class YandexSyncFragment : Fragment() {
             positiveText = "Сохранить",
             positiveAutoDismiss = false,
             onPositive = { dlg ->
+                stopDiscovery()
                 val cfg = collectConfig()
                 val normalizedUrl = KaraDavManager.normalizeServerUrl(cfg.serverUrl)
                 if (normalizedUrl.isBlank()) {
@@ -790,7 +973,14 @@ class YandexSyncFragment : Fragment() {
             },
             negativeText = "Отмена"
         )
+        dialog.setOnDismissListener {
+            stopDiscovery(resetLabel = false)
+        }
         activeDialog = dialog
+
+        if (current.serverUrl.isBlank()) {
+            startDiscovery(autoFillFirstIfEmpty = true)
+        }
     }
 
     private fun testSavedKaraDavConnection() {
@@ -1253,6 +1443,12 @@ class YandexSyncFragment : Fragment() {
             }
         }
         viewLifecycleOwner.lifecycleScope.launch {
+            PositionHistoryManager.pendingConflictsCountFlow.collectLatest { count ->
+                if (!isAdded) return@collectLatest
+                updatePendingConflictsCardUi(count)
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
             YandexSyncState.state.collectLatest { state ->
                 if (!isAdded) return@collectLatest
                 val ctx = context ?: return@collectLatest
@@ -1272,11 +1468,8 @@ class YandexSyncFragment : Fragment() {
                 if (state.isRunning) {
                     cardSync.visibility = View.VISIBLE
                     layoutSyncProgress.visibility = View.VISIBLE
-                    btnSyncNow.text = "Отмена"
-                    btnSyncNow.isEnabled = true
-                    btnSyncNow.setOnClickListener {
-                        cancelForegroundSync()
-                    }
+                    btnSyncNow.visibility = View.GONE
+                    btnSyncNow.isEnabled = false
                     btnSyncBoth.visibility = View.GONE
                     btnSelectFolder.isEnabled = false
                     btnSelectLocalFolder.isEnabled = false
@@ -1355,6 +1548,7 @@ class YandexSyncFragment : Fragment() {
                         YandexSyncState.reset()
                     }
 
+                    btnSyncNow.visibility = View.VISIBLE
                     btnSyncNow.isEnabled = true
                     btnSyncNow.alpha = 1.0f
                     btnSyncNow.setOnClickListener {
@@ -1371,6 +1565,270 @@ class YandexSyncFragment : Fragment() {
                 }
             }
         }
+    }
+
+    private fun setupPendingConflictsCard(ctx: android.content.Context, anchorBelow: TextView) {
+        val parent = anchorBelow.parent as? LinearLayout ?: return
+        val index = parent.indexOfChild(anchorBelow)
+        if (index < 0) return
+        val density = ctx.resources.displayMetrics.density
+        fun dp(v: Int): Int = (v * density).toInt()
+
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = 14f * density
+                setColor(Color.parseColor("#2A221C12"))
+                setStroke(dp(1), Color.parseColor("#88E5C07B"))
+            }
+
+            val titleTv = TextView(ctx).apply {
+                text = "Конфликты прогресса: 0"
+                textSize = 14f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(GlassDialogHelper.GOLD)
+            }
+            txtPendingConflictsTitle = titleTv
+            addView(titleTv)
+
+            val descTv = TextView(ctx).apply {
+                text = "Есть расхождения позиций между устройствами или облаками"
+                textSize = 12f
+                setTextColor(GlassDialogHelper.TEXT_SECONDARY)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(3)
+                }
+            }
+            addView(descTv)
+
+            val btnResolve = MaterialButton(ctx).apply {
+                text = "Выбрать позиции"
+                isAllCaps = false
+                textSize = 13f
+                setTextColor(Color.parseColor("#12141A"))
+                backgroundTintList = ColorStateList.valueOf(GlassDialogHelper.GOLD)
+                cornerRadius = dp(10)
+                setOnClickListener { openPendingConflictsResolver() }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(10)
+                }
+            }
+            addView(btnResolve)
+        }
+
+        val params = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = dp(10)
+            bottomMargin = dp(12)
+        }
+        parent.addView(card, index, params)
+        pendingConflictsCard = card
+        updatePendingConflictsCardUi(PositionHistoryManager.refreshPendingConflictsCount(ctx))
+    }
+
+    private fun updatePendingConflictsCardUi(count: Int) {
+        val card = pendingConflictsCard ?: return
+        if (count > 0) {
+            card.visibility = View.VISIBLE
+            txtPendingConflictsTitle?.text = "Конфликты прогресса: $count"
+        } else {
+            card.visibility = View.GONE
+        }
+    }
+
+    private fun openPendingConflictsResolver() {
+        val ctx = context ?: return
+        val appCtx = ctx.applicationContext
+        viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+            val allPending = PositionHistoryManager.getAllPendingCloudConflicts(appCtx)
+            if (allPending.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    if (isAdded) {
+                        updatePendingConflictsCardUi(0)
+                        CustomToast.show(ctx, "Нет неразрешённых конфликтов")
+                    }
+                }
+                return@launch
+            }
+            val queue = ArrayDeque<Pair<com.nightread.app.data.BookEntity, CloudProgressSyncHelper.CloudBookProgressCheck>>()
+            for (pending in allPending) {
+                val pair = CloudProgressSyncHelper.buildConflictCheckForPending(appCtx, pending)
+                if (pair == null) {
+                    PositionHistoryManager.clearPendingCloudConflict(appCtx, pending.sha1)
+                } else {
+                    queue.addLast(pair)
+                }
+            }
+            val remaining = queue.size
+            withContext(Dispatchers.Main) {
+                if (!isAdded) return@withContext
+                updatePendingConflictsCardUi(remaining)
+                if (queue.isEmpty()) {
+                    CustomToast.show(ctx, "Все устаревшие конфликты очищены")
+                } else {
+                    showNextPendingConflict(queue)
+                }
+            }
+        }
+    }
+
+    private fun showNextPendingConflict(
+        queue: ArrayDeque<Pair<com.nightread.app.data.BookEntity, CloudProgressSyncHelper.CloudBookProgressCheck>>
+    ) {
+        if (!isAdded) return
+        val ctx = context ?: return
+        val appCtx = ctx.applicationContext
+        val next = queue.removeFirstOrNull()
+        if (next == null) {
+            updatePendingConflictsCardUi(PositionHistoryManager.refreshPendingConflictsCount(appCtx))
+            CustomToast.show(ctx, "Все конфликты обработаны")
+            return
+        }
+        val (book, check) = next
+        val sha1 = book.sha1
+
+        CloudConflictDialogHelper.showConflictDialog(
+            context = ctx,
+            sha1 = sha1,
+            bookText = "",
+            check = check,
+            bookTitle = book.title,
+            onApplyPosition = { offset, page, totalChars, ts, anchor, pct ->
+                viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                    if (check.localOffset > 0) {
+                        PositionHistoryManager.recordPoint(
+                            context = appCtx,
+                            sha1 = sha1,
+                            charOffset = check.localOffset,
+                            page = check.localPage,
+                            totalChars = totalChars,
+                            anchorSnippet = check.localAnchorSnippet,
+                            reason = "before_cloud",
+                            timestamp = check.localTimestamp.takeIf { it > 0L } ?: ts
+                        )
+                    }
+                    PositionHistoryManager.clearPendingCloudConflict(appCtx, sha1)
+                    if (anchor.isNotBlank()) {
+                        ReadingPositionAnchorHelper.saveLastAnchorSnippet(appCtx, sha1, anchor)
+                    }
+                    val db = AppDatabase.getDatabase(appCtx)
+                    db.bookDao().updateProgressAndPage(
+                        sha1 = sha1,
+                        charOffset = offset,
+                        pageIndex = page,
+                        totalChars = totalChars,
+                        timestamp = ts
+                    )
+                    appCtx.getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE).edit()
+                        .putInt("book_page_$sha1", page)
+                        .putInt("book_char_offset_$sha1", offset)
+                        .putLong("book_last_timestamp_$sha1", ts)
+                        .apply()
+                    runCatching {
+                        SafeProgressManager.getInstance(appCtx).saveProgressWithTimestamp(
+                            bookId = sha1,
+                            pageIndex = page,
+                            totalPages = 0,
+                            textOffset = offset,
+                            timestamp = ts
+                        )
+                    }
+                    SyncSettingsManager.markProgressPushed(appCtx, sha1, offset, ts)
+                    val pushed = runCatching {
+                        CloudProgressSyncHelper.pushProgressToConfiguredBackends(
+                            context = appCtx,
+                            sha1 = sha1,
+                            progressChar = offset,
+                            respectGlobalCancel = false,
+                            forceOverwriteRemote = true
+                        )
+                    }.getOrDefault(false)
+                    withContext(Dispatchers.Main) {
+                        if (!isAdded) return@withContext
+                        val suffix = if (pushed) " · отправлено в облака" else ""
+                        CustomToast.show(ctx, "«${book.title}»: выбрано $pct%$suffix")
+                        showNextPendingConflict(queue)
+                    }
+                }
+            },
+            onKeepLocal = {
+                viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
+                    PositionHistoryManager.recordPoint(
+                        context = appCtx,
+                        sha1 = sha1,
+                        charOffset = check.cloudOffset,
+                        page = check.cloudPage,
+                        totalChars = check.cloudTotalChars,
+                        anchorSnippet = check.cloudAnchorSnippet,
+                        reason = "cloud_skipped",
+                        timestamp = check.cloudTimestamp,
+                        deviceName = check.deviceName
+                    )
+                    SyncSettingsManager.recordDismissedCloudConflict(
+                        appCtx,
+                        sha1,
+                        check.cloudTimestamp,
+                        check.cloudOffset
+                    )
+                    for (alt in check.alternateOptions) {
+                        PositionHistoryManager.recordPoint(
+                            context = appCtx,
+                            sha1 = sha1,
+                            charOffset = alt.charOffset,
+                            page = alt.page,
+                            totalChars = alt.totalChars,
+                            anchorSnippet = alt.anchorSnippet,
+                            reason = "cloud_skipped",
+                            timestamp = alt.lastReadTime,
+                            deviceName = alt.deviceName
+                        )
+                        SyncSettingsManager.recordDismissedCloudConflict(
+                            appCtx,
+                            sha1,
+                            alt.lastReadTime,
+                            alt.charOffset
+                        )
+                    }
+                    PositionHistoryManager.clearPendingCloudConflict(appCtx, sha1)
+                    val localNow = System.currentTimeMillis()
+                    val db = AppDatabase.getDatabase(appCtx)
+                    db.bookDao().updateProgressAndPage(
+                        sha1 = sha1,
+                        charOffset = check.localOffset,
+                        pageIndex = check.localPage,
+                        totalChars = book.totalCharacters.takeIf { it > 0 } ?: check.cloudTotalChars,
+                        timestamp = localNow
+                    )
+                    SyncSettingsManager.markProgressPushed(appCtx, sha1, check.localOffset, localNow)
+                    val pushed = runCatching {
+                        CloudProgressSyncHelper.pushProgressToConfiguredBackends(
+                            context = appCtx,
+                            sha1 = sha1,
+                            progressChar = check.localOffset,
+                            respectGlobalCancel = false,
+                            forceOverwriteRemote = true
+                        )
+                    }.getOrDefault(false)
+                    withContext(Dispatchers.Main) {
+                        if (!isAdded) return@withContext
+                        val suffix = if (pushed) " · отправлено в облака" else ""
+                        CustomToast.show(ctx, "«${book.title}»: оставлено ${check.localPercent}%$suffix")
+                        showNextPendingConflict(queue)
+                    }
+                }
+            }
+        )
     }
 
     private fun showDuplicatesResolutionDialog(groups: List<com.nightread.app.data.DuplicateGroup>) {

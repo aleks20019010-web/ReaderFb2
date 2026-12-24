@@ -50,6 +50,7 @@ interface SyncBackend {
 
     suspend fun ensureDirectory(context: Context, path: String): Boolean
     suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem>
+    suspend fun listFilesFast(context: Context, folderPath: String): List<ResourceItem> = listFiles(context, folderPath)
     suspend fun listFolders(context: Context, folderPath: String = "/", throwOnError: Boolean = false): List<ResourceItem>
 
     suspend fun downloadFile(context: Context, remotePath: String, destinationFile: File): Boolean
@@ -133,7 +134,7 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
             }
             current += "/$segment"
             try {
-                val resp = YandexDiskManager.api.createDirectory(authHeader, current)
+                val resp = YandexDiskManager.profileApi.createDirectory(authHeader, current)
                 if (resp.code() == 401) {
                     YandexDiskManager.clearToken(context)
                     throw retrofit2.HttpException(resp)
@@ -165,6 +166,18 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
         )
     }
 
+    override suspend fun listFilesFast(context: Context, folderPath: String): List<ResourceItem> {
+        val token = YandexDiskManager.getToken(context)
+            ?: throw IllegalStateException("Ошибка авторизации Яндекс Диска: отсутствует токен")
+        return YandexDiskManager.getAllFilesFromFolder(
+            context = context,
+            authHeader = "OAuth $token",
+            path = normalizePath(folderPath),
+            throwOnError = true,
+            fastMode = true
+        )
+    }
+
     override suspend fun listFolders(context: Context, folderPath: String, throwOnError: Boolean): List<ResourceItem> {
         return YandexDiskManager.getFolders(context, normalizePath(folderPath), throwOnError = throwOnError)
     }
@@ -192,7 +205,7 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
             currentCoroutineContext().ensureActive()
             if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val clean = normalizePath(remotePath)
-            val meta = YandexDiskManager.api.getResource("OAuth $token", clean, limit = 1)
+            val meta = YandexDiskManager.profileApi.getResource("OAuth $token", clean, limit = 1)
             ResourceItem(
                 name = meta.name ?: java.io.File(clean).name,
                 type = meta.type ?: "file",
@@ -214,8 +227,8 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
             currentCoroutineContext().ensureActive()
             if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val clean = normalizePath(remotePath)
-            val link = YandexDiskManager.api.getDownloadLink("OAuth $token", clean)
-            val text = YandexDiskManager.api.downloadFile(link.href).string()
+            val link = YandexDiskManager.profileApi.getDownloadLink("OAuth $token", clean)
+            val text = YandexDiskManager.profileApi.downloadFile(link.href).use { it.string() }
             CloudTextResult.Found(text)
         } catch (e: CancellationException) {
             throw e
@@ -246,7 +259,7 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
             currentCoroutineContext().ensureActive()
             if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val link = try {
-                YandexDiskManager.api.getUploadLink(authHeader, cleanPath)
+                YandexDiskManager.profileApi.getUploadLink(authHeader, cleanPath)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: retrofit2.HttpException) {
@@ -261,12 +274,12 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
                     if (parentDir.isNotBlank() && parentDir != "/" && parentDir != syncFolder) {
                         ensureDirectory(context, parentDir)
                     }
-                    YandexDiskManager.api.getUploadLink(authHeader, cleanPath)
+                    YandexDiskManager.profileApi.getUploadLink(authHeader, cleanPath)
                 } else {
                     throw e
                 }
             }
-            val resp = YandexDiskManager.api.uploadFile(
+            val resp = YandexDiskManager.profileApi.uploadFile(
                 link.href,
                 json.toByteArray(StandardCharsets.UTF_8).toRequestBody("application/json".toMediaType())
             )
@@ -315,6 +328,10 @@ class KaraDavSyncBackend(private val context: Context) : SyncBackend {
 
     override suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem> {
         return KaraDavManager.listFiles(context, normalizePath(folderPath))
+    }
+
+    override suspend fun listFilesFast(context: Context, folderPath: String): List<ResourceItem> {
+        return KaraDavManager.listFiles(context, normalizePath(folderPath), fastMetadata = true)
     }
 
     override suspend fun listFolders(context: Context, folderPath: String, throwOnError: Boolean): List<ResourceItem> {
@@ -399,19 +416,25 @@ object SyncBackendFactory {
 object CloudProgressSyncHelper {
     private const val TAG = "CloudProgressSyncHelper"
     private const val TOMBSTONE_RETENTION_MS = 90L * 24L * 60L * 60L * 1000L
+    private const val META_STEP_TIMEOUT_MS = 12_000L
 
     suspend fun pushProgressToConfiguredBackends(
         context: Context,
         sha1: String,
         progressChar: Int,
-        respectGlobalCancel: Boolean = true
+        respectGlobalCancel: Boolean = true,
+        forceOverwriteRemote: Boolean = false
     ): Boolean = withContext(Dispatchers.IO) {
         val backends = SyncBackendFactory.getConfiguredBackends(context)
         if (backends.isEmpty()) return@withContext false
 
         val database = AppDatabase.getDatabase(context)
         val book = database.bookDao().getBookBySha1(sha1) ?: return@withContext false
-        val effectiveChar = maxOf(progressChar, book.currentProgressChar)
+        val effectiveChar = if (forceOverwriteRemote) {
+            progressChar.coerceAtLeast(0)
+        } else {
+            maxOf(progressChar, book.currentProgressChar)
+        }
         if (effectiveChar <= 0 && book.currentPageIndex <= 0) {
             Log.d(TAG, "Skipping progress push for unstarted book $sha1")
             return@withContext false
@@ -458,37 +481,39 @@ object CloudProgressSyncHelper {
                 val progressPath = backend.normalizePath("$folder/Progress/$syncKey.json")
 
                 // Protect existing further cloud progress from being silently overwritten after reinstall / on a new device.
-                val existingRemote = try {
-                    kotlinx.coroutines.withTimeoutOrNull(8_000L) {
-                        val existingJson = backend.downloadText(context, progressPath)
-                        if (!existingJson.isNullOrBlank()) progressAdapter.fromJson(existingJson) else null
+                if (!forceOverwriteRemote) {
+                    val existingRemote = try {
+                        kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                            val existingJson = backend.downloadText(context, progressPath)
+                            if (!existingJson.isNullOrBlank()) progressAdapter.fromJson(existingJson) else null
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                }
-                if (existingRemote != null && BookReadingStatus.isLocalFarBehindCloud(effectiveBookForCheck, existingRemote)) {
-                    val isAnotherDevice = existingRemote.deviceId.isBlank() || existingRemote.deviceId != myDeviceId
-                    val dismissed = SyncSettingsManager.isCloudConflictDismissed(
-                        context,
-                        sha1,
-                        existingRemote.lastReadTime,
-                        existingRemote.charOffset
-                    )
-                    if ((isAnotherDevice || neverPushedHere) && !dismissed) {
-                        Log.w(
-                            TAG,
-                            "Skipping progress overwrite on ${backend.displayName} for $syncKey: local offset=$effectiveChar page=${book.currentPageIndex} is behind cloud offset=${existingRemote.charOffset} page=${existingRemote.page}"
+                    if (existingRemote != null && BookReadingStatus.isLocalFarBehindCloud(effectiveBookForCheck, existingRemote)) {
+                        val isAnotherDevice = existingRemote.deviceId.isBlank() || existingRemote.deviceId != myDeviceId
+                        val dismissed = SyncSettingsManager.isCloudConflictDismissed(
+                            context,
+                            sha1,
+                            existingRemote.lastReadTime,
+                            existingRemote.charOffset
                         )
-                        PositionHistoryManager.savePendingCloudConflict(
-                            context = context,
-                            sha1 = sha1,
-                            backendName = backend.displayName,
-                            payload = existingRemote
-                        )
-                        anyProtected = true
-                        continue
+                        if ((isAnotherDevice || neverPushedHere) && !dismissed) {
+                            Log.w(
+                                TAG,
+                                "Skipping progress overwrite on ${backend.displayName} for $syncKey: local offset=$effectiveChar page=${book.currentPageIndex} is behind cloud offset=${existingRemote.charOffset} page=${existingRemote.page}"
+                            )
+                            PositionHistoryManager.savePendingCloudConflict(
+                                context = context,
+                                sha1 = sha1,
+                                backendName = backend.displayName,
+                                payload = existingRemote
+                            )
+                            anyProtected = true
+                            continue
+                        }
                     }
                 }
 
@@ -538,8 +563,77 @@ object CloudProgressSyncHelper {
         val localAnchorSnippet: String,
         val isRegression: Boolean,
         val autoApply: Boolean,
-        val history: List<ProgressHistoryPoint>
+        val history: List<ProgressHistoryPoint>,
+        val alternateOptions: List<PositionHistoryManager.PendingCloudConflictOption> = emptyList()
     )
+
+    private fun computeCloudPercent(localBook: BookEntity, payload: BookProgressPayload, fallbackPercent: Int): Int {
+        val effectiveTotalChars = when {
+            payload.totalChars > 0 -> payload.totalChars
+            localBook.totalCharacters > 0 -> localBook.totalCharacters
+            else -> maxOf(payload.charOffset, 1000)
+        }
+        return when {
+            BookReadingStatus.isCloudFinished(payload) -> 100
+            payload.progress > 0 -> payload.progress.coerceIn(1, 99)
+            effectiveTotalChars > 0 && payload.charOffset > 0 ->
+                ((payload.charOffset.toDouble() * 100.0) / effectiveTotalChars.toDouble()).toInt().coerceIn(1, 99)
+            else -> fallbackPercent
+        }
+    }
+
+    /**
+     * Converts a stored PendingCloudConflict into a UI-ready BookEntity + CloudBookProgressCheck
+     * so the user can resolve conflicts straight from the Sync screen.
+     */
+    suspend fun buildConflictCheckForPending(
+        context: Context,
+        pending: PositionHistoryManager.PendingCloudConflict
+    ): Pair<BookEntity, CloudBookProgressCheck>? = withContext(Dispatchers.IO) {
+        val database = AppDatabase.getDatabase(context)
+        val localBook = database.bookDao().getBookBySha1(pending.sha1) ?: return@withContext null
+        val localPercent = BookReadingStatus.displayProgressPercent(localBook)
+        val localAnchorSnippet = ReadingPositionAnchorHelper.getLastAnchorSnippet(context, pending.sha1)
+        val payload = BookProgressPayload(
+            sha1 = pending.sha1,
+            page = pending.page,
+            charOffset = pending.charOffset,
+            progress = pending.progress,
+            lastReadTime = pending.lastReadTime,
+            totalChars = pending.totalChars,
+            anchorSnippet = pending.anchorSnippet,
+            deviceName = pending.deviceName,
+            history = pending.history
+        )
+        val isRegression = BookReadingStatus.isBackwardRegression(localBook, payload)
+        val resolved = if (!isRegression) BookReadingStatus.resolveIncomingCloudProgress(localBook, payload) else null
+        val effectiveTotalChars = when {
+            payload.totalChars > 0 -> payload.totalChars
+            localBook.totalCharacters > 0 -> localBook.totalCharacters
+            else -> maxOf(payload.charOffset, 1000)
+        }
+        val cloudPercent = computeCloudPercent(localBook, payload, localPercent)
+        localBook to CloudBookProgressCheck(
+            backendName = pending.backendName,
+            deviceName = pending.deviceName.ifBlank { "Другое устройство" },
+            resolved = resolved,
+            cloudOffset = pending.charOffset,
+            cloudPage = pending.page,
+            cloudPercent = cloudPercent,
+            cloudTotalChars = effectiveTotalChars,
+            cloudTimestamp = pending.lastReadTime,
+            cloudAnchorSnippet = pending.anchorSnippet,
+            localOffset = localBook.currentProgressChar,
+            localPage = localBook.currentPageIndex,
+            localPercent = localPercent,
+            localTimestamp = localBook.lastReadTime,
+            localAnchorSnippet = localAnchorSnippet,
+            isRegression = isRegression,
+            autoApply = false,
+            history = PositionHistoryManager.getHistoryForBook(context, pending.sha1),
+            alternateOptions = pending.alternateOptions
+        )
+    }
 
     /**
      * Lightweight single-book check against configured cloud backends (Yandex Disk / KaraDAV)
@@ -565,8 +659,7 @@ object CloudProgressSyncHelper {
         val progressAdapter = YandexDiskManager.moshi.adapter(BookProgressPayload::class.java)
         val manifestAdapter = YandexDiskManager.moshi.adapter(SyncManifestPayload::class.java)
 
-        var bestBackendName: String? = null
-        var bestPayload: BookProgressPayload? = null
+        val backendCandidates = LinkedHashMap<String, BookProgressPayload>()
 
         for (backend in backends) {
             currentCoroutineContext().ensureActive()
@@ -574,7 +667,9 @@ object CloudProgressSyncHelper {
             try {
                 val folder = backend.resolveSyncFolder(context)
                 val progressPath = backend.normalizePath("$folder/Progress/$syncKey.json")
-                val rawJson = backend.downloadText(context, progressPath)
+                val rawJson = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                    backend.downloadText(context, progressPath)
+                }
                 var payload = if (!rawJson.isNullOrBlank()) {
                     runCatching { progressAdapter.fromJson(rawJson) }.getOrNull()
                 } else {
@@ -582,7 +677,9 @@ object CloudProgressSyncHelper {
                 }
                 if (payload == null) {
                     val manifestPath = backend.normalizePath("$folder/sync_index.json")
-                    val manifestJson = backend.downloadText(context, manifestPath)
+                    val manifestJson = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                        backend.downloadText(context, manifestPath)
+                    }
                     val manifest = if (!manifestJson.isNullOrBlank()) {
                         runCatching { manifestAdapter.fromJson(manifestJson) }.getOrNull()
                     } else {
@@ -599,13 +696,7 @@ object CloudProgressSyncHelper {
                 }
                 if (!BookReadingStatus.isCloudPayloadNonZero(payload)) continue
 
-                if (bestPayload == null ||
-                    payload.lastReadTime > bestPayload.lastReadTime ||
-                    (payload.lastReadTime == bestPayload.lastReadTime && payload.charOffset > bestPayload.charOffset)
-                ) {
-                    bestPayload = payload
-                    bestBackendName = backend.displayName
-                }
+                backendCandidates[backend.displayName] = payload
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -618,8 +709,8 @@ object CloudProgressSyncHelper {
             PositionHistoryManager.mergeWithCloudHistory(context, sha1, pendingConflict.history)
         }
 
-        if (bestPayload == null && pendingConflict != null) {
-            bestPayload = BookProgressPayload(
+        if (pendingConflict != null && !backendCandidates.containsKey(pendingConflict.backendName)) {
+            backendCandidates[pendingConflict.backendName] = BookProgressPayload(
                 sha1 = syncKey,
                 page = pendingConflict.page,
                 charOffset = pendingConflict.charOffset,
@@ -630,11 +721,58 @@ object CloudProgressSyncHelper {
                 deviceName = pendingConflict.deviceName,
                 history = pendingConflict.history
             )
-            bestBackendName = pendingConflict.backendName
+        }
+        if (pendingConflict != null) {
+            for (alt in pendingConflict.alternateOptions) {
+                if (!backendCandidates.containsKey(alt.backendName)) {
+                    backendCandidates[alt.backendName] = BookProgressPayload(
+                        sha1 = syncKey,
+                        page = alt.page,
+                        charOffset = alt.charOffset,
+                        progress = alt.progress,
+                        lastReadTime = alt.lastReadTime,
+                        totalChars = alt.totalChars,
+                        anchorSnippet = alt.anchorSnippet,
+                        deviceName = alt.deviceName
+                    )
+                }
+            }
         }
 
-        val candidate = bestPayload ?: return@withContext null
-        val backendName = bestBackendName ?: "Облако"
+        val sortedCandidates = backendCandidates.entries.sortedWith(
+            compareByDescending<Map.Entry<String, BookProgressPayload>> { it.value.lastReadTime }
+                .thenByDescending { it.value.charOffset }
+        )
+        val primaryEntry = sortedCandidates.firstOrNull() ?: return@withContext null
+        val backendName = primaryEntry.key
+        val candidate = primaryEntry.value
+
+        val alternateOptions = sortedCandidates.drop(1)
+            .filter { (_, other) ->
+                val charDiff = kotlin.math.abs(other.charOffset - candidate.charOffset)
+                val otherPct = computeCloudPercent(localBook, other, localPercent)
+                val candPct = computeCloudPercent(localBook, candidate, localPercent)
+                charDiff >= 500 ||
+                    kotlin.math.abs(otherPct - candPct) >= 1 ||
+                    (other.page > 0 && candidate.page > 0 && kotlin.math.abs(other.page - candidate.page) >= 2)
+            }
+            .map { (altBackend, altPayload) ->
+                val altTotalChars = when {
+                    altPayload.totalChars > 0 -> altPayload.totalChars
+                    localBook.totalCharacters > 0 -> localBook.totalCharacters
+                    else -> maxOf(altPayload.charOffset, 1000)
+                }
+                PositionHistoryManager.PendingCloudConflictOption(
+                    backendName = altBackend,
+                    charOffset = altPayload.charOffset,
+                    page = altPayload.page,
+                    progress = computeCloudPercent(localBook, altPayload, localPercent),
+                    totalChars = altTotalChars,
+                    lastReadTime = altPayload.lastReadTime,
+                    anchorSnippet = altPayload.anchorSnippet,
+                    deviceName = altPayload.deviceName.ifBlank { "Другое устройство" }
+                )
+            }
 
         if (!localHasProgress) {
             val resolved = BookReadingStatus.resolveIncomingCloudProgress(localBook, candidate) ?: return@withContext null
@@ -656,23 +794,27 @@ object CloudProgressSyncHelper {
                 localTimestamp = localBook.lastReadTime,
                 localAnchorSnippet = localAnchorSnippet,
                 isRegression = false,
-                autoApply = true,
-                history = PositionHistoryManager.getHistoryForBook(context, sha1)
+                autoApply = alternateOptions.isEmpty(),
+                history = PositionHistoryManager.getHistoryForBook(context, sha1),
+                alternateOptions = alternateOptions
             )
         }
 
-        if (SyncSettingsManager.isCloudConflictDismissed(context, sha1, candidate.lastReadTime, candidate.charOffset)) {
+        if (SyncSettingsManager.isCloudConflictDismissed(context, sha1, candidate.lastReadTime, candidate.charOffset) &&
+            alternateOptions.isEmpty()
+        ) {
             return@withContext null
         }
 
         val isRegression = BookReadingStatus.isBackwardRegression(localBook, candidate)
         val isLocalFarBehind = BookReadingStatus.isLocalFarBehindCloud(localBook, candidate)
         val isMeaningful = BookReadingStatus.isMeaningfulDivergence(localBook, candidate)
-        if (!isMeaningful && !isRegression && !isLocalFarBehind) return@withContext null
+        if (!isMeaningful && !isRegression && !isLocalFarBehind && alternateOptions.isEmpty()) return@withContext null
 
         val lastPushedTs = SyncSettingsManager.getLastPushedTimestamp(context, sha1)
         val isAnotherDevice = candidate.deviceId.isBlank() || candidate.deviceId != myDeviceId
         val shouldSurfaceConflict = when {
+            alternateOptions.isNotEmpty() -> true
             pendingConflict != null && candidate.lastReadTime >= pendingConflict.lastReadTime -> true
             candidate.lastReadTime > localBook.lastReadTime -> true
             isLocalFarBehind && (isAnotherDevice || neverPushedHere) -> true
@@ -691,13 +833,15 @@ object CloudProgressSyncHelper {
             localBook.totalCharacters > 0 -> localBook.totalCharacters
             else -> maxOf(candidate.charOffset, 1000)
         }
-        val cloudPercent = when {
-            BookReadingStatus.isCloudFinished(candidate) -> 100
-            candidate.progress > 0 -> candidate.progress.coerceIn(1, 99)
-            effectiveTotalChars > 0 && candidate.charOffset > 0 ->
-                ((candidate.charOffset.toDouble() * 100.0) / effectiveTotalChars.toDouble()).toInt().coerceIn(1, 99)
-            else -> localPercent
-        }
+        val cloudPercent = computeCloudPercent(localBook, candidate, localPercent)
+
+        PositionHistoryManager.savePendingCloudConflict(
+            context = context,
+            sha1 = sha1,
+            backendName = backendName,
+            payload = candidate,
+            alternateOptions = alternateOptions
+        )
 
         CloudBookProgressCheck(
             backendName = backendName,
@@ -716,7 +860,8 @@ object CloudProgressSyncHelper {
             localAnchorSnippet = localAnchorSnippet,
             isRegression = isRegression,
             autoApply = false,
-            history = PositionHistoryManager.getHistoryForBook(context, sha1)
+            history = PositionHistoryManager.getHistoryForBook(context, sha1),
+            alternateOptions = alternateOptions
         )
     }
 
@@ -927,7 +1072,8 @@ object CloudProgressSyncHelper {
         resolvedFolder: String? = null,
         targetBookSha1: String? = null,
         knownMetaRevisions: Map<String, Long> = emptyMap(),
-        onMetaRevisionsUpdated: ((Map<String, Long>) -> Unit)? = null
+        onMetaRevisionsUpdated: ((Map<String, Long>) -> Unit)? = null,
+        onProgress: ((completed: Int, total: Int, label: String) -> Unit)? = null
     ): Pair<Int, Int> = withContext(Dispatchers.IO) {
         if (!backend.isConfigured(context) || !backend.hasNetworkConnection(context)) return@withContext (0 to 0)
         currentCoroutineContext().ensureActive()
@@ -1014,13 +1160,22 @@ object CloudProgressSyncHelper {
         val legacyBookmarksByKey = HashMap<String, MutableList<BookmarkSyncPayload>>()
         var legacyMigrationAttempted = false
         var legacyDownloadError = false
+        val backendUnreachable = java.util.concurrent.atomic.AtomicBoolean(false)
 
         if (targetBookSha1 == null && !SyncSettingsManager.isLegacyMetaMigrated(context, backend.provider, folder)) {
             legacyMigrationAttempted = true
             val legacyNotesAdapter = YandexDiskManager.moshi.adapter(SyncNotesBundlePayload::class.java)
-            when (val res = backend.downloadTextDetailed(context, backend.normalizePath("$folder/sync_notes.json"))) {
+            val legacyNotesRes = kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
+                backend.downloadTextDetailed(context, backend.normalizePath("$folder/sync_notes.json"))
+            }
+            when (legacyNotesRes) {
+                null -> {
+                    Log.w(TAG, "[${backend.displayName}] Timeout reading legacy sync_notes.json; aborting meta stage")
+                    legacyDownloadError = true
+                    backendUnreachable.set(true)
+                }
                 is CloudTextResult.Found -> {
-                    val items = runCatching { legacyNotesAdapter.fromJson(res.text)?.notes.orEmpty() }
+                    val items = runCatching { legacyNotesAdapter.fromJson(legacyNotesRes.text)?.notes.orEmpty() }
                         .getOrElse { emptyList() }
                     for (item in items) {
                         val sk = item.syncKey.ifBlank { resolveSyncKey(item.bookId, item.bookTitle) }
@@ -1039,32 +1194,52 @@ object CloudProgressSyncHelper {
                     }
                 }
                 is CloudTextResult.NotFound -> Unit
-                is CloudTextResult.Error -> legacyDownloadError = true
-            }
-
-            val legacyBookmarksAdapter = YandexDiskManager.moshi.adapter(SyncBookmarksBundlePayload::class.java)
-            when (val res = backend.downloadTextDetailed(context, backend.normalizePath("$folder/sync_bookmarks.json"))) {
-                is CloudTextResult.Found -> {
-                    val items = runCatching { legacyBookmarksAdapter.fromJson(res.text)?.bookmarks.orEmpty() }
-                        .getOrElse { emptyList() }
-                    for (item in items) {
-                        val sk = item.syncKey.ifBlank { resolveSyncKey(item.bookSha1, item.bookTitle) }
-                        if (sk.isBlank()) continue
-                        val uuid = item.syncUuid.ifBlank {
-                            BookmarkSyncManager.deterministicLegacyUuid(item.bookTitle, item.charOffset, item.snippet)
-                        }
-                        val delKey = BookmarkSyncManager.buildSyncKey(item.bookTitle, item.charOffset, item.snippet)
-                        val converted = item.copy(
-                            syncKey = sk,
-                            syncUuid = uuid,
-                            updatedAt = maxOf(item.updatedAt, item.timestamp),
-                            isDeleted = item.isDeleted || (delKey in deletedBookmarkKeys)
-                        )
-                        legacyBookmarksByKey.getOrPut(sk) { mutableListOf() }.add(converted)
+                is CloudTextResult.Error -> {
+                    legacyDownloadError = true
+                    if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(legacyNotesRes.error)) {
+                        backendUnreachable.set(true)
                     }
                 }
-                is CloudTextResult.NotFound -> Unit
-                is CloudTextResult.Error -> legacyDownloadError = true
+            }
+
+            if (!backendUnreachable.get()) {
+                val legacyBookmarksAdapter = YandexDiskManager.moshi.adapter(SyncBookmarksBundlePayload::class.java)
+                val legacyBookmarksRes = kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
+                    backend.downloadTextDetailed(context, backend.normalizePath("$folder/sync_bookmarks.json"))
+                }
+                when (legacyBookmarksRes) {
+                    null -> {
+                        Log.w(TAG, "[${backend.displayName}] Timeout reading legacy sync_bookmarks.json; aborting meta stage")
+                        legacyDownloadError = true
+                        backendUnreachable.set(true)
+                    }
+                    is CloudTextResult.Found -> {
+                        val items = runCatching { legacyBookmarksAdapter.fromJson(legacyBookmarksRes.text)?.bookmarks.orEmpty() }
+                            .getOrElse { emptyList() }
+                        for (item in items) {
+                            val sk = item.syncKey.ifBlank { resolveSyncKey(item.bookSha1, item.bookTitle) }
+                            if (sk.isBlank()) continue
+                            val uuid = item.syncUuid.ifBlank {
+                                BookmarkSyncManager.deterministicLegacyUuid(item.bookTitle, item.charOffset, item.snippet)
+                            }
+                            val delKey = BookmarkSyncManager.buildSyncKey(item.bookTitle, item.charOffset, item.snippet)
+                            val converted = item.copy(
+                                syncKey = sk,
+                                syncUuid = uuid,
+                                updatedAt = maxOf(item.updatedAt, item.timestamp),
+                                isDeleted = item.isDeleted || (delKey in deletedBookmarkKeys)
+                            )
+                            legacyBookmarksByKey.getOrPut(sk) { mutableListOf() }.add(converted)
+                        }
+                    }
+                    is CloudTextResult.NotFound -> Unit
+                    is CloudTextResult.Error -> {
+                        legacyDownloadError = true
+                        if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(legacyBookmarksRes.error)) {
+                            backendUnreachable.set(true)
+                        }
+                    }
+                }
             }
         }
 
@@ -1074,17 +1249,37 @@ object CloudProgressSyncHelper {
 
         val remoteMetaByKey = HashMap<String, ResourceItem>()
         val candidateKeys = LinkedHashSet<String>()
+        var listFailed = false
 
         if (!targetBookSha1.isNullOrBlank()) {
             val targetTitle = localBooksBySha1[targetBookSha1]?.title.orEmpty()
             val targetKey = resolveSyncKey(targetBookSha1, targetTitle)
             if (targetKey.isNotBlank()) candidateKeys.add(targetKey)
-        } else {
+        } else if (!backendUnreachable.get()) {
             val remoteFiles = try {
-                backend.listFiles(context, metaFolder)
+                val fetched = kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
+                    backend.listFilesFast(context, metaFolder)
+                }
+                if (fetched == null) {
+                    Log.w(TAG, "[${backend.displayName}] Timeout listing Meta/; aborting meta stage")
+                    listFailed = true
+                    backendUnreachable.set(true)
+                    emptyList()
+                } else {
+                    fetched
+                }
             } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                if (SyncCancellationManager.isCancelled()) throw e
+                listFailed = true
+                backendUnreachable.set(true)
+                emptyList()
+            } catch (e: Exception) {
+                Log.w(TAG, "[${backend.displayName}] Failed listing Meta/: ${e.message}")
+                listFailed = true
+                if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(e)) {
+                    backendUnreachable.set(true)
+                }
                 emptyList()
             }
             for (item in remoteFiles) {
@@ -1102,15 +1297,22 @@ object CloudProgressSyncHelper {
             candidateKeys.addAll(legacyBookmarksByKey.keys)
         }
 
+        if (backendUnreachable.get()) {
+            Log.w(TAG, "[${backend.displayName}] Meta sync aborted early (backend unreachable); keeping dirty flags")
+            return@withContext (0 to 0)
+        }
+
         if (candidateKeys.isEmpty()) {
-            if (targetBookSha1 == null && legacyMigrationAttempted && !legacyDownloadError) {
+            if (targetBookSha1 == null && legacyMigrationAttempted && !legacyDownloadError && !listFailed) {
                 SyncSettingsManager.markLegacyMetaMigrated(context, backend.provider, folder)
             }
-            if (targetBookSha1 == null) {
-                SyncOutboxManager.markNotesSynced(context, syncStartedAt)
-                SyncOutboxManager.markBookmarksSynced(context, syncStartedAt)
-            } else {
-                SyncOutboxManager.markBookMetaSynced(context, targetBookSha1, syncStartedAt)
+            if (!listFailed && !legacyDownloadError) {
+                if (targetBookSha1 == null) {
+                    SyncOutboxManager.markNotesSynced(context, syncStartedAt)
+                    SyncOutboxManager.markBookmarksSynced(context, syncStartedAt)
+                } else {
+                    SyncOutboxManager.markBookMetaSynced(context, targetBookSha1, syncStartedAt)
+                }
             }
             return@withContext (0 to 0)
         }
@@ -1145,6 +1347,9 @@ object CloudProgressSyncHelper {
         val downloadedBundles = ConcurrentHashMap<String, BookMetaBundlePayload?>()
         val downloadErrors = ConcurrentHashMap<String, Boolean>()
         if (keysToProcess.isNotEmpty()) {
+            val totalMeta = keysToProcess.size
+            val doneCounter = java.util.concurrent.atomic.AtomicInteger(0)
+            onProgress?.invoke(0, totalMeta, "Заметки и закладки")
             val sem = Semaphore(4)
             coroutineScope {
                 keysToProcess.map { sk ->
@@ -1152,14 +1357,35 @@ object CloudProgressSyncHelper {
                         sem.withPermit {
                             currentCoroutineContext().ensureActive()
                             if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
+                            if (backendUnreachable.get()) {
+                                downloadErrors[sk] = true
+                                val done = doneCounter.incrementAndGet()
+                                onProgress?.invoke(done, totalMeta, "Пропуск заметок")
+                                return@withPermit
+                            }
                             val remotePath = backend.normalizePath("$metaFolder/$sk.json")
-                            when (val res = backend.downloadTextDetailed(context, remotePath)) {
+                            val outcome = try {
+                                kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
+                                    backend.downloadTextDetailed(context, remotePath)
+                                }
+                            } catch (e: CancellationException) {
+                                currentCoroutineContext().ensureActive()
+                                if (SyncCancellationManager.isCancelled()) throw e
+                                backendUnreachable.set(true)
+                                null
+                            }
+                            when (outcome) {
+                                null -> {
+                                    Log.w(TAG, "Timeout downloading Meta $sk on ${backend.displayName}; aborting remaining meta downloads")
+                                    downloadErrors[sk] = true
+                                    backendUnreachable.set(true)
+                                }
                                 is CloudTextResult.Found -> {
-                                    if (res.text.isBlank()) {
+                                    if (outcome.text.isBlank()) {
                                         downloadedBundles[sk] = null
                                     } else {
                                         try {
-                                            downloadedBundles[sk] = metaAdapter.fromJson(res.text)
+                                            downloadedBundles[sk] = metaAdapter.fromJson(outcome.text)
                                         } catch (e: CancellationException) {
                                             throw e
                                         } catch (e: Exception) {
@@ -1170,10 +1396,15 @@ object CloudProgressSyncHelper {
                                 }
                                 is CloudTextResult.NotFound -> downloadedBundles[sk] = null
                                 is CloudTextResult.Error -> {
-                                    Log.w(TAG, "Error downloading Meta $sk on ${backend.displayName}: ${res.error.message}")
+                                    Log.w(TAG, "Error downloading Meta $sk on ${backend.displayName}: ${outcome.error.message}")
                                     downloadErrors[sk] = true
+                                    if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(outcome.error)) {
+                                        backendUnreachable.set(true)
+                                    }
                                 }
                             }
+                            val done = doneCounter.incrementAndGet()
+                            onProgress?.invoke(done, totalMeta, "Заметки и закладки")
                         }
                     }
                 }.awaitAll()
@@ -1185,6 +1416,7 @@ object CloudProgressSyncHelper {
         var downloadedCount = 0
         var uploadedCount = 0
         var ensuredMetaDir = false
+        var uploadFailed = false
 
         for (sk in keysToProcess) {
             if (downloadErrors[sk] == true) continue
@@ -1518,9 +1750,30 @@ object CloudProgressSyncHelper {
             val currentRemoteRev = maxOf(remoteItemMod, remoteBundle?.lastUpdated ?: 0L)
 
             if (bookNeedsUpload || (remoteBundle == null && (mergedNoteMap.isNotEmpty() || mergedBmMap.isNotEmpty()))) {
+                if (backendUnreachable.get()) {
+                    uploadFailed = true
+                    continue
+                }
                 if (!ensuredMetaDir) {
-                    backend.ensureDirectory(context, folder)
-                    backend.ensureDirectory(context, metaFolder)
+                    val dirOk = try {
+                        kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
+                            backend.ensureDirectory(context, folder)
+                            backend.ensureDirectory(context, metaFolder)
+                            true
+                        } == true
+                    } catch (e: CancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        if (SyncCancellationManager.isCancelled()) throw e
+                        false
+                    } catch (e: Exception) {
+                        Log.w(TAG, "[${backend.displayName}] ensureDirectory($metaFolder) failed: ${e.message}")
+                        false
+                    }
+                    if (!dirOk) {
+                        backendUnreachable.set(true)
+                        uploadFailed = true
+                        continue
+                    }
                     ensuredMetaDir = true
                 }
                 val sampleBookSha1 = localNotes.firstOrNull()?.bookId
@@ -1541,13 +1794,30 @@ object CloudProgressSyncHelper {
                     notes = mergedNoteMap.values.sortedBy { it.charOffset },
                     bookmarks = mergedBmMap.values.sortedBy { it.charOffset }
                 )
-                val uploaded = backend.uploadJson(
-                    context,
-                    backend.normalizePath("$metaFolder/$sk.json"),
-                    metaAdapter.toJson(bundle)
-                )
+                val uploaded = try {
+                    kotlinx.coroutines.withTimeoutOrNull(META_STEP_TIMEOUT_MS) {
+                        backend.uploadJson(
+                            context,
+                            backend.normalizePath("$metaFolder/$sk.json"),
+                            metaAdapter.toJson(bundle)
+                        )
+                    } == true
+                } catch (e: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    if (SyncCancellationManager.isCancelled()) throw e
+                    false
+                } catch (e: Exception) {
+                    Log.w(TAG, "[${backend.displayName}] Upload failed for Meta $sk: ${e.message}")
+                    if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(e)) {
+                        backendUnreachable.set(true)
+                    }
+                    false
+                }
                 if (uploaded) {
                     resultingRevisions[sk] = now
+                } else {
+                    uploadFailed = true
+                    backendUnreachable.set(true)
                 }
             } else if (currentRemoteRev > 0L) {
                 resultingRevisions[sk] = currentRemoteRev
@@ -1563,20 +1833,28 @@ object CloudProgressSyncHelper {
         runCatching { noteDao.purgeOldDeletedNotes(tombstoneCutoff) }
         runCatching { bookmarkDao.purgeOldDeletedBookmarks(tombstoneCutoff) }
 
-        if (targetBookSha1 == null && legacyMigrationAttempted && !legacyDownloadError) {
+        val metaFullyHealthy = !backendUnreachable.get() && !listFailed && !legacyDownloadError && downloadErrors.isEmpty() && !uploadFailed
+        if (targetBookSha1 == null && legacyMigrationAttempted && !legacyDownloadError && !backendUnreachable.get() && !uploadFailed && downloadErrors.isEmpty()) {
             SyncSettingsManager.markLegacyMetaMigrated(context, backend.provider, folder)
         }
         if (targetBookSha1 == null) {
             onMetaRevisionsUpdated?.invoke(resultingRevisions)
-            SyncOutboxManager.markNotesSynced(context, syncStartedAt)
-            SyncOutboxManager.markBookmarksSynced(context, syncStartedAt)
-        } else {
+            if (metaFullyHealthy) {
+                SyncOutboxManager.markNotesSynced(context, syncStartedAt)
+                SyncOutboxManager.markBookmarksSynced(context, syncStartedAt)
+            } else {
+                Log.w(
+                    TAG,
+                    "[${backend.displayName}] Keeping notes/bookmarks dirty flags (unreachable=${backendUnreachable.get()}, listFailed=$listFailed, dlErrors=${downloadErrors.size}, uploadFailed=$uploadFailed)"
+                )
+            }
+        } else if (metaFullyHealthy) {
             SyncOutboxManager.markBookMetaSynced(context, targetBookSha1, syncStartedAt)
         }
 
         Log.d(
             TAG,
-            "[${backend.displayName}] BookMeta synced (${keysToProcess.size} books): downloaded=$downloadedCount, uploaded=$uploadedCount"
+            "[${backend.displayName}] BookMeta synced (${keysToProcess.size} books): downloaded=$downloadedCount, uploaded=$uploadedCount, healthy=$metaFullyHealthy"
         )
         downloadedCount to uploadedCount
     }

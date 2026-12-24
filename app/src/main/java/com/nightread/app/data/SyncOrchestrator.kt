@@ -172,7 +172,7 @@ class SyncOrchestrator(
 
             checkCancellation()
             val progressItems = try {
-                backend.listFiles(context, progressFolder)
+                backend.listFilesFast(context, progressFolder)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: retrofit2.HttpException) {
@@ -206,24 +206,60 @@ class SyncOrchestrator(
             if (itemsToFetch.isNotEmpty()) {
                 val progressSemaphore = Semaphore(10)
                 val progressFetchDone = java.util.concurrent.atomic.AtomicInteger(0)
+                val progressFetchAborted = java.util.concurrent.atomic.AtomicBoolean(false)
                 coroutineScope {
                     val progressJobs = itemsToFetch.map { item ->
                         async {
                             progressSemaphore.withPermit {
                                 checkCancellation()
+                                if (progressFetchAborted.get()) {
+                                    val done = progressFetchDone.incrementAndGet()
+                                    synchronized(progressTracker) {
+                                        progressTracker.updateProgress(
+                                            done,
+                                            itemsToFetch.size,
+                                            "Пропуск прогресса ($providerLabel): $done из ${itemsToFetch.size}"
+                                        )
+                                    }
+                                    return@withPermit
+                                }
                                 try {
                                     val cleanPath = backend.normalizePath(item.path.ifBlank { "$progressFolder/${item.name}" })
-                                    val jsonStr = backend.downloadText(context, cleanPath)
-                                    val cloudProgress = if (!jsonStr.isNullOrBlank()) progressAdapter.fromJson(jsonStr) else null
-                                    if (cloudProgress != null) {
-                                        cloudProgressMap.merge(cloudProgress.sha1, cloudProgress) { old, incoming ->
-                                            if (incoming.lastReadTime >= old.lastReadTime) incoming else old
+                                    val fetchOutcome = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                                        backend.downloadTextDetailed(context, cleanPath)
+                                    }
+                                    when (fetchOutcome) {
+                                        null -> {
+                                            Log.w(TAG, "[$providerLabel] Timeout downloading progress for ${item.name}; aborting remaining progress downloads")
+                                            progressFetchAborted.set(true)
+                                        }
+                                        is CloudTextResult.Found -> {
+                                            val jsonStr = fetchOutcome.text
+                                            val cloudProgress = if (jsonStr.isNotBlank()) progressAdapter.fromJson(jsonStr) else null
+                                            if (cloudProgress != null) {
+                                                cloudProgressMap.merge(cloudProgress.sha1, cloudProgress) { old, incoming ->
+                                                    if (incoming.lastReadTime >= old.lastReadTime) incoming else old
+                                                }
+                                            }
+                                        }
+                                        is CloudTextResult.NotFound -> Unit
+                                        is CloudTextResult.Error -> {
+                                            Log.e(TAG, "[$providerLabel] Error downloading progress for ${item.name}", fetchOutcome.error)
+                                            if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(fetchOutcome.error)) {
+                                                progressFetchAborted.set(true)
+                                            }
                                         }
                                     }
                                 } catch (e: CancellationException) {
-                                    throw e
+                                    currentCoroutineContext().ensureActive()
+                                    if (SyncCancellationManager.isCancelled()) throw e
+                                    Log.w(TAG, "[$providerLabel] Progress download cancelled for ${item.name}: ${e.message}")
+                                    progressFetchAborted.set(true)
                                 } catch (e: Exception) {
                                     Log.e(TAG, "[$providerLabel] Error downloading progress for ${item.name}", e)
+                                    if (CloudProfileSyncHelper.isConnectivityOrAuthFailure(e)) {
+                                        progressFetchAborted.set(true)
+                                    }
                                 } finally {
                                     val done = progressFetchDone.incrementAndGet()
                                     synchronized(progressTracker) {
@@ -354,7 +390,12 @@ class SyncOrchestrator(
                 backend = backend,
                 resolvedFolder = syncFolder,
                 knownMetaRevisions = cloudManifest?.metaRevisions.orEmpty(),
-                onMetaRevisionsUpdated = { updatedMetaRevisions = it }
+                onMetaRevisionsUpdated = { updatedMetaRevisions = it },
+                onProgress = { done, total, label ->
+                    synchronized(progressTracker) {
+                        progressTracker.updateProgress(done, total, "$label ($providerLabel): $done из $total")
+                    }
+                }
             )
 
             checkCancellation()
@@ -362,15 +403,37 @@ class SyncOrchestrator(
                 (if (SyncSettingsManager.isSyncProfileAndTtsEnabled(context)) 2 else 0) +
                 (if (SyncSettingsManager.isSyncReadingStatsEnabled(context)) 1 else 0)
             progressTracker.startStage("Синхронизация профиля", profileStepTotal, "Синхронизация профиля и статистики ($providerLabel)...")
-            val profileSyncTimestamps = CloudProfileSyncHelper.syncAllProfileData(
-                context = context,
-                backend = backend,
-                resolvedFolder = syncFolder,
-                knownManifest = cloudManifest,
-                onProgress = { step, total, label ->
-                    progressTracker.updateProgress(step, total, "$label ($providerLabel)...")
-                }
-            )
+            val profileSyncStartedAt = System.currentTimeMillis()
+            val profileSyncTimestamps = try {
+                CloudProfileSyncHelper.syncAllProfileData(
+                    context = context,
+                    backend = backend,
+                    resolvedFolder = syncFolder,
+                    knownManifest = cloudManifest,
+                    onProgress = { step, total, label ->
+                        progressTracker.updateProgress(step, total, "$label ($providerLabel)...")
+                    }
+                )
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                if (SyncCancellationManager.isCancelled()) throw e
+                Log.w(TAG, "[$providerLabel] Profile sync cancelled unexpectedly: ${e.message}")
+                ProfileSyncTimestamps(
+                    profileUpdatedAt = cloudManifest?.profileUpdatedAt ?: 0L,
+                    libraryFlagsUpdatedAt = cloudManifest?.libraryFlagsUpdatedAt ?: 0L,
+                    ttsDictionaryUpdatedAt = cloudManifest?.ttsDictionaryUpdatedAt ?: 0L,
+                    readingStatsUpdatedAt = cloudManifest?.readingStatsUpdatedAt ?: 0L
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "[$providerLabel] Profile sync failed; continuing main sync: ${e.message}")
+                ProfileSyncTimestamps(
+                    profileUpdatedAt = cloudManifest?.profileUpdatedAt ?: 0L,
+                    libraryFlagsUpdatedAt = cloudManifest?.libraryFlagsUpdatedAt ?: 0L,
+                    ttsDictionaryUpdatedAt = cloudManifest?.ttsDictionaryUpdatedAt ?: 0L,
+                    readingStatsUpdatedAt = cloudManifest?.readingStatsUpdatedAt ?: 0L
+                )
+            }
+            Log.d(TAG, "[$providerLabel] Profile sync stage finished in ${System.currentTimeMillis() - profileSyncStartedAt}ms")
 
             val uploadedCount = java.util.concurrent.atomic.AtomicInteger(0)
             val downloadedCount = java.util.concurrent.atomic.AtomicInteger(0)

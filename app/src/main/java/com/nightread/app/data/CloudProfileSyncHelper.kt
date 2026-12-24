@@ -23,22 +23,42 @@ data class ProfileSyncTimestamps(
  */
 object CloudProfileSyncHelper {
     private const val TAG = "CloudProfileSyncHelper"
-    private const val PROFILE_STEP_TIMEOUT_MS = 15_000L
+    private const val PROFILE_STEP_TIMEOUT_MS = 12_000L
+
+    internal fun isConnectivityOrAuthFailure(error: Throwable): Boolean {
+        return error is java.net.SocketTimeoutException ||
+            error is java.net.ConnectException ||
+            error is java.net.UnknownHostException ||
+            error is javax.net.ssl.SSLException ||
+            error is java.io.InterruptedIOException ||
+            error is java.io.EOFException ||
+            error is java.net.ProtocolException ||
+            (error is retrofit2.HttpException && (error.code() == 401 || error.code() == 403)) ||
+            error.message?.contains("HTTP 401", ignoreCase = true) == true ||
+            error.message?.contains("HTTP 403", ignoreCase = true) == true ||
+            error.message?.contains("unexpected end of stream", ignoreCase = true) == true
+    }
 
     private suspend fun runProfileStep(
         backendName: String,
         stepName: String,
         fallbackTs: Long,
+        onAbortRemaining: () -> Unit,
         block: suspend () -> Long
     ): Long {
+        val started = System.currentTimeMillis()
+        Log.d(TAG, "[$backendName] Starting $stepName")
         return try {
             val result = withTimeoutOrNull(PROFILE_STEP_TIMEOUT_MS) {
                 block()
             }
+            val elapsed = System.currentTimeMillis() - started
             if (result == null) {
-                Log.w(TAG, "[$backendName] $stepName timed out after ${PROFILE_STEP_TIMEOUT_MS}ms; continuing sync")
+                Log.w(TAG, "[$backendName] $stepName timed out after ${elapsed}ms; skipping remaining profile steps")
+                onAbortRemaining()
                 fallbackTs
             } else {
+                Log.d(TAG, "[$backendName] Finished $stepName in ${elapsed}ms")
                 result
             }
         } catch (e: CancellationException) {
@@ -48,6 +68,9 @@ object CloudProfileSyncHelper {
             fallbackTs
         } catch (e: Exception) {
             Log.w(TAG, "[$backendName] $stepName failed: ${e.message}")
+            if (isConnectivityOrAuthFailure(e)) {
+                onAbortRemaining()
+            }
             fallbackTs
         }
     }
@@ -94,98 +117,141 @@ object CloudProfileSyncHelper {
         currentCoroutineContext().ensureActive()
         if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
 
-        val folder = resolvedFolder ?: backend.resolveSyncFolder(context)
-        val profileFolder = backend.normalizePath("$folder/Profile")
-        var ensuredDir = false
-
-        suspend fun ensureDirIfNeeded() {
-            if (!ensuredDir) {
-                ensuredDir = ensureProfileDirectorySafe(context, backend, folder, profileFolder)
-            }
-        }
-
         val syncProfileAndTts = SyncSettingsManager.isSyncProfileAndTtsEnabled(context)
         val syncStats = SyncSettingsManager.isSyncReadingStatsEnabled(context)
 
         val totalSteps = 1 + (if (syncProfileAndTts) 2 else 0) + (if (syncStats) 1 else 0)
         var completedSteps = 0
+        val initialLabel = if (syncProfileAndTts) "Настройки читалки" else "Избранное и списки книг"
+        onProgress?.invoke(completedSteps, totalSteps, initialLabel)
+
+        val folder = resolvedFolder ?: backend.resolveSyncFolder(context)
+        val profileFolder = backend.normalizePath("$folder/Profile")
+        var ensuredDir = false
+        var backendUnreachable = false
+
+        suspend fun ensureDirIfNeeded(): Boolean {
+            if (backendUnreachable) return false
+            if (!ensuredDir) {
+                ensuredDir = ensureProfileDirectorySafe(context, backend, folder, profileFolder)
+                if (!ensuredDir) {
+                    backendUnreachable = true
+                }
+            }
+            return ensuredDir
+        }
 
         var outProfileTs = maxOf(
-            SettingsManager.getProfileModifiedAt(context),
+            runCatching { SettingsManager.getProfileModifiedAt(context) }.getOrDefault(0L),
             knownManifest?.profileUpdatedAt ?: 0L
         )
         var outFlagsTs = maxOf(
-            LibraryFlagsSyncStore.getLastUpdatedAt(context),
+            runCatching { LibraryFlagsSyncStore.getLastUpdatedAt(context) }.getOrDefault(0L),
             knownManifest?.libraryFlagsUpdatedAt ?: 0L
         )
         var outTtsTs = maxOf(
-            TtsPronunciationManager.getLastUpdatedAt(context),
+            runCatching { TtsPronunciationManager.getLastUpdatedAt(context) }.getOrDefault(0L),
             knownManifest?.ttsDictionaryUpdatedAt ?: 0L
         )
         var outStatsTs = maxOf(
-            ReadingStatsManager.getLastUpdatedAt(context),
+            runCatching { ReadingStatsManager.getLastUpdatedAt(context) }.getOrDefault(0L),
             knownManifest?.readingStatsUpdatedAt ?: 0L
         )
 
-        if (syncProfileAndTts) {
+        if (syncProfileAndTts && !backendUnreachable) {
             onProgress?.invoke(completedSteps, totalSteps, "Настройки читалки")
-            outProfileTs = runProfileStep(backend.displayName, "syncReaderProfile", outProfileTs) {
+            outProfileTs = runProfileStep(
+                backend.displayName,
+                "syncReaderProfile",
+                outProfileTs,
+                onAbortRemaining = { backendUnreachable = true }
+            ) {
                 syncReaderProfile(
                     context = context,
                     backend = backend,
                     profileFolder = profileFolder,
                     knownRemoteTs = knownManifest?.profileUpdatedAt ?: 0L,
+                    onNetworkFailure = { backendUnreachable = true },
                     ensureDir = { ensureDirIfNeeded() }
                 )
             }
             completedSteps++
             onProgress?.invoke(completedSteps, totalSteps, "Настройки читалки")
             currentCoroutineContext().ensureActive()
+        } else if (syncProfileAndTts) {
+            completedSteps++
         }
 
-        onProgress?.invoke(completedSteps, totalSteps, "Избранное и списки книг")
-        outFlagsTs = runProfileStep(backend.displayName, "syncLibraryFlags", outFlagsTs) {
-            syncLibraryFlags(
-                context = context,
-                backend = backend,
-                profileFolder = profileFolder,
-                knownRemoteTs = knownManifest?.libraryFlagsUpdatedAt ?: 0L,
-                ensureDir = { ensureDirIfNeeded() }
-            )
+        if (!backendUnreachable) {
+            onProgress?.invoke(completedSteps, totalSteps, "Избранное и списки книг")
+            outFlagsTs = runProfileStep(
+                backend.displayName,
+                "syncLibraryFlags",
+                outFlagsTs,
+                onAbortRemaining = { backendUnreachable = true }
+            ) {
+                syncLibraryFlags(
+                    context = context,
+                    backend = backend,
+                    profileFolder = profileFolder,
+                    knownRemoteTs = knownManifest?.libraryFlagsUpdatedAt ?: 0L,
+                    onNetworkFailure = { backendUnreachable = true },
+                    ensureDir = { ensureDirIfNeeded() }
+                )
+            }
+            completedSteps++
+            onProgress?.invoke(completedSteps, totalSteps, "Избранное и списки книг")
+            currentCoroutineContext().ensureActive()
+        } else {
+            completedSteps++
         }
-        completedSteps++
-        onProgress?.invoke(completedSteps, totalSteps, "Избранное и списки книг")
-        currentCoroutineContext().ensureActive()
 
-        if (syncProfileAndTts) {
+        if (syncProfileAndTts && !backendUnreachable) {
             onProgress?.invoke(completedSteps, totalSteps, "Словарь произношения TTS")
-            outTtsTs = runProfileStep(backend.displayName, "syncTtsDictionary", outTtsTs) {
+            outTtsTs = runProfileStep(
+                backend.displayName,
+                "syncTtsDictionary",
+                outTtsTs,
+                onAbortRemaining = { backendUnreachable = true }
+            ) {
                 syncTtsDictionary(
                     context = context,
                     backend = backend,
                     profileFolder = profileFolder,
                     knownRemoteTs = knownManifest?.ttsDictionaryUpdatedAt ?: 0L,
+                    onNetworkFailure = { backendUnreachable = true },
                     ensureDir = { ensureDirIfNeeded() }
                 )
             }
             completedSteps++
             onProgress?.invoke(completedSteps, totalSteps, "Словарь произношения TTS")
             currentCoroutineContext().ensureActive()
+        } else if (syncProfileAndTts) {
+            completedSteps++
         }
 
-        if (syncStats) {
+        if (syncStats && !backendUnreachable) {
             onProgress?.invoke(completedSteps, totalSteps, "Статистика чтения")
-            outStatsTs = runProfileStep(backend.displayName, "syncReadingStats", outStatsTs) {
+            outStatsTs = runProfileStep(
+                backend.displayName,
+                "syncReadingStats",
+                outStatsTs,
+                onAbortRemaining = { backendUnreachable = true }
+            ) {
                 syncReadingStats(
                     context = context,
                     backend = backend,
                     profileFolder = profileFolder,
                     knownRemoteTs = knownManifest?.readingStatsUpdatedAt ?: 0L,
+                    onNetworkFailure = { backendUnreachable = true },
                     ensureDir = { ensureDirIfNeeded() }
                 )
             }
             completedSteps++
             onProgress?.invoke(completedSteps, totalSteps, "Статистика чтения")
+        } else if (syncStats) {
+            completedSteps++
+            onProgress?.invoke(completedSteps, totalSteps, "Профиль: пропуск (нет ответа)")
         }
 
         ProfileSyncTimestamps(
@@ -293,6 +359,7 @@ object CloudProfileSyncHelper {
         profileFolder: String,
         knownRemoteTs: Long,
         forceUpload: Boolean = false,
+        onNetworkFailure: (() -> Unit)? = null,
         ensureDir: suspend () -> Unit
     ): Long {
         val syncStartedAt = System.currentTimeMillis()
@@ -353,6 +420,7 @@ object CloudProfileSyncHelper {
             }
             is CloudTextResult.Error -> {
                 Log.w(TAG, "[${backend.displayName}] Profile download failed: ${res.error.message}")
+                if (isConnectivityOrAuthFailure(res.error)) onNetworkFailure?.invoke()
                 maxOf(localTs, knownRemoteTs)
             }
         }
@@ -364,6 +432,7 @@ object CloudProfileSyncHelper {
         profileFolder: String,
         knownRemoteTs: Long,
         forceUpload: Boolean = false,
+        onNetworkFailure: (() -> Unit)? = null,
         ensureDir: suspend () -> Unit
     ): Long {
         val syncStartedAt = System.currentTimeMillis()
@@ -427,6 +496,7 @@ object CloudProfileSyncHelper {
             }
             is CloudTextResult.Error -> {
                 Log.w(TAG, "[${backend.displayName}] Library flags download failed: ${res.error.message}")
+                if (isConnectivityOrAuthFailure(res.error)) onNetworkFailure?.invoke()
                 maxOf(localTs, knownRemoteTs)
             }
         }
@@ -438,6 +508,7 @@ object CloudProfileSyncHelper {
         profileFolder: String,
         knownRemoteTs: Long,
         forceUpload: Boolean = false,
+        onNetworkFailure: (() -> Unit)? = null,
         ensureDir: suspend () -> Unit
     ): Long {
         val syncStartedAt = System.currentTimeMillis()
@@ -497,6 +568,7 @@ object CloudProfileSyncHelper {
             }
             is CloudTextResult.Error -> {
                 Log.w(TAG, "[${backend.displayName}] TTS dictionary download failed: ${res.error.message}")
+                if (isConnectivityOrAuthFailure(res.error)) onNetworkFailure?.invoke()
                 maxOf(localTs, knownRemoteTs)
             }
         }
@@ -508,6 +580,7 @@ object CloudProfileSyncHelper {
         profileFolder: String,
         knownRemoteTs: Long,
         forceUpload: Boolean = false,
+        onNetworkFailure: (() -> Unit)? = null,
         ensureDir: suspend () -> Unit
     ): Long {
         val syncStartedAt = System.currentTimeMillis()
@@ -567,6 +640,7 @@ object CloudProfileSyncHelper {
             }
             is CloudTextResult.Error -> {
                 Log.w(TAG, "[${backend.displayName}] Reading stats download failed: ${res.error.message}")
+                if (isConnectivityOrAuthFailure(res.error)) onNetworkFailure?.invoke()
                 maxOf(localTs, knownRemoteTs)
             }
         }

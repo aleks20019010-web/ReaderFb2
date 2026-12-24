@@ -177,6 +177,45 @@ object YandexDiskManager {
         }
     }
 
+    private val fastDns = object : okhttp3.Dns {
+        override fun lookup(hostname: String): List<java.net.InetAddress> {
+            val now = System.currentTimeMillis()
+            try {
+                val resolved = okhttp3.Dns.SYSTEM.lookup(hostname)
+                if (resolved.isNotEmpty()) {
+                    dnsCache[hostname] = CachedDnsEntry(resolved, now)
+                    return resolved
+                }
+            } catch (firstErr: java.net.UnknownHostException) {
+                Log.w(TAG, "Fast DNS lookup failed for $hostname: ${firstErr.message}")
+            }
+
+            val ctx = appContextRef
+            if (ctx != null) {
+                try {
+                    val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                    val activeNet = cm?.activeNetwork
+                    if (activeNet != null) {
+                        val viaActive = activeNet.getAllByName(hostname).toList()
+                        if (viaActive.isNotEmpty()) {
+                            dnsCache[hostname] = CachedDnsEntry(viaActive, now)
+                            return viaActive
+                        }
+                    }
+                } catch (netErr: Exception) {
+                    Log.w(TAG, "Fast DNS activeNetwork lookup failed for $hostname: ${netErr.message}")
+                }
+            }
+
+            val cached = dnsCache[hostname]
+            if (cached != null && cached.addresses.isNotEmpty() && (now - cached.resolvedAtMs) <= DNS_CACHE_TTL_MS) {
+                return cached.addresses
+            }
+
+            throw java.net.UnknownHostException("Unable to resolve host \"$hostname\"")
+        }
+    }
+
     private val okHttpClient = OkHttpClient.Builder()
         .connectionPool(okhttp3.ConnectionPool(8, 30, TimeUnit.SECONDS))
         .protocols(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1))
@@ -201,10 +240,30 @@ object YandexDiskManager {
             .build()
     }
 
+    private val profileOkHttpClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .dns(fastDns)
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(12, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+
     val api: YandexDiskApi by lazy {
         Retrofit.Builder()
             .baseUrl(BASE_URL)
             .client(okHttpClient)
+            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .build()
+            .create(YandexDiskApi::class.java)
+    }
+
+    val profileApi: YandexDiskApi by lazy {
+        Retrofit.Builder()
+            .baseUrl(BASE_URL)
+            .client(profileOkHttpClient)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
             .create(YandexDiskApi::class.java)
@@ -373,7 +432,7 @@ object YandexDiskManager {
             if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             try {
                 Log.d(TAG, "resolveCaseInsensitivePath: Resolving part '$part' in currentPath='$currentPath'")
-                val response = metadataApi.getResource(
+                val response = profileApi.getResource(
                     token = authHeader,
                     path = currentPath,
                     limit = 500,
@@ -413,7 +472,7 @@ object YandexDiskManager {
         val cleanPath = normalizePath(path)
         return try {
             Log.d(TAG, "checkPathExists: Checking cleanPath='$cleanPath'")
-            metadataApi.getResource(authHeader, cleanPath, limit = 1, fields = "type")
+            profileApi.getResource(authHeader, cleanPath, limit = 1, fields = "type")
             Log.d(TAG, "checkPathExists: Path '$cleanPath' exists (Code 200)")
             PathCheckStatus.EXISTS
         } catch (e: CancellationException) {
@@ -473,7 +532,8 @@ object YandexDiskManager {
         authHeader: String,
         path: String,
         onProgress: ((String) -> Unit)? = null,
-        throwOnError: Boolean = false
+        throwOnError: Boolean = false,
+        fastMode: Boolean = false
     ): List<ResourceItem> {
         val items = mutableListOf<ResourceItem>()
         var nextUrl: String? = null
@@ -484,9 +544,11 @@ object YandexDiskManager {
         val maxPages = 2000
         val seenNextUrls = HashSet<String>()
         val seenOffsets = HashSet<Int>()
+        val activeApi = if (fastMode) profileApi else metadataApi
+        val maxAttempts = if (fastMode) 1 else 3
 
         val cleanPath = normalizePath(path)
-        Log.d(TAG, "getAllFilesFromFolder: Starting listing for path='$cleanPath'. Prefix 'disk:' removed.")
+        Log.d(TAG, "getAllFilesFromFolder: Starting listing for path='$cleanPath' (fastMode=$fastMode). Prefix 'disk:' removed.")
 
         while (hasMore) {
             currentCoroutineContext().ensureActive()
@@ -497,13 +559,13 @@ object YandexDiskManager {
             }
 
             val response: ResourceResponse? = try {
-                retryWithDelay(maxAttempts = 3, initialDelayMs = 1500) {
+                retryWithDelay(maxAttempts = maxAttempts, initialDelayMs = 1500) {
                     if (!nextUrl.isNullOrBlank()) {
                         Log.d(TAG, "getAllFilesFromFolder: Fetching page $page via _links.next: $nextUrl")
-                        metadataApi.getResourcesByUrl(authHeader, nextUrl!!)
+                        activeApi.getResourcesByUrl(authHeader, nextUrl!!)
                     } else {
                         Log.d(TAG, "getAllFilesFromFolder: Fetching page $page via path: $cleanPath, limit=$limit, offset=$offset")
-                        metadataApi.getResource(authHeader, cleanPath, limit = limit, offset = offset)
+                        activeApi.getResource(authHeader, cleanPath, limit = limit, offset = offset)
                     }
                 }
             } catch (e: CancellationException) {

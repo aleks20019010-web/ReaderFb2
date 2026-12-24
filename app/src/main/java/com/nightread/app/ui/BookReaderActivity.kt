@@ -335,7 +335,8 @@ class BookReaderActivity : FragmentActivity() {
                 timestamp: Long,
                 anchorSnippet: String,
                 percent: Int,
-                toastMessage: String
+                toastMessage: String,
+                pushToClouds: Boolean = false
             ) {
                 lifecycleScope.launch(Dispatchers.IO) {
                     if (check.localOffset > 0) {
@@ -398,6 +399,17 @@ class BookReaderActivity : FragmentActivity() {
                         navigateToOffset(targetOffset)
                         CustomToast.show(this@BookReaderActivity, toastMessage)
                     }
+                    if (pushToClouds) {
+                        runCatching {
+                            com.nightread.app.data.CloudProgressSyncHelper.pushProgressToConfiguredBackends(
+                                context = applicationContext,
+                                sha1 = sha1,
+                                progressChar = targetOffset,
+                                respectGlobalCancel = false,
+                                forceOverwriteRemote = true
+                            )
+                        }
+                    }
                 }
             }
 
@@ -438,7 +450,8 @@ class BookReaderActivity : FragmentActivity() {
                                 timestamp = ts,
                                 anchorSnippet = anchor,
                                 percent = pct,
-                                toastMessage = "Переход к позиции $pct%"
+                                toastMessage = "Переход к позиции $pct%",
+                                pushToClouds = true
                             )
                         },
                         onKeepLocal = {
@@ -459,7 +472,59 @@ class BookReaderActivity : FragmentActivity() {
                                 check.cloudTimestamp,
                                 check.cloudOffset
                             )
+                            for (alt in check.alternateOptions) {
+                                com.nightread.app.data.PositionHistoryManager.recordPoint(
+                                    context = applicationContext,
+                                    sha1 = sha1,
+                                    charOffset = alt.charOffset,
+                                    page = alt.page,
+                                    totalChars = alt.totalChars,
+                                    anchorSnippet = alt.anchorSnippet,
+                                    reason = "cloud_skipped",
+                                    timestamp = alt.lastReadTime,
+                                    deviceName = alt.deviceName
+                                )
+                                com.nightread.app.data.SyncSettingsManager.recordDismissedCloudConflict(
+                                    applicationContext,
+                                    sha1,
+                                    alt.lastReadTime,
+                                    alt.charOffset
+                                )
+                            }
                             com.nightread.app.data.PositionHistoryManager.clearPendingCloudConflict(applicationContext, sha1)
+                            val localNow = System.currentTimeMillis()
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                val db = AppDatabase.getDatabase(applicationContext)
+                                db.bookDao().updateProgressAndPage(
+                                    sha1 = sha1,
+                                    charOffset = check.localOffset,
+                                    pageIndex = check.localPage,
+                                    totalChars = openedBookText.length.takeIf { it > 0 } ?: check.cloudTotalChars,
+                                    timestamp = localNow
+                                )
+                                com.nightread.app.data.SyncSettingsManager.markProgressPushed(
+                                    applicationContext,
+                                    sha1,
+                                    check.localOffset,
+                                    localNow
+                                )
+                                val pushed = runCatching {
+                                    com.nightread.app.data.CloudProgressSyncHelper.pushProgressToConfiguredBackends(
+                                        context = applicationContext,
+                                        sha1 = sha1,
+                                        progressChar = check.localOffset,
+                                        respectGlobalCancel = false,
+                                        forceOverwriteRemote = true
+                                    )
+                                }.getOrDefault(false)
+                                if (pushed) {
+                                    withContext(Dispatchers.Main) {
+                                        if (!isFinishing && !isDestroyed) {
+                                            CustomToast.show(this@BookReaderActivity, "Локальная позиция (${check.localPercent}%) отправлена в облака")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     )
                 }

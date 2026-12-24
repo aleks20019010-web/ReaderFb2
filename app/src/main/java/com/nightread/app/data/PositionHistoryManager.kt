@@ -1,6 +1,9 @@
 package com.nightread.app.data
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
@@ -16,6 +19,20 @@ object PositionHistoryManager {
     private const val MAX_POINTS = 12
     private val lock = Any()
 
+    private val _pendingConflictsCountFlow = MutableStateFlow(0)
+    val pendingConflictsCountFlow: StateFlow<Int> = _pendingConflictsCountFlow.asStateFlow()
+
+    data class PendingCloudConflictOption(
+        val backendName: String,
+        val charOffset: Int,
+        val page: Int,
+        val progress: Int,
+        val totalChars: Int,
+        val lastReadTime: Long,
+        val anchorSnippet: String,
+        val deviceName: String
+    )
+
     data class PendingCloudConflict(
         val sha1: String,
         val backendName: String,
@@ -26,7 +43,8 @@ object PositionHistoryManager {
         val lastReadTime: Long,
         val anchorSnippet: String,
         val deviceName: String,
-        val history: List<ProgressHistoryPoint>
+        val history: List<ProgressHistoryPoint>,
+        val alternateOptions: List<PendingCloudConflictOption> = emptyList()
     )
 
     fun recordPoint(
@@ -98,26 +116,87 @@ object PositionHistoryManager {
         }
     }
 
-    fun savePendingCloudConflict(context: Context, sha1: String, backendName: String, payload: BookProgressPayload) {
+    fun savePendingCloudConflict(
+        context: Context,
+        sha1: String,
+        backendName: String,
+        payload: BookProgressPayload,
+        alternateOptions: List<PendingCloudConflictOption> = emptyList()
+    ) {
         if (sha1.isBlank()) return
         synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existing = readPendingConflictLocked(prefs.getString(KEY_CONFLICT_PREFIX + sha1, null), sha1)
+
+            val incomingOption = PendingCloudConflictOption(
+                backendName = backendName,
+                charOffset = payload.charOffset,
+                page = payload.page,
+                progress = payload.progress,
+                totalChars = payload.totalChars,
+                lastReadTime = payload.lastReadTime,
+                anchorSnippet = payload.anchorSnippet,
+                deviceName = payload.deviceName
+            )
+
+            // Collect existing options from both primary + alternates, replacing only the matching backend.
+            val byBackend = LinkedHashMap<String, PendingCloudConflictOption>()
+            if (existing != null) {
+                byBackend[existing.backendName] = PendingCloudConflictOption(
+                    backendName = existing.backendName,
+                    charOffset = existing.charOffset,
+                    page = existing.page,
+                    progress = existing.progress,
+                    totalChars = existing.totalChars,
+                    lastReadTime = existing.lastReadTime,
+                    anchorSnippet = existing.anchorSnippet,
+                    deviceName = existing.deviceName
+                )
+                for (alt in existing.alternateOptions) {
+                    byBackend[alt.backendName] = alt
+                }
+            }
+            for (alt in alternateOptions) {
+                if (!alt.backendName.equals(backendName, ignoreCase = true)) {
+                    byBackend[alt.backendName] = alt
+                }
+            }
+            byBackend[backendName] = incomingOption
+
+            val primary = byBackend.values.sortedWith(
+                compareByDescending<PendingCloudConflictOption> { it.lastReadTime }
+                    .thenByDescending { it.charOffset }
+            ).first()
+
+            val mergedAlts = byBackend.values
+                .filter { !it.backendName.equals(primary.backendName, ignoreCase = true) }
+                .filter { opt ->
+                    abs(opt.charOffset - primary.charOffset) >= 500 ||
+                        abs(opt.progress - primary.progress) >= 1 ||
+                        (opt.page > 0 && primary.page > 0 && abs(opt.page - primary.page) >= 2)
+                }
+
+            val mergedHistory = deduplicateAndSort(
+                (existing?.history.orEmpty()) + payload.history
+            )
+
             val obj = JSONObject().apply {
                 put("sha1", sha1)
-                put("backendName", backendName)
-                put("charOffset", payload.charOffset)
-                put("page", payload.page)
-                put("progress", payload.progress)
-                put("totalChars", payload.totalChars)
-                put("lastReadTime", payload.lastReadTime)
-                put("anchorSnippet", payload.anchorSnippet)
-                put("deviceName", payload.deviceName)
-                put("history", encodeHistoryArray(payload.history))
+                put("backendName", primary.backendName)
+                put("charOffset", primary.charOffset)
+                put("page", primary.page)
+                put("progress", primary.progress)
+                put("totalChars", primary.totalChars)
+                put("lastReadTime", primary.lastReadTime)
+                put("anchorSnippet", primary.anchorSnippet)
+                put("deviceName", primary.deviceName)
+                put("history", encodeHistoryArray(mergedHistory))
+                put("alternateOptions", encodeAlternateOptionsArray(mergedAlts))
             }
-            context.applicationContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
+            prefs.edit()
                 .putString(KEY_CONFLICT_PREFIX + sha1, obj.toString())
-                .apply()
+                .commit()
+            _pendingConflictsCountFlow.value = countPendingConflictsLocked(prefs)
         }
     }
 
@@ -128,10 +207,95 @@ object PositionHistoryManager {
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .getString(KEY_CONFLICT_PREFIX + sha1, null)
                 ?: return null
-            return runCatching {
-                val obj = JSONObject(raw)
-                PendingCloudConflict(
-                    sha1 = sha1,
+            return readPendingConflictLocked(raw, sha1)
+        }
+    }
+
+    fun getAllPendingCloudConflicts(context: Context): List<PendingCloudConflict> {
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val result = ArrayList<PendingCloudConflict>()
+            for ((key, value) in prefs.all) {
+                if (!key.startsWith(KEY_CONFLICT_PREFIX)) continue
+                val sha1 = key.removePrefix(KEY_CONFLICT_PREFIX)
+                val raw = value as? String ?: continue
+                readPendingConflictLocked(raw, sha1)?.let { result.add(it) }
+            }
+            _pendingConflictsCountFlow.value = result.size
+            return result.sortedByDescending { it.lastReadTime }
+        }
+    }
+
+    fun refreshPendingConflictsCount(context: Context): Int {
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val count = countPendingConflictsLocked(prefs)
+            _pendingConflictsCountFlow.value = count
+            return count
+        }
+    }
+
+    fun clearPendingCloudConflict(context: Context, sha1: String) {
+        if (sha1.isBlank()) return
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            prefs.edit()
+                .remove(KEY_CONFLICT_PREFIX + sha1)
+                .commit()
+            _pendingConflictsCountFlow.value = countPendingConflictsLocked(prefs)
+        }
+    }
+
+    private fun countPendingConflictsLocked(prefs: android.content.SharedPreferences): Int {
+        return prefs.all.keys.count { it.startsWith(KEY_CONFLICT_PREFIX) }
+    }
+
+    private fun readPendingConflictLocked(raw: String?, sha1: String): PendingCloudConflict? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            PendingCloudConflict(
+                sha1 = sha1,
+                backendName = obj.optString("backendName", "Облако"),
+                charOffset = obj.optInt("charOffset", 0),
+                page = obj.optInt("page", 0),
+                progress = obj.optInt("progress", 0),
+                totalChars = obj.optInt("totalChars", 0),
+                lastReadTime = obj.optLong("lastReadTime", 0L),
+                anchorSnippet = obj.optString("anchorSnippet", ""),
+                deviceName = obj.optString("deviceName", ""),
+                history = decodeHistoryArray(obj.optJSONArray("history")),
+                alternateOptions = decodeAlternateOptionsArray(obj.optJSONArray("alternateOptions"))
+            )
+        }.getOrNull()
+    }
+
+    private fun encodeAlternateOptionsArray(options: List<PendingCloudConflictOption>): JSONArray {
+        val arr = JSONArray()
+        for (opt in options) {
+            arr.put(
+                JSONObject().apply {
+                    put("backendName", opt.backendName)
+                    put("charOffset", opt.charOffset)
+                    put("page", opt.page)
+                    put("progress", opt.progress)
+                    put("totalChars", opt.totalChars)
+                    put("lastReadTime", opt.lastReadTime)
+                    put("anchorSnippet", opt.anchorSnippet)
+                    put("deviceName", opt.deviceName)
+                }
+            )
+        }
+        return arr
+    }
+
+    private fun decodeAlternateOptionsArray(arr: JSONArray?): List<PendingCloudConflictOption> {
+        if (arr == null) return emptyList()
+        val list = ArrayList<PendingCloudConflictOption>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            list.add(
+                PendingCloudConflictOption(
                     backendName = obj.optString("backendName", "Облако"),
                     charOffset = obj.optInt("charOffset", 0),
                     page = obj.optInt("page", 0),
@@ -139,22 +303,11 @@ object PositionHistoryManager {
                     totalChars = obj.optInt("totalChars", 0),
                     lastReadTime = obj.optLong("lastReadTime", 0L),
                     anchorSnippet = obj.optString("anchorSnippet", ""),
-                    deviceName = obj.optString("deviceName", ""),
-                    history = decodeHistoryArray(obj.optJSONArray("history"))
+                    deviceName = obj.optString("deviceName", "")
                 )
-            }.getOrNull()
+            )
         }
-    }
-
-    fun clearPendingCloudConflict(context: Context, sha1: String) {
-        if (sha1.isBlank()) return
-        synchronized(lock) {
-            context.applicationContext
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .remove(KEY_CONFLICT_PREFIX + sha1)
-                .apply()
-        }
+        return list.sortedByDescending { it.lastReadTime }
     }
 
     private fun deduplicateAndSort(points: List<ProgressHistoryPoint>): List<ProgressHistoryPoint> {

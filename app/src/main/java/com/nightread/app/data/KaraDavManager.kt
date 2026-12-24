@@ -110,6 +110,9 @@ object KaraDavManager {
     private var cachedTransferClient: OkHttpClient? = null
 
     @Volatile
+    private var cachedFastClient: OkHttpClient? = null
+
+    @Volatile
     private var cachedLanNetwork: Network? = null
 
     @Volatile
@@ -117,6 +120,9 @@ object KaraDavManager {
 
     @Volatile
     private var cachedLanTransferClient: OkHttpClient? = null
+
+    @Volatile
+    private var cachedLanFastClient: OkHttpClient? = null
 
     @Volatile
     private var cachedDigestChallenge: DigestChallenge? = null
@@ -238,9 +244,11 @@ object KaraDavManager {
             cachedClientSignature = null
             cachedClient = null
             cachedTransferClient = null
+            cachedFastClient = null
             cachedLanNetwork = null
             cachedLanClient = null
             cachedLanTransferClient = null
+            cachedLanFastClient = null
             cachedDigestChallenge = null
             digestNonceCounter.set(0)
             preferLanDirectUrl = null
@@ -250,7 +258,11 @@ object KaraDavManager {
     private fun clientSignature(config: KaraDavConfig): String =
         "${config.serverUrl}|${config.username}|${config.password.hashCode()}|${config.allowInsecureSsl}"
 
-    private fun getOrBuildClient(config: KaraDavConfig, isTransfer: Boolean = false): OkHttpClient {
+    private fun getOrBuildClient(
+        config: KaraDavConfig,
+        isTransfer: Boolean = false,
+        fastMetadata: Boolean = false
+    ): OkHttpClient {
         synchronized(clientLock) {
             val signature = clientSignature(config)
             val existing = cachedClient
@@ -262,6 +274,16 @@ object KaraDavManager {
                 cachedClientSignature = signature
                 cachedClient = created
                 created
+            }
+            if (fastMetadata && !isTransfer) {
+                return cachedFastClient ?: baseClient.newBuilder()
+                    .connectTimeout(4, TimeUnit.SECONDS)
+                    .readTimeout(6, TimeUnit.SECONDS)
+                    .writeTimeout(6, TimeUnit.SECONDS)
+                    .callTimeout(8, TimeUnit.SECONDS)
+                    .retryOnConnectionFailure(false)
+                    .build()
+                    .also { cachedFastClient = it }
             }
             if (!isTransfer) return baseClient
             return cachedTransferClient ?: baseClient.newBuilder()
@@ -276,7 +298,8 @@ object KaraDavManager {
     private fun getOrBuildLanClient(
         config: KaraDavConfig,
         lanNet: Network,
-        isTransfer: Boolean = false
+        isTransfer: Boolean = false,
+        fastMetadata: Boolean = false
     ): OkHttpClient {
         synchronized(clientLock) {
             val baseClient = getOrBuildClient(config, isTransfer = false)
@@ -301,7 +324,18 @@ object KaraDavManager {
                 cachedLanNetwork = lanNet
                 cachedLanClient = created
                 cachedLanTransferClient = null
+                cachedLanFastClient = null
                 created
+            }
+            if (fastMetadata && !isTransfer) {
+                return cachedLanFastClient ?: lanBase.newBuilder()
+                    .connectTimeout(4, TimeUnit.SECONDS)
+                    .readTimeout(6, TimeUnit.SECONDS)
+                    .writeTimeout(6, TimeUnit.SECONDS)
+                    .callTimeout(8, TimeUnit.SECONDS)
+                    .retryOnConnectionFailure(false)
+                    .build()
+                    .also { cachedLanFastClient = it }
             }
             if (!isTransfer) return lanBase
             return cachedLanTransferClient ?: lanBase.newBuilder()
@@ -470,6 +504,7 @@ object KaraDavManager {
         context: Context?,
         config: KaraDavConfig,
         isTransfer: Boolean = false,
+        fastMetadata: Boolean = false,
         block: suspend (client: OkHttpClient, forceClose: Boolean) -> T
     ): T {
         if (SyncCancellationManager.isCancelled()) {
@@ -486,7 +521,7 @@ object KaraDavManager {
             val lanNet = checker?.findLocalLanNetwork()
             if (lanNet != null) {
                 try {
-                    val lanClient = getOrBuildLanClient(config, lanNet, isTransfer = isTransfer)
+                    val lanClient = getOrBuildLanClient(config, lanNet, isTransfer = isTransfer, fastMetadata = fastMetadata)
                     return block(lanClient, true)
                 } catch (e: CancellationException) {
                     throw e
@@ -497,7 +532,7 @@ object KaraDavManager {
             }
         }
 
-        val defaultClient = getOrBuildClient(config, isTransfer = isTransfer)
+        val defaultClient = getOrBuildClient(config, isTransfer = isTransfer, fastMetadata = fastMetadata)
         val firstError: IOException = try {
             return block(defaultClient, false)
         } catch (e: CancellationException) {
@@ -507,7 +542,7 @@ object KaraDavManager {
         }
 
         var latestError: IOException = firstError
-        if (isStreamBreakException(firstError)) {
+        if (!fastMetadata && isStreamBreakException(firstError)) {
             if (SyncCancellationManager.isCancelled()) {
                 throw CancellationException("Синхронизация отменена")
             }
@@ -525,7 +560,7 @@ object KaraDavManager {
             }
         }
 
-        if (isLanHost && vpnActive && checker != null) {
+        if (isLanHost && vpnActive && checker != null && latestError !is UnknownHostException) {
             val lanNet = checker.findLocalLanNetwork()
             if (lanNet != null) {
                 if (SyncCancellationManager.isCancelled()) {
@@ -534,7 +569,7 @@ object KaraDavManager {
                 currentCoroutineContext().ensureActive()
                 try {
                     Log.d(TAG, "Attempting Wi-Fi/LAN direct bypass over active VPN for $serverHost")
-                    val lanClient = getOrBuildLanClient(config, lanNet, isTransfer = isTransfer)
+                    val lanClient = getOrBuildLanClient(config, lanNet, isTransfer = isTransfer, fastMetadata = fastMetadata)
                     val result = block(lanClient, true)
                     preferLanDirectUrl = config.serverUrl
                     return result
@@ -761,14 +796,15 @@ object KaraDavManager {
     suspend fun listResources(
         context: Context,
         folderPath: String,
-        configOverride: KaraDavConfig? = null
+        configOverride: KaraDavConfig? = null,
+        fastMetadata: Boolean = false
     ): List<ResourceItem> = withContext(Dispatchers.IO) {
         val config = configOverride ?: getConfig(context)
         if (!config.isConfigured) return@withContext emptyList()
         val cleanFolder = normalizePath(folderPath)
         val url = buildUrl(config, cleanFolder, isCollection = true)
 
-        executeDavCall(context, config) { client, forceClose ->
+        executeDavCall(context, config, fastMetadata = fastMetadata) { client, forceClose ->
             val request = Request.Builder()
                 .url(url)
                 .method("PROPFIND", PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType()))
@@ -792,8 +828,12 @@ object KaraDavManager {
         }
     }
 
-    suspend fun listFiles(context: Context, folderPath: String): List<ResourceItem> {
-        return listResources(context, folderPath).filter { it.type == "file" }
+    suspend fun listFiles(
+        context: Context,
+        folderPath: String,
+        fastMetadata: Boolean = false
+    ): List<ResourceItem> {
+        return listResources(context, folderPath, fastMetadata = fastMetadata).filter { it.type == "file" }
     }
 
     suspend fun listFolders(
@@ -819,7 +859,7 @@ object KaraDavManager {
         val url = buildUrl(config, cleanPath, isCollection = false)
 
         try {
-            executeDavCall(context, config) { client, forceClose ->
+            executeDavCall(context, config, fastMetadata = true) { client, forceClose ->
                 val request = Request.Builder()
                     .url(url)
                     .method("PROPFIND", PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType()))
@@ -859,7 +899,7 @@ object KaraDavManager {
             current += "/$segment"
             if (directoryExists(context, config, current)) continue
             val url = buildUrl(config, current, isCollection = true)
-            executeDavCall(context, config) { client, forceClose ->
+            executeDavCall(context, config, fastMetadata = true) { client, forceClose ->
                 val mkcolReq = Request.Builder()
                     .url(url)
                     .method("MKCOL", ByteArray(0).toRequestBody(null))
@@ -880,7 +920,7 @@ object KaraDavManager {
 
     private suspend fun directoryExists(context: Context?, config: KaraDavConfig, folderPath: String): Boolean {
         val url = buildUrl(config, folderPath, isCollection = true)
-        return executeDavCall(context, config) { client, forceClose ->
+        return executeDavCall(context, config, fastMetadata = true) { client, forceClose ->
             val req = Request.Builder()
                 .url(url)
                 .method("PROPFIND", PROPFIND_BODY.toRequestBody("application/xml; charset=utf-8".toMediaType()))
@@ -952,7 +992,7 @@ object KaraDavManager {
         val url = buildUrl(config, cleanPath, isCollection = false)
 
         return@withContext try {
-            executeDavCall(context, config) { client, forceClose ->
+            executeDavCall(context, config, fastMetadata = true) { client, forceClose ->
                 val request = Request.Builder()
                     .url(url)
                     .get()
@@ -1063,7 +1103,7 @@ object KaraDavManager {
         val mediaType = "application/json; charset=utf-8".toMediaType()
 
         suspend fun putOnce(): Int {
-            return executeDavCall(context, config) { client, forceClose ->
+            return executeDavCall(context, config, fastMetadata = true) { client, forceClose ->
                 val body = json.toByteArray(StandardCharsets.UTF_8).toRequestBody(mediaType)
                 val req = Request.Builder()
                     .url(url)
