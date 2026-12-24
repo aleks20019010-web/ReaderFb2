@@ -81,6 +81,7 @@ object SettingsManager {
     const val SORT_DATE_ASC = "DATE_ASC"
     const val SORT_PROGRESS_DESC = "PROGRESS_DESC"
     const val SORT_PROGRESS_ASC = "PROGRESS_ASC"
+    const val SORT_RECOMMENDED = "RECOMMENDED"
 
     private val _settingsChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val settingsChanged: SharedFlow<Unit> = _settingsChanged.asSharedFlow()
@@ -341,7 +342,21 @@ object SettingsManager {
                 .putBoolean(KEY_TTS_SLEEP_FADE_OUT_ENABLED, payload.ttsSleepFadeOutEnabled)
                 .putBoolean(KEY_TTS_STOP_AT_CHAPTER_END, payload.ttsStopAtChapterEnd)
                 .putBoolean(KEY_TTS_SMART_CLEANUP_ENABLED, payload.ttsSmartCleanupEnabled)
-                .putString(KEY_SORT_OPTION, payload.librarySortOption)
+                .putString(
+                    KEY_SORT_OPTION,
+                    when (payload.librarySortOption) {
+                        SORT_TITLE_ASC,
+                        SORT_TITLE_DESC,
+                        SORT_AUTHOR_ASC,
+                        SORT_AUTHOR_DESC,
+                        SORT_DATE_DESC,
+                        SORT_DATE_ASC,
+                        SORT_PROGRESS_DESC,
+                        SORT_PROGRESS_ASC,
+                        SORT_RECOMMENDED -> payload.librarySortOption
+                        else -> SORT_DATE_DESC
+                    }
+                )
                 .putBoolean(KEY_LIBRARY_GROUP_SERIES, payload.libraryGroupSeries)
                 .putBoolean(KEY_LIBRARY_GRID_VIEW, payload.libraryGridView)
                 .putBoolean(KEY_SHOW_ALL_FORMATS, payload.showAllFormats)

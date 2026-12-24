@@ -33,7 +33,11 @@ object EpubIdentifierHelper {
                 while (entry != null) {
                     val normalizedName = entry.name.replace("\\", "/").trim().lowercase()
                     if (normalizedName == "mimetype") {
-                        val content = zip.readBytes().toString(Charsets.UTF_8).trim()
+                        val content = com.nightread.app.util.ArchiveSafetyLimits.readBytesBounded(
+                            zip,
+                            com.nightread.app.util.ArchiveSafetyLimits.MAX_MIMETYPE_BYTES,
+                            throwOnOverflow = false
+                        ).toString(Charsets.UTF_8).trim()
                         return content.contains("application/epub+zip")
                     }
                     if (normalizedName == "meta-inf/container.xml" || normalizedName.endsWith(".opf")) {
@@ -334,22 +338,28 @@ object EpubIdentifierHelper {
         }
         targetDirectory.mkdirs()
         try {
-            val canonicalTargetDir = targetDirectory.canonicalPath
             ZipInputStream(zipFile.inputStream().buffered()).use { zip ->
                 var entry = zip.nextEntry
-                while (entry != null) {
+                var entryCount = 0
+                var totalBytes = 0L
+                while (entry != null && entryCount < com.nightread.app.util.ArchiveSafetyLimits.MAX_UNZIP_ENTRIES) {
+                    entryCount++
                     val file = File(targetDirectory, entry.name)
-                    val canonicalPath = try { file.canonicalPath } catch (e: Throwable) { "" }
-                    if (!canonicalPath.startsWith(canonicalTargetDir)) {
+                    if (!com.nightread.app.util.ArchiveSafetyLimits.isPathInsideDirectory(targetDirectory, file)) {
                         entry = zip.nextEntry
                         continue
                     }
                     if (entry.isDirectory) {
                         file.mkdirs()
                     } else {
+                        val remaining = com.nightread.app.util.ArchiveSafetyLimits.MAX_UNZIP_TOTAL_BYTES - totalBytes
+                        if (remaining <= 0L) {
+                            Log.w(TAG, "Unzip stopped: total size limit exceeded for ${zipFile.name}")
+                            break
+                        }
                         file.parentFile?.mkdirs()
                         file.outputStream().use { output ->
-                            zip.copyTo(output)
+                            totalBytes += com.nightread.app.util.ArchiveSafetyLimits.copyBounded(zip, output, remaining)
                         }
                     }
                     entry = zip.nextEntry

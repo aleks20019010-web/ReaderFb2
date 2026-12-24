@@ -408,6 +408,11 @@ fun ReaderComposeScreen(
                                     onWebViewCreated = { webView ->
                                         state.webViewRef = webView
                                     },
+                                    onWebViewReleased = { webView ->
+                                        if (state.webViewRef === webView) {
+                                            state.webViewRef = null
+                                        }
+                                    },
                                     onTopLeftTap = state::toggleDayNightFromCornerTap,
                                     onTopRightTap = {
                                         state.toggleBookmarkAtCurrentOffset(bookmarks = bookmarks, showIndicator = true)

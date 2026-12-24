@@ -52,6 +52,21 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
     private val _groupBySeries = MutableStateFlow(SettingsManager.isLibrarySeriesGroupingEnabled(application))
     val groupBySeries: StateFlow<Boolean> = _groupBySeries.asStateFlow()
 
+    init {
+        viewModelScope.launch {
+            SettingsManager.settingsChanged.collect {
+                val persistedSort = SettingsManager.getSortOption(getApplication())
+                if (_sortOption.value != persistedSort) {
+                    _sortOption.value = persistedSort
+                }
+                val persistedGroup = SettingsManager.isLibrarySeriesGroupingEnabled(getApplication())
+                if (_groupBySeries.value != persistedGroup) {
+                    _groupBySeries.value = persistedGroup
+                }
+            }
+        }
+    }
+
     val scanState: StateFlow<ScannerState> = NewBookScanState.state
 
     val isScanning: Boolean
@@ -160,17 +175,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sortBooks(books: List<BookEntity>, sortOption: String): List<BookEntity> {
-        return when (sortOption) {
-            SettingsManager.SORT_TITLE_ASC -> books.sortedBy { it.title }
-            SettingsManager.SORT_TITLE_DESC -> books.sortedByDescending { it.title }
-            SettingsManager.SORT_AUTHOR_ASC -> books.sortedBy { it.author }
-            SettingsManager.SORT_AUTHOR_DESC -> books.sortedByDescending { it.author }
-            SettingsManager.SORT_DATE_ASC -> books.sortedBy { it.dateAdded }
-            SettingsManager.SORT_DATE_DESC -> books.sortedByDescending { it.dateAdded }
-            SettingsManager.SORT_PROGRESS_ASC -> books.sortedBy { com.nightread.app.data.BookReadingStatus.progressPercentFloat(it) }
-            SettingsManager.SORT_PROGRESS_DESC -> books.sortedByDescending { com.nightread.app.data.BookReadingStatus.progressPercentFloat(it) }
-            else -> books.sortedByDescending { it.lastReadTime }
-        }
+        return com.nightread.app.data.BookSortingHelper.sortBooks(books, sortOption)
     }
 
     fun openBook(book: BookEntity, context: Context? = null) {

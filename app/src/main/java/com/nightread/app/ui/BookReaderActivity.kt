@@ -187,7 +187,16 @@ class BookReaderActivity : FragmentActivity() {
                                                     val zipRes = readZipFile(diskFile, mediaDir)
                                                     zipRes.content to zipRes.notes
                                                 }
-                                                else -> decodeBytesToString(diskFile.readBytes()) to emptyMap()
+                                                else -> {
+                                                    val bytes = java.io.FileInputStream(diskFile).buffered().use { fis ->
+                                                        com.nightread.app.util.ArchiveSafetyLimits.readBytesBounded(
+                                                            fis,
+                                                            com.nightread.app.util.ArchiveSafetyLimits.MAX_PLAIN_FILE_BYTES,
+                                                            throwOnOverflow = false
+                                                        )
+                                                    }
+                                                    decodeBytesToString(bytes) to emptyMap()
+                                                }
                                             }
                                             val cleaned = cleanHtmlContent(rawText)
                                             if (cleaned.isNotBlank()) {
@@ -660,61 +669,93 @@ class BookReaderActivity : FragmentActivity() {
             java.io.FileInputStream(file).buffered().use { fis ->
                 java.util.zip.ZipInputStream(fis).use { zis ->
                     var entry = zis.nextEntry
+                    var entryCount = 0
                     var fallbackContent: String? = null
-                    while (entry != null) {
+                    while (entry != null && entryCount < com.nightread.app.util.ArchiveSafetyLimits.MAX_UNZIP_ENTRIES) {
+                        entryCount++
                         val entryName = entry.name.replace("\\", "/").lowercase()
                         val fileName = entryName.substringAfterLast("/")
                         if (!entry.isDirectory && !entryName.contains("__macosx/") && !fileName.startsWith("._") && fileName != ".ds_store") {
-                            when {
-                                entryName.endsWith(".fb3") -> {
-                                    val bytes = zis.readBytes()
-                                    val parsed = com.nightread.app.service.Fb3Parser.parseBytes(
-                                        bytes = bytes,
-                                        defaultTitle = fileName.removeSuffix(".fb3"),
-                                        extractContent = true,
-                                        mediaDir = mediaDir
-                                    )
-                                    if (parsed.content.isNotBlank()) return ZipReadResult(parsed.content, parsed.notes)
-                                }
-                                entryName.endsWith(".fb2") -> {
-                                    val parsed = com.nightread.app.service.Fb2Parser.parseFullFb2Stream(zis, fileName.removeSuffix(".fb2"))
-                                    if (parsed.content.isNotBlank()) {
-                                        val imgIds = com.nightread.app.data.BookMediaHelper.collectFb2ImageIds(parsed.content)
-                                        val resolved = if (imgIds.isNotEmpty()) {
-                                            val idToUri = com.nightread.app.data.BookMediaHelper.extractFb2ImagesFromFile(file, mediaDir, imgIds)
-                                            com.nightread.app.data.BookMediaHelper.resolveFb2ImagePlaceholders(parsed.content, idToUri)
-                                        } else {
-                                            parsed.content
-                                        }
-                                        return ZipReadResult(resolved, parsed.notes)
-                                    }
-                                }
-                                entryName.endsWith(".epub") -> {
-                                    val tempEpub = File.createTempFile("read_epub_", ".epub", cacheDir)
-                                    try {
-                                        tempEpub.outputStream().buffered().use { fos -> zis.copyTo(fos) }
-                                        val parsed = com.nightread.app.service.EpubParser.parseForReader(
-                                            file = tempEpub,
-                                            defaultTitle = fileName.removeSuffix(".epub"),
+                            try {
+                                when {
+                                    entryName.endsWith(".fb3") -> {
+                                        val maxBytes = com.nightread.app.util.ArchiveSafetyLimits.MAX_INNER_BOOK_BYTES
+                                        com.nightread.app.util.ArchiveSafetyLimits.checkZipEntryDeclaredSize(entry, maxBytes)
+                                        val bytes = com.nightread.app.util.ArchiveSafetyLimits.readBytesBounded(
+                                            zis,
+                                            maxBytes.toInt(),
+                                            throwOnOverflow = true
+                                        )
+                                        val parsed = com.nightread.app.service.Fb3Parser.parseBytes(
+                                            bytes = bytes,
+                                            defaultTitle = fileName.removeSuffix(".fb3"),
+                                            extractContent = true,
                                             mediaDir = mediaDir
                                         )
                                         if (parsed.content.isNotBlank()) return ZipReadResult(parsed.content, parsed.notes)
-                                    } finally {
-                                        tempEpub.delete()
+                                    }
+                                    entryName.endsWith(".fb2") -> {
+                                        val parsed = com.nightread.app.service.Fb2Parser.parseFullFb2Stream(zis, fileName.removeSuffix(".fb2"))
+                                        if (parsed.content.isNotBlank()) {
+                                            val imgIds = com.nightread.app.data.BookMediaHelper.collectFb2ImageIds(parsed.content)
+                                            val resolved = if (imgIds.isNotEmpty()) {
+                                                val idToUri = com.nightread.app.data.BookMediaHelper.extractFb2ImagesFromFile(file, mediaDir, imgIds)
+                                                com.nightread.app.data.BookMediaHelper.resolveFb2ImagePlaceholders(parsed.content, idToUri)
+                                            } else {
+                                                parsed.content
+                                            }
+                                            return ZipReadResult(resolved, parsed.notes)
+                                        }
+                                    }
+                                    entryName.endsWith(".epub") -> {
+                                        val maxBytes = com.nightread.app.util.ArchiveSafetyLimits.MAX_INNER_BOOK_BYTES
+                                        com.nightread.app.util.ArchiveSafetyLimits.checkZipEntryDeclaredSize(entry, maxBytes)
+                                        val tempEpub = File.createTempFile("read_epub_", ".epub", cacheDir)
+                                        try {
+                                            tempEpub.outputStream().buffered().use { fos ->
+                                                com.nightread.app.util.ArchiveSafetyLimits.copyBounded(zis, fos, maxBytes)
+                                            }
+                                            val parsed = com.nightread.app.service.EpubParser.parseForReader(
+                                                file = tempEpub,
+                                                defaultTitle = fileName.removeSuffix(".epub"),
+                                                mediaDir = mediaDir
+                                            )
+                                            if (parsed.content.isNotBlank()) return ZipReadResult(parsed.content, parsed.notes)
+                                        } finally {
+                                            tempEpub.delete()
+                                        }
+                                    }
+                                    entryName.endsWith(".mobi") || entryName.endsWith(".azw") || entryName.endsWith(".azw3") -> {
+                                        val maxBytes = com.nightread.app.util.ArchiveSafetyLimits.MAX_INNER_BOOK_BYTES
+                                        com.nightread.app.util.ArchiveSafetyLimits.checkZipEntryDeclaredSize(entry, maxBytes)
+                                        val bytes = com.nightread.app.util.ArchiveSafetyLimits.readBytesBounded(
+                                            zis,
+                                            maxBytes.toInt(),
+                                            throwOnOverflow = true
+                                        )
+                                        val parsed = com.nightread.app.service.MobiParser.parseBytes(bytes, fileName.substringBeforeLast("."))
+                                        if (parsed.content.isNotBlank()) return ZipReadResult(parsed.content, parsed.notes)
+                                    }
+                                    entryName.endsWith(".xml") || entryName.endsWith(".html") || entryName.endsWith(".htm") -> {
+                                        val bytes = com.nightread.app.util.ArchiveSafetyLimits.readBytesBounded(
+                                            zis,
+                                            com.nightread.app.util.ArchiveSafetyLimits.MAX_TEXT_ENTRY_BYTES,
+                                            throwOnOverflow = false
+                                        )
+                                        val decoded = decodeBytesToString(bytes)
+                                        if (decoded.isNotBlank()) return ZipReadResult(decoded)
+                                    }
+                                    fallbackContent == null -> {
+                                        val bytes = com.nightread.app.util.ArchiveSafetyLimits.readBytesBounded(
+                                            zis,
+                                            com.nightread.app.util.ArchiveSafetyLimits.MAX_TEXT_ENTRY_BYTES,
+                                            throwOnOverflow = false
+                                        )
+                                        fallbackContent = decodeBytesToString(bytes)
                                     }
                                 }
-                                entryName.endsWith(".mobi") || entryName.endsWith(".azw") || entryName.endsWith(".azw3") -> {
-                                    val bytes = zis.readBytes()
-                                    val parsed = com.nightread.app.service.MobiParser.parseBytes(bytes, fileName.substringBeforeLast("."))
-                                    if (parsed.content.isNotBlank()) return ZipReadResult(parsed.content, parsed.notes)
-                                }
-                                entryName.endsWith(".xml") || entryName.endsWith(".html") || entryName.endsWith(".htm") -> {
-                                    val decoded = decodeBytesToString(zis.readBytes())
-                                    if (decoded.isNotBlank()) return ZipReadResult(decoded)
-                                }
-                                fallbackContent == null -> {
-                                    fallbackContent = decodeBytesToString(zis.readBytes())
-                                }
+                            } catch (entryErr: java.io.IOException) {
+                                android.util.Log.w("BookReaderActivity", "Skipped oversized/unreadable zip entry ${entry.name}", entryErr)
                             }
                         }
                         entry = zis.nextEntry

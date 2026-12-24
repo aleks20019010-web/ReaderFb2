@@ -111,7 +111,8 @@ fun ReaderWebViewComponent(
     onTopLeftTap: () -> Unit = {},
     onTopRightTap: () -> Unit = {},
     onVerticalScroll: (Float, Float) -> Unit = { _, _ -> },
-    onWebViewCreated: (WebView) -> Unit = {}
+    onWebViewCreated: (WebView) -> Unit = {},
+    onWebViewReleased: (WebView) -> Unit = {}
 ) {
     val latestOnNextPage by rememberUpdatedState(onNextPage)
     val latestOnPreviousPage by rememberUpdatedState(onPreviousPage)
@@ -128,7 +129,9 @@ fun ReaderWebViewComponent(
     val latestTapZoneScheme by rememberUpdatedState(tapZoneScheme)
     val latestOnHighlightNoteClicked by rememberUpdatedState(onHighlightNoteClicked)
     val selectionResetRef = remember { arrayOf<(() -> Unit)?>(null) }
+    val cleanupRef = remember { arrayOf<(() -> Unit)?>(null) }
     val latestOnWebViewCreated by rememberUpdatedState(onWebViewCreated)
+    val latestOnWebViewReleased by rememberUpdatedState(onWebViewReleased)
     val latestNoteHighlightsJson by rememberUpdatedState(noteHighlightsJson)
 
     var lastLoadedHtml by remember { mutableStateOf("") }
@@ -240,7 +243,7 @@ fun ReaderWebViewComponent(
                         }
 
                         view?.postDelayed({
-                            if (view.alpha < 1f) {
+                            if (view.isAttachedToWindow && view.alpha < 1f) {
                                 view.alpha = 1f
                             }
                         }, 350L)
@@ -471,6 +474,14 @@ fun ReaderWebViewComponent(
                             }
                         }
                     }
+                }
+                cleanupRef[0] = {
+                    removeCallbacks(edgeTurnRunnable)
+                    removeCallbacks(longPressRunnable)
+                    activeEdgeTurnDir = 0
+                    dismissLoupe()
+                    magnifier = null
+                    resetSelectionState()
                 }
 
                 setOnTouchListener { _, event ->
@@ -849,6 +860,24 @@ fun ReaderWebViewComponent(
                     val quoted = org.json.JSONObject.quote(noteHighlightsJson)
                     view.evaluateJavascript("if (window.applyNoteHighlights) { window.applyNoteHighlights($quoted); }", null)
                 }
+            }
+        },
+        onRelease = { view ->
+            cleanupRef[0]?.invoke()
+            cleanupRef[0] = null
+            selectionResetRef[0] = null
+            latestOnWebViewReleased(view)
+            runCatching {
+                view.setOnTouchListener(null)
+                view.handler?.removeCallbacksAndMessages(null)
+                view.stopLoading()
+                view.removeJavascriptInterface("ReaderBridge")
+                view.clearHistory()
+                view.loadUrl("about:blank")
+                view.onPause()
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.removeAllViews()
+                view.destroy()
             }
         }
     )

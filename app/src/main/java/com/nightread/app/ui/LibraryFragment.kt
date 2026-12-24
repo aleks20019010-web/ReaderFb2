@@ -92,8 +92,11 @@ class LibraryFragment : Fragment() {
                 val groupBySeries by viewModel.groupBySeries.collectAsState(initial = false)
                 var selectedShelfFilter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("__all__") }
 
-                LaunchedEffect(filterType, recommendationSnapshot.topExposedSha1s) {
-                    if (filterType == "all" && recommendationSnapshot.topExposedSha1s.isNotEmpty()) {
+                LaunchedEffect(filterType, sortOption, recommendationSnapshot.topExposedSha1s) {
+                    if (filterType == "all" &&
+                        sortOption == SettingsManager.SORT_RECOMMENDED &&
+                        recommendationSnapshot.topExposedSha1s.isNotEmpty()
+                    ) {
                         viewModel.recordRecommendationExposure(recommendationSnapshot.topExposedSha1s)
                     }
                 }
@@ -129,12 +132,30 @@ class LibraryFragment : Fragment() {
                     recommendationSnapshot
                 ) {
                     when (filterType) {
-                        "reading" -> uniqueSearched
-                            .filter { BookReadingStatus.isReading(it) }
-                            .sortedByDescending { it.lastReadTime }
-                        "read" -> uniqueSearched
-                            .filter { BookReadingStatus.isFinished(it) }
-                            .sortedByDescending { it.lastReadTime }
+                        "reading" -> {
+                            val filtered = uniqueSearched.filter { BookReadingStatus.isReading(it) }
+                            if (sortOption == SettingsManager.SORT_RECOMMENDED) {
+                                filtered.sortedWith(
+                                    compareByDescending<BookEntity> { it.lastReadTime }
+                                        .thenByDescending { it.dateAdded }
+                                        .thenBy { it.sha1 }
+                                )
+                            } else {
+                                viewModel.sortBooks(filtered, sortOption)
+                            }
+                        }
+                        "read" -> {
+                            val filtered = uniqueSearched.filter { BookReadingStatus.isFinished(it) }
+                            if (sortOption == SettingsManager.SORT_RECOMMENDED) {
+                                filtered.sortedWith(
+                                    compareByDescending<BookEntity> { it.lastReadTime }
+                                        .thenByDescending { it.dateAdded }
+                                        .thenBy { it.sha1 }
+                                )
+                            } else {
+                                viewModel.sortBooks(filtered, sortOption)
+                            }
+                        }
                         else -> {
                             val shelfFiltered = when {
                                 selectedShelfFilter.startsWith("shelf:") -> {
@@ -144,7 +165,11 @@ class LibraryFragment : Fragment() {
                                 else -> uniqueSearched
                             }
                             val baseSorted = viewModel.sortBooks(shelfFiltered, sortOption)
-                            BookRecommendationEngine.prioritizeLibraryBooks(baseSorted, recommendationSnapshot)
+                            if (sortOption == SettingsManager.SORT_RECOMMENDED) {
+                                BookRecommendationEngine.prioritizeLibraryBooks(baseSorted, recommendationSnapshot)
+                            } else {
+                                baseSorted
+                            }
                         }
                     }
                 }
@@ -247,6 +272,7 @@ class LibraryFragment : Fragment() {
                 LibraryComposeUI(
                     books = sortedBooks,
                     headerTitle = headerTitle,
+                    sortOption = sortOption,
                     isScanning = isScanning,
                     scanProgressText = scanProgressText,
                     isGridView = isGridView,
@@ -604,7 +630,8 @@ class LibraryFragment : Fragment() {
                                     com.nightread.app.data.SettingsManager.SORT_TITLE_DESC to "По названию (Я–А)",
                                     com.nightread.app.data.SettingsManager.SORT_AUTHOR_ASC to "По автору (А–Я)",
                                     com.nightread.app.data.SettingsManager.SORT_AUTHOR_DESC to "По автору (Я–А)",
-                                    com.nightread.app.data.SettingsManager.SORT_PROGRESS_DESC to "По прогрессу чтения"
+                                    com.nightread.app.data.SettingsManager.SORT_PROGRESS_DESC to "По прогрессу чтения",
+                                    com.nightread.app.data.SettingsManager.SORT_RECOMMENDED to "Сначала рекомендуемые"
                                 )
                                 options.forEach { (optionKey, optionLabel) ->
                                     Row(

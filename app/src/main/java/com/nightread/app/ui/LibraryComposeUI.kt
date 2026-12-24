@@ -78,6 +78,7 @@ private fun rememberVerifiedCoverUri(coverPath: String?): Uri? {
 fun LibraryComposeUI(
     books: List<BookEntity>,
     headerTitle: String = "Библиотека",
+    sortOption: String = "",
     isScanning: Boolean = false,
     scanProgressText: String = "",
     isGridView: Boolean = true,
@@ -300,6 +301,7 @@ fun LibraryComposeUI(
                 if (isGridView) {
                     GlassBookGrid(
                         displayItems = displayItems,
+                        sortOption = sortOption,
                         isScanning = isScanning,
                         isSelectionMode = isSelectionMode,
                         selectedSha1s = selectedSha1s,
@@ -313,6 +315,7 @@ fun LibraryComposeUI(
                 } else {
                     GlassBookList(
                         displayItems = displayItems,
+                        sortOption = sortOption,
                         isScanning = isScanning,
                         isSelectionMode = isSelectionMode,
                         selectedSha1s = selectedSha1s,
@@ -669,6 +672,7 @@ private fun BatchActionPill(
 @Composable
 private fun GlassBookGrid(
     displayItems: List<LibraryDisplayItem>,
+    sortOption: String = "",
     isScanning: Boolean = false,
     isSelectionMode: Boolean = false,
     selectedSha1s: Set<String> = emptySet(),
@@ -680,7 +684,7 @@ private fun GlassBookGrid(
     onToggleSeriesSelection: (LibraryDisplayItem.SeriesGroup) -> Unit = {}
 ) {
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-    LaunchedEffect(isScanning, displayItems.firstOrNull()?.stableKey) {
+    LaunchedEffect(isScanning, sortOption, displayItems.firstOrNull()?.stableKey) {
         if (displayItems.isNotEmpty() && !isSelectionMode) {
             gridState.scrollToItem(0)
         }
@@ -1479,6 +1483,7 @@ private fun GlassEmptyState(
 @Composable
 private fun GlassBookList(
     displayItems: List<LibraryDisplayItem>,
+    sortOption: String = "",
     isScanning: Boolean = false,
     isSelectionMode: Boolean = false,
     selectedSha1s: Set<String> = emptySet(),
@@ -1490,7 +1495,7 @@ private fun GlassBookList(
     onToggleSeriesSelection: (LibraryDisplayItem.SeriesGroup) -> Unit = {}
 ) {
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(isScanning, displayItems.firstOrNull()?.stableKey) {
+    LaunchedEffect(isScanning, sortOption, displayItems.firstOrNull()?.stableKey) {
         if (displayItems.isNotEmpty() && !isSelectionMode) {
             listState.scrollToItem(0)
         }

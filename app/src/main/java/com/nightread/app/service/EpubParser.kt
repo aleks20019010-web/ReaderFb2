@@ -61,7 +61,18 @@ object EpubParser : BookParser {
                     ?: zip.entries().asSequence().firstOrNull { it.name.equals("meta-inf/container.xml", ignoreCase = true) }
 
                 if (containerEntry != null) {
-                    val containerXml = zip.getInputStream(containerEntry).bufferedReader(Charsets.UTF_8).readText()
+                    com.nightread.app.util.ArchiveSafetyLimits.checkZipEntryDeclaredSize(
+                        containerEntry,
+                        com.nightread.app.util.ArchiveSafetyLimits.MAX_CONTAINER_XML_BYTES.toLong()
+                    )
+                    val containerXml = zip.getInputStream(containerEntry).use { ins ->
+                        com.nightread.app.util.ArchiveSafetyLimits.readTextBounded(
+                            ins,
+                            com.nightread.app.util.ArchiveSafetyLimits.MAX_CONTAINER_XML_BYTES,
+                            Charsets.UTF_8,
+                            throwOnOverflow = true
+                        )
+                    }
                     val match = Regex("<rootfile\\s+[^>]*full-path\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE).find(containerXml)
                     opfPath = match?.groupValues?.get(1)
                 }
@@ -85,7 +96,18 @@ object EpubParser : BookParser {
                     ?: return BookParser.ParsedBook(defaultTitle, "Unknown", "")
 
                 val opfDir = if (opfPath.contains("/")) opfPath.substringBeforeLast("/") else ""
-                val opfContent = zip.getInputStream(opfEntry).bufferedReader(Charsets.UTF_8).readText()
+                com.nightread.app.util.ArchiveSafetyLimits.checkZipEntryDeclaredSize(
+                    opfEntry,
+                    com.nightread.app.util.ArchiveSafetyLimits.MAX_OPF_BYTES.toLong()
+                )
+                val opfContent = zip.getInputStream(opfEntry).use { ins ->
+                    com.nightread.app.util.ArchiveSafetyLimits.readTextBounded(
+                        ins,
+                        com.nightread.app.util.ArchiveSafetyLimits.MAX_OPF_BYTES,
+                        Charsets.UTF_8,
+                        throwOnOverflow = true
+                    )
+                }
 
                 val titleMatch = Regex("<(?:\\w+:)?title[^>]*>([^<]+)</(?:\\w+:)?title>", RegexOption.IGNORE_CASE).find(opfContent)
                 val authorMatch = Regex("<(?:\\w+:)?creator[^>]*>([^<]+)</(?:\\w+:)?creator>", RegexOption.IGNORE_CASE).find(opfContent)
@@ -137,7 +159,18 @@ object EpubParser : BookParser {
                         ?: continue
 
                     try {
-                        val chapterRaw = zip.getInputStream(chapterEntry).bufferedReader(Charsets.UTF_8).readText()
+                        com.nightread.app.util.ArchiveSafetyLimits.checkZipEntryDeclaredSize(
+                            chapterEntry,
+                            com.nightread.app.util.ArchiveSafetyLimits.MAX_EPUB_CHAPTER_BYTES.toLong()
+                        )
+                        val chapterRaw = zip.getInputStream(chapterEntry).use { ins ->
+                            com.nightread.app.util.ArchiveSafetyLimits.readTextBounded(
+                                ins,
+                                com.nightread.app.util.ArchiveSafetyLimits.MAX_EPUB_CHAPTER_BYTES,
+                                Charsets.UTF_8,
+                                throwOnOverflow = true
+                            )
+                        }
                         collectNotesFromChapter(chapterRaw, notesMap, fallbackAnchorCandidates)
                         val chapterDir = if (resolvedHref.contains("/")) resolvedHref.substringBeforeLast("/") else ""
                         val chapterCleaned = extractReadableHtmlText(
@@ -288,8 +321,16 @@ object EpubParser : BookParser {
                         }?.value
                     val saved = ze?.let { entry ->
                         runCatching {
+                            com.nightread.app.util.ArchiveSafetyLimits.checkZipEntryDeclaredSize(
+                                entry,
+                                com.nightread.app.util.ArchiveSafetyLimits.MAX_IMAGE_ENTRY_BYTES.toLong()
+                            )
                             zip.getInputStream(entry).use { ins ->
-                                val bytes = ins.readBytes()
+                                val bytes = com.nightread.app.util.ArchiveSafetyLimits.readBytesBounded(
+                                    ins,
+                                    com.nightread.app.util.ArchiveSafetyLimits.MAX_IMAGE_ENTRY_BYTES,
+                                    throwOnOverflow = true
+                                )
                                 BookMediaHelper.saveRawImageBytes(
                                     mediaDir = mediaDir,
                                     logicalKey = resolvedPath,
