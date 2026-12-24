@@ -202,6 +202,20 @@ object BookReadingStatus {
         return localBook.currentProgressChar - projected > 250
     }
 
+    /**
+     * Возвращает true, если облачный прогресс заметно впереди локального.
+     * Используется для защиты прогресса на диске от перезаписи после переустановки приложения,
+     * когда пользователь открыл книгу и случайно сдвинулся на первую страницу.
+     */
+    fun isLocalFarBehindCloud(localBook: BookEntity, cloud: BookProgressPayload): Boolean {
+        if (!isCloudPayloadNonZero(cloud)) return false
+        val cloudFinished = isCloudFinished(cloud)
+        if (cloudFinished && !isFinished(localBook)) return true
+        val projected = projectedCloudOffset(localBook, cloud)
+        if (projected - localBook.currentProgressChar > 250) return true
+        return cloud.page > localBook.currentPageIndex + 2
+    }
+
     fun isMeaningfulDivergence(localBook: BookEntity, cloud: BookProgressPayload): Boolean {
         if (!isCloudPayloadNonZero(cloud)) return false
         val localFinished = isFinished(localBook)

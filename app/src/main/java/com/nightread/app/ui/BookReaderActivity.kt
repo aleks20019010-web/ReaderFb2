@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.lifecycle.lifecycleScope
 import com.nightread.app.R
+import com.nightread.app.MainActivity
 import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.NoteManager
 import com.nightread.app.data.SettingsManager
@@ -249,18 +250,23 @@ class BookReaderActivity : FragmentActivity() {
                                     }
                                 }
                             } else {
-                                hasLoadError = true
-                                hasBookLoadError = true
-                                bookTitle = "Книга не найдена"
-                                bookText = "Информация о книге отсутствует в базе данных"
-                                openedBookText = ""
+                                withContext(Dispatchers.Main) {
+                                    CustomToast.show(this@BookReaderActivity, "Книга не найдена, открываем библиотеку")
+                                    startActivity(Intent(this@BookReaderActivity, MainActivity::class.java).apply {
+                                        flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                    })
+                                    finish()
+                                }
                             }
                         } catch (e: Exception) {
-                            hasLoadError = true
-                            hasBookLoadError = true
-                            bookTitle = "Ошибка загрузки"
-                            bookText = e.localizedMessage ?: "Не удалось открыть книгу"
-                            openedBookText = ""
+                            android.util.Log.w("BookReaderActivity", "Error loading book", e)
+                            withContext(Dispatchers.Main) {
+                                CustomToast.show(this@BookReaderActivity, "Ошибка открытия книги, возвращаемся в библиотеку")
+                                startActivity(Intent(this@BookReaderActivity, MainActivity::class.java).apply {
+                                    flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                })
+                                finish()
+                            }
                         } finally {
                             isLoading = false
                         }
@@ -307,8 +313,10 @@ class BookReaderActivity : FragmentActivity() {
         if (cloudCheckDone || sha1.isBlank()) return
         cloudCheckDone = true
         lifecycleScope.launch {
+            kotlinx.coroutines.delay(300L)
+            if (isFinishing || isDestroyed) return@launch
             val check = try {
-                kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                kotlinx.coroutines.withTimeoutOrNull(10_000L) {
                     com.nightread.app.data.CloudProgressSyncHelper.inspectCloudProgressForBook(
                         applicationContext,
                         sha1
@@ -414,43 +422,48 @@ class BookReaderActivity : FragmentActivity() {
                 return@launch
             }
 
-            CloudConflictDialogHelper.showConflictDialog(
-                context = this@BookReaderActivity,
-                sha1 = sha1,
-                bookText = openedBookText,
-                check = check,
-                onApplyPosition = { offset, page, totalChars, ts, anchor, pct ->
-                    applyCloudPosition(
-                        targetOffset = offset,
-                        targetPage = page,
-                        totalChars = totalChars,
-                        timestamp = ts,
-                        anchorSnippet = anchor,
-                        percent = pct,
-                        toastMessage = "Переход к позиции $pct%"
-                    )
-                },
-                onKeepLocal = {
-                    com.nightread.app.data.PositionHistoryManager.recordPoint(
-                        context = applicationContext,
+            withContext(Dispatchers.Main) {
+                if (isFinishing || isDestroyed) return@withContext
+                runCatching {
+                    CloudConflictDialogHelper.showConflictDialog(
+                        context = this@BookReaderActivity,
                         sha1 = sha1,
-                        charOffset = check.cloudOffset,
-                        page = check.cloudPage,
-                        totalChars = check.cloudTotalChars,
-                        anchorSnippet = check.cloudAnchorSnippet,
-                        reason = "cloud_skipped",
-                        timestamp = check.cloudTimestamp,
-                        deviceName = check.deviceName
+                        bookText = openedBookText,
+                        check = check,
+                        onApplyPosition = { offset, page, totalChars, ts, anchor, pct ->
+                            applyCloudPosition(
+                                targetOffset = offset,
+                                targetPage = page,
+                                totalChars = totalChars,
+                                timestamp = ts,
+                                anchorSnippet = anchor,
+                                percent = pct,
+                                toastMessage = "Переход к позиции $pct%"
+                            )
+                        },
+                        onKeepLocal = {
+                            com.nightread.app.data.PositionHistoryManager.recordPoint(
+                                context = applicationContext,
+                                sha1 = sha1,
+                                charOffset = check.cloudOffset,
+                                page = check.cloudPage,
+                                totalChars = check.cloudTotalChars,
+                                anchorSnippet = check.cloudAnchorSnippet,
+                                reason = "cloud_skipped",
+                                timestamp = check.cloudTimestamp,
+                                deviceName = check.deviceName
+                            )
+                            com.nightread.app.data.SyncSettingsManager.recordDismissedCloudConflict(
+                                applicationContext,
+                                sha1,
+                                check.cloudTimestamp,
+                                check.cloudOffset
+                            )
+                            com.nightread.app.data.PositionHistoryManager.clearPendingCloudConflict(applicationContext, sha1)
+                        }
                     )
-                    com.nightread.app.data.SyncSettingsManager.recordDismissedCloudConflict(
-                        applicationContext,
-                        sha1,
-                        check.cloudTimestamp,
-                        check.cloudOffset
-                    )
-                    com.nightread.app.data.PositionHistoryManager.clearPendingCloudConflict(applicationContext, sha1)
                 }
-            )
+            }
         }
     }
 

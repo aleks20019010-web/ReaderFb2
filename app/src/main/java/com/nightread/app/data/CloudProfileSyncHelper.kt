@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class ProfileSyncTimestamps(
     val profileUpdatedAt: Long = 0L,
@@ -22,12 +23,70 @@ data class ProfileSyncTimestamps(
  */
 object CloudProfileSyncHelper {
     private const val TAG = "CloudProfileSyncHelper"
+    private const val PROFILE_STEP_TIMEOUT_MS = 15_000L
+
+    private suspend fun runProfileStep(
+        backendName: String,
+        stepName: String,
+        fallbackTs: Long,
+        block: suspend () -> Long
+    ): Long {
+        return try {
+            val result = withTimeoutOrNull(PROFILE_STEP_TIMEOUT_MS) {
+                block()
+            }
+            if (result == null) {
+                Log.w(TAG, "[$backendName] $stepName timed out after ${PROFILE_STEP_TIMEOUT_MS}ms; continuing sync")
+                fallbackTs
+            } else {
+                result
+            }
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw e
+            Log.w(TAG, "[$backendName] $stepName cancelled unexpectedly: ${e.message}")
+            fallbackTs
+        } catch (e: Exception) {
+            Log.w(TAG, "[$backendName] $stepName failed: ${e.message}")
+            fallbackTs
+        }
+    }
+
+    private suspend fun ensureProfileDirectorySafe(
+        context: Context,
+        backend: SyncBackend,
+        folder: String,
+        profileFolder: String
+    ): Boolean {
+        return try {
+            val ok = withTimeoutOrNull(PROFILE_STEP_TIMEOUT_MS) {
+                backend.ensureDirectory(context, folder)
+                backend.ensureDirectory(context, profileFolder)
+                true
+            }
+            if (ok != true) {
+                Log.w(TAG, "[${backend.displayName}] ensureDirectory($profileFolder) timed out after ${PROFILE_STEP_TIMEOUT_MS}ms")
+                false
+            } else {
+                true
+            }
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) throw e
+            Log.w(TAG, "[${backend.displayName}] ensureDirectory cancelled unexpectedly: ${e.message}")
+            false
+        } catch (e: Exception) {
+            Log.w(TAG, "[${backend.displayName}] ensureDirectory failed for $profileFolder: ${e.message}")
+            false
+        }
+    }
 
     suspend fun syncAllProfileData(
         context: Context,
         backend: SyncBackend,
         resolvedFolder: String? = null,
-        knownManifest: SyncManifestPayload? = null
+        knownManifest: SyncManifestPayload? = null,
+        onProgress: ((step: Int, total: Int, label: String) -> Unit)? = null
     ): ProfileSyncTimestamps = withContext(Dispatchers.IO) {
         if (!backend.isConfigured(context) || !backend.hasNetworkConnection(context)) {
             return@withContext currentLocalTimestamps(context, knownManifest)
@@ -41,14 +100,15 @@ object CloudProfileSyncHelper {
 
         suspend fun ensureDirIfNeeded() {
             if (!ensuredDir) {
-                backend.ensureDirectory(context, folder)
-                backend.ensureDirectory(context, profileFolder)
-                ensuredDir = true
+                ensuredDir = ensureProfileDirectorySafe(context, backend, folder, profileFolder)
             }
         }
 
         val syncProfileAndTts = SyncSettingsManager.isSyncProfileAndTtsEnabled(context)
         val syncStats = SyncSettingsManager.isSyncReadingStatsEnabled(context)
+
+        val totalSteps = 1 + (if (syncProfileAndTts) 2 else 0) + (if (syncStats) 1 else 0)
+        var completedSteps = 0
 
         var outProfileTs = maxOf(
             SettingsManager.getProfileModifiedAt(context),
@@ -68,44 +128,64 @@ object CloudProfileSyncHelper {
         )
 
         if (syncProfileAndTts) {
-            outProfileTs = syncReaderProfile(
-                context = context,
-                backend = backend,
-                profileFolder = profileFolder,
-                knownRemoteTs = knownManifest?.profileUpdatedAt ?: 0L,
-                ensureDir = { ensureDirIfNeeded() }
-            )
+            onProgress?.invoke(completedSteps, totalSteps, "Настройки читалки")
+            outProfileTs = runProfileStep(backend.displayName, "syncReaderProfile", outProfileTs) {
+                syncReaderProfile(
+                    context = context,
+                    backend = backend,
+                    profileFolder = profileFolder,
+                    knownRemoteTs = knownManifest?.profileUpdatedAt ?: 0L,
+                    ensureDir = { ensureDirIfNeeded() }
+                )
+            }
+            completedSteps++
+            onProgress?.invoke(completedSteps, totalSteps, "Настройки читалки")
             currentCoroutineContext().ensureActive()
         }
 
-        outFlagsTs = syncLibraryFlags(
-            context = context,
-            backend = backend,
-            profileFolder = profileFolder,
-            knownRemoteTs = knownManifest?.libraryFlagsUpdatedAt ?: 0L,
-            ensureDir = { ensureDirIfNeeded() }
-        )
-        currentCoroutineContext().ensureActive()
-
-        if (syncProfileAndTts) {
-            outTtsTs = syncTtsDictionary(
+        onProgress?.invoke(completedSteps, totalSteps, "Избранное и списки книг")
+        outFlagsTs = runProfileStep(backend.displayName, "syncLibraryFlags", outFlagsTs) {
+            syncLibraryFlags(
                 context = context,
                 backend = backend,
                 profileFolder = profileFolder,
-                knownRemoteTs = knownManifest?.ttsDictionaryUpdatedAt ?: 0L,
+                knownRemoteTs = knownManifest?.libraryFlagsUpdatedAt ?: 0L,
                 ensureDir = { ensureDirIfNeeded() }
             )
+        }
+        completedSteps++
+        onProgress?.invoke(completedSteps, totalSteps, "Избранное и списки книг")
+        currentCoroutineContext().ensureActive()
+
+        if (syncProfileAndTts) {
+            onProgress?.invoke(completedSteps, totalSteps, "Словарь произношения TTS")
+            outTtsTs = runProfileStep(backend.displayName, "syncTtsDictionary", outTtsTs) {
+                syncTtsDictionary(
+                    context = context,
+                    backend = backend,
+                    profileFolder = profileFolder,
+                    knownRemoteTs = knownManifest?.ttsDictionaryUpdatedAt ?: 0L,
+                    ensureDir = { ensureDirIfNeeded() }
+                )
+            }
+            completedSteps++
+            onProgress?.invoke(completedSteps, totalSteps, "Словарь произношения TTS")
             currentCoroutineContext().ensureActive()
         }
 
         if (syncStats) {
-            outStatsTs = syncReadingStats(
-                context = context,
-                backend = backend,
-                profileFolder = profileFolder,
-                knownRemoteTs = knownManifest?.readingStatsUpdatedAt ?: 0L,
-                ensureDir = { ensureDirIfNeeded() }
-            )
+            onProgress?.invoke(completedSteps, totalSteps, "Статистика чтения")
+            outStatsTs = runProfileStep(backend.displayName, "syncReadingStats", outStatsTs) {
+                syncReadingStats(
+                    context = context,
+                    backend = backend,
+                    profileFolder = profileFolder,
+                    knownRemoteTs = knownManifest?.readingStatsUpdatedAt ?: 0L,
+                    ensureDir = { ensureDirIfNeeded() }
+                )
+            }
+            completedSteps++
+            onProgress?.invoke(completedSteps, totalSteps, "Статистика чтения")
         }
 
         ProfileSyncTimestamps(
@@ -155,36 +235,54 @@ object CloudProfileSyncHelper {
 
         suspend fun ensureDirIfNeeded() {
             if (!ensuredDir) {
-                backend.ensureDirectory(context, folder)
-                backend.ensureDirectory(context, profileFolder)
-                ensuredDir = true
+                ensuredDir = ensureProfileDirectorySafe(context, backend, folder, profileFolder)
+            }
+        }
+
+        suspend fun runDirtyStep(stepName: String, block: suspend () -> Long): Boolean {
+            return try {
+                val res = withTimeoutOrNull(PROFILE_STEP_TIMEOUT_MS) { block() }
+                if (res == null) {
+                    Log.w(TAG, "[${backend.displayName}] $stepName (dirty) timed out after ${PROFILE_STEP_TIMEOUT_MS}ms")
+                    false
+                } else {
+                    true
+                }
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                if (SyncCancellationManager.isCancelled()) throw e
+                Log.w(TAG, "[${backend.displayName}] $stepName (dirty) cancelled unexpectedly: ${e.message}")
+                false
+            } catch (e: Exception) {
+                Log.w(TAG, "[${backend.displayName}] $stepName (dirty) failed: ${e.message}")
+                false
             }
         }
 
         var allOk = true
         if (needProfile) {
-            val res = runCatching {
-                syncReaderProfile(context, backend, profileFolder, 0L, forceUpload = needProfile) { ensureDirIfNeeded() }
-            }
-            if (res.isFailure) allOk = false
+            if (!runDirtyStep("syncReaderProfile") {
+                    syncReaderProfile(context, backend, profileFolder, 0L, forceUpload = needProfile) { ensureDirIfNeeded() }
+                }
+            ) allOk = false
         }
         if (needFlags) {
-            val res = runCatching {
-                syncLibraryFlags(context, backend, profileFolder, 0L, forceUpload = needFlags) { ensureDirIfNeeded() }
-            }
-            if (res.isFailure) allOk = false
+            if (!runDirtyStep("syncLibraryFlags") {
+                    syncLibraryFlags(context, backend, profileFolder, 0L, forceUpload = needFlags) { ensureDirIfNeeded() }
+                }
+            ) allOk = false
         }
         if (needTts) {
-            val res = runCatching {
-                syncTtsDictionary(context, backend, profileFolder, 0L, forceUpload = needTts) { ensureDirIfNeeded() }
-            }
-            if (res.isFailure) allOk = false
+            if (!runDirtyStep("syncTtsDictionary") {
+                    syncTtsDictionary(context, backend, profileFolder, 0L, forceUpload = needTts) { ensureDirIfNeeded() }
+                }
+            ) allOk = false
         }
         if (needStats) {
-            val res = runCatching {
-                syncReadingStats(context, backend, profileFolder, 0L, forceUpload = needStats) { ensureDirIfNeeded() }
-            }
-            if (res.isFailure) allOk = false
+            if (!runDirtyStep("syncReadingStats") {
+                    syncReadingStats(context, backend, profileFolder, 0L, forceUpload = needStats) { ensureDirIfNeeded() }
+                }
+            ) allOk = false
         }
         allOk
     }

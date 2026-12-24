@@ -245,6 +245,8 @@ class SyncOrchestrator(
             // Apply merged cloud progress to local DB, SharedPreferences, and SafeProgressManager
             val readerPrefs = context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
             val safeProgressManager = SafeProgressManager.getInstance(context)
+            val syncDeviceId = SyncSettingsManager.getDeviceId(context)
+            val protectedLocalSha1s = HashSet<String>()
             val orderedCloudProgress = cloudProgressMap.values.sortedWith(
                 compareByDescending<BookProgressPayload> { it.lastReadTime }
                     .thenByDescending { it.charOffset }
@@ -308,22 +310,36 @@ class SyncOrchestrator(
                             timestamp = resolved.lastReadTime
                         )
                         Log.d(TAG, "[$providerLabel] Updated local progress for: ${localBook.title} (offset: ${resolved.charOffset}/${resolved.totalChars})")
-                    } else if (
-                        BookReadingStatus.isBackwardRegression(localBook, cloudProgress) &&
-                        cloudProgress.lastReadTime > localBook.lastReadTime &&
-                        !SyncSettingsManager.isCloudConflictDismissed(
+                    } else {
+                        val dismissed = SyncSettingsManager.isCloudConflictDismissed(
                             context,
                             localBook.sha1,
                             cloudProgress.lastReadTime,
                             cloudProgress.charOffset
                         )
-                    ) {
-                        PositionHistoryManager.savePendingCloudConflict(
-                            context = context,
-                            sha1 = localBook.sha1,
-                            backendName = backend.displayName,
-                            payload = cloudProgress
-                        )
+                        val isAnotherDevice = cloudProgress.deviceId.isBlank() || cloudProgress.deviceId != syncDeviceId
+                        val neverPushedHere = SyncSettingsManager.getLastPushedOffset(context, localBook.sha1) < 0
+                        val shouldProtectCloudAhead = BookReadingStatus.isLocalFarBehindCloud(localBook, cloudProgress) &&
+                            (isAnotherDevice || neverPushedHere) &&
+                            !dismissed
+                        val shouldRecordBackwardRegression = BookReadingStatus.isBackwardRegression(localBook, cloudProgress) &&
+                            cloudProgress.lastReadTime > localBook.lastReadTime &&
+                            !dismissed
+                        if (shouldProtectCloudAhead) {
+                            protectedLocalSha1s.add(localBook.sha1)
+                            Log.w(
+                                TAG,
+                                "[$providerLabel] Protecting cloud progress for '${localBook.title}' (local=${localBook.currentProgressChar} p${localBook.currentPageIndex}, cloud=${cloudProgress.charOffset} p${cloudProgress.page})"
+                            )
+                        }
+                        if (shouldProtectCloudAhead || shouldRecordBackwardRegression) {
+                            PositionHistoryManager.savePendingCloudConflict(
+                                context = context,
+                                sha1 = localBook.sha1,
+                                backendName = backend.displayName,
+                                payload = cloudProgress
+                            )
+                        }
                     }
                 }
             }
@@ -342,12 +358,18 @@ class SyncOrchestrator(
             )
 
             checkCancellation()
-            progressTracker.startStage("Синхронизация профиля", 0, "Синхронизация профиля и статистики ($providerLabel)...")
+            val profileStepTotal = 1 +
+                (if (SyncSettingsManager.isSyncProfileAndTtsEnabled(context)) 2 else 0) +
+                (if (SyncSettingsManager.isSyncReadingStatsEnabled(context)) 1 else 0)
+            progressTracker.startStage("Синхронизация профиля", profileStepTotal, "Синхронизация профиля и статистики ($providerLabel)...")
             val profileSyncTimestamps = CloudProfileSyncHelper.syncAllProfileData(
                 context = context,
                 backend = backend,
                 resolvedFolder = syncFolder,
-                knownManifest = cloudManifest
+                knownManifest = cloudManifest,
+                onProgress = { step, total, label ->
+                    progressTracker.updateProgress(step, total, "$label ($providerLabel)...")
+                }
             )
 
             val uploadedCount = java.util.concurrent.atomic.AtomicInteger(0)
@@ -977,6 +999,7 @@ class SyncOrchestrator(
             val uploadCloudProgressIndex = BookReadingStatus.CloudProgressIndex(cloudProgressMap)
             val toUploadProgress = updatedLocalBooks.mapNotNull { localBook ->
                 checkCancellation()
+                if (localBook.sha1 in protectedLocalSha1s) return@mapNotNull null
                 val fileName = localBook.filePath?.let { File(it).name } ?: "${localBook.title}.fb2"
                 val syncKey = SyncKeyHelper.getSyncKey(fileName, localBook.sha1)
                 if (syncKey.isEmpty()) return@mapNotNull null
@@ -988,7 +1011,6 @@ class SyncOrchestrator(
                 }
             }
 
-            val syncDeviceId = SyncSettingsManager.getDeviceId(context)
             val syncDeviceName = SyncSettingsManager.getDeviceDisplayName()
 
             if (toUploadProgress.isNotEmpty()) {
@@ -1046,6 +1068,7 @@ class SyncOrchestrator(
                 val manifestIndex = BookReadingStatus.CloudProgressIndex(mergedMap)
                 for (book in updatedLocalBooks) {
                     checkCancellation()
+                    if (book.sha1 in protectedLocalSha1s) continue
                     if (!BookReadingStatus.hasStartedReading(book)) continue
                     val fileName = book.filePath?.let { File(it).name } ?: "${book.title}.fb2"
                     val syncKey = SyncKeyHelper.getSyncKey(fileName, book.sha1)

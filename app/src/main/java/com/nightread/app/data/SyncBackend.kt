@@ -139,11 +139,8 @@ class YandexSyncBackend(private val context: Context) : SyncBackend {
                     throw retrofit2.HttpException(resp)
                 }
                 if (resp.code() == 409) {
-                    // 409 Conflict can mean either "already exists" or "parent/conflict issue"
-                    val meta = YandexDiskManager.api.getResource(authHeader, current, limit = 1, fields = "type")
-                    if (meta.type != "dir") {
-                        throw java.io.IOException("Путь $current на Яндекс Диске не является папкой")
-                    }
+                    // 409 Conflict indicates the directory already exists on Yandex Disk.
+                    Log.d("YandexSyncBackend", "Directory already exists (HTTP 409): $current")
                 } else if (!resp.isSuccessful) {
                     throw retrofit2.HttpException(resp)
                 }
@@ -420,6 +417,8 @@ object CloudProgressSyncHelper {
             return@withContext false
         }
 
+        val myDeviceId = SyncSettingsManager.getDeviceId(context)
+        val neverPushedHere = SyncSettingsManager.getLastPushedOffset(context, sha1) < 0
         val fileName = book.filePath?.let { File(it).name } ?: "${book.title}.fb2"
         val syncKey = SyncKeyHelper.getSyncKey(fileName, sha1)
         val anchorSnippet = ReadingPositionAnchorHelper.getLastAnchorSnippet(context, sha1).ifBlank {
@@ -428,12 +427,13 @@ object CloudProgressSyncHelper {
                 .orEmpty()
         }
         val history = PositionHistoryManager.getHistoryForBook(context, sha1)
+        val effectiveBookForCheck = book.copy(currentProgressChar = effectiveChar)
         val payload = BookReadingStatus.buildCloudPayload(
             book = book,
             syncKey = syncKey,
             overrideCharOffset = effectiveChar,
             anchorSnippet = anchorSnippet,
-            deviceId = SyncSettingsManager.getDeviceId(context),
+            deviceId = myDeviceId,
             deviceName = SyncSettingsManager.getDeviceDisplayName(),
             history = history
         )
@@ -441,6 +441,7 @@ object CloudProgressSyncHelper {
         val json = progressAdapter.toJson(payload)
 
         var anySucceeded = false
+        var anyProtected = false
         var lastError: Exception? = null
 
         for (backend in backends) {
@@ -455,6 +456,42 @@ object CloudProgressSyncHelper {
             try {
                 val folder = backend.resolveSyncFolder(context)
                 val progressPath = backend.normalizePath("$folder/Progress/$syncKey.json")
+
+                // Protect existing further cloud progress from being silently overwritten after reinstall / on a new device.
+                val existingRemote = try {
+                    kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                        val existingJson = backend.downloadText(context, progressPath)
+                        if (!existingJson.isNullOrBlank()) progressAdapter.fromJson(existingJson) else null
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (existingRemote != null && BookReadingStatus.isLocalFarBehindCloud(effectiveBookForCheck, existingRemote)) {
+                    val isAnotherDevice = existingRemote.deviceId.isBlank() || existingRemote.deviceId != myDeviceId
+                    val dismissed = SyncSettingsManager.isCloudConflictDismissed(
+                        context,
+                        sha1,
+                        existingRemote.lastReadTime,
+                        existingRemote.charOffset
+                    )
+                    if ((isAnotherDevice || neverPushedHere) && !dismissed) {
+                        Log.w(
+                            TAG,
+                            "Skipping progress overwrite on ${backend.displayName} for $syncKey: local offset=$effectiveChar page=${book.currentPageIndex} is behind cloud offset=${existingRemote.charOffset} page=${existingRemote.page}"
+                        )
+                        PositionHistoryManager.savePendingCloudConflict(
+                            context = context,
+                            sha1 = sha1,
+                            backendName = backend.displayName,
+                            payload = existingRemote
+                        )
+                        anyProtected = true
+                        continue
+                    }
+                }
+
                 if (!backend.uploadJson(context, progressPath, json)) {
                     backend.ensureDirectory(context, folder)
                     backend.ensureDirectory(context, "$folder/Progress")
@@ -474,6 +511,10 @@ object CloudProgressSyncHelper {
             }
         }
 
+        if (!anySucceeded && anyProtected) {
+            // Avoid infinite WorkManager retries while preserving the pending conflict dialog for the user.
+            return@withContext true
+        }
         if (!anySucceeded && lastError != null) {
             throw lastError
         }
@@ -513,6 +554,7 @@ object CloudProgressSyncHelper {
         val localBook = database.bookDao().getBookBySha1(sha1) ?: return@withContext null
         val localHasProgress = BookReadingStatus.hasStartedReading(localBook)
         val myDeviceId = SyncSettingsManager.getDeviceId(context)
+        val neverPushedHere = SyncSettingsManager.getLastPushedOffset(context, sha1) < 0
         val localAnchorSnippet = ReadingPositionAnchorHelper.getLastAnchorSnippet(context, sha1)
         val localPercent = BookReadingStatus.displayProgressPercent(localBook)
 
@@ -521,6 +563,7 @@ object CloudProgressSyncHelper {
         val fileName = localBook.filePath?.let { File(it).name } ?: "${localBook.title}.fb2"
         val syncKey = SyncKeyHelper.getSyncKey(fileName, sha1)
         val progressAdapter = YandexDiskManager.moshi.adapter(BookProgressPayload::class.java)
+        val manifestAdapter = YandexDiskManager.moshi.adapter(SyncManifestPayload::class.java)
 
         var bestBackendName: String? = null
         var bestPayload: BookProgressPayload? = null
@@ -532,8 +575,25 @@ object CloudProgressSyncHelper {
                 val folder = backend.resolveSyncFolder(context)
                 val progressPath = backend.normalizePath("$folder/Progress/$syncKey.json")
                 val rawJson = backend.downloadText(context, progressPath)
-                if (rawJson.isNullOrBlank()) continue
-                val payload = progressAdapter.fromJson(rawJson) ?: continue
+                var payload = if (!rawJson.isNullOrBlank()) {
+                    runCatching { progressAdapter.fromJson(rawJson) }.getOrNull()
+                } else {
+                    null
+                }
+                if (payload == null) {
+                    val manifestPath = backend.normalizePath("$folder/sync_index.json")
+                    val manifestJson = backend.downloadText(context, manifestPath)
+                    val manifest = if (!manifestJson.isNullOrBlank()) {
+                        runCatching { manifestAdapter.fromJson(manifestJson) }.getOrNull()
+                    } else {
+                        null
+                    }
+                    if (manifest != null && manifest.items.isNotEmpty()) {
+                        val map = manifest.items.associateBy { it.sha1 }
+                        payload = BookReadingStatus.findMatchingCloudProgress(localBook, map)
+                    }
+                }
+                if (payload == null) continue
                 if (payload.history.isNotEmpty()) {
                     PositionHistoryManager.mergeWithCloudHistory(context, sha1, payload.history)
                 }
@@ -606,14 +666,16 @@ object CloudProgressSyncHelper {
         }
 
         val isRegression = BookReadingStatus.isBackwardRegression(localBook, candidate)
+        val isLocalFarBehind = BookReadingStatus.isLocalFarBehindCloud(localBook, candidate)
         val isMeaningful = BookReadingStatus.isMeaningfulDivergence(localBook, candidate)
-        if (!isMeaningful && !isRegression) return@withContext null
+        if (!isMeaningful && !isRegression && !isLocalFarBehind) return@withContext null
 
         val lastPushedTs = SyncSettingsManager.getLastPushedTimestamp(context, sha1)
         val isAnotherDevice = candidate.deviceId.isBlank() || candidate.deviceId != myDeviceId
         val shouldSurfaceConflict = when {
             pendingConflict != null && candidate.lastReadTime >= pendingConflict.lastReadTime -> true
             candidate.lastReadTime > localBook.lastReadTime -> true
+            isLocalFarBehind && (isAnotherDevice || neverPushedHere) -> true
             isAnotherDevice && candidate.lastReadTime > lastPushedTs && (isRegression || isMeaningful) -> true
             else -> false
         }
