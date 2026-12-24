@@ -566,8 +566,8 @@ object TtsPronunciationManager {
 
     private val MULTI_SPACE_REGEX = Regex("""\s+""")
     private val SPACE_BEFORE_PUNCT_REGEX = Regex("""\s+([,.;:!?…])""")
-    private val BRACKET_FOOTNOTE_REGEX = Regex("""\[\s*(?:\d+(?:\s*[-–—,]\s*\d+)*|\*+)\s*]""")
-    private val BRACE_FOOTNOTE_REGEX = Regex("""\{\s*\d+\s*}""")
+    private val BRACKET_FOOTNOTE_REGEX = Regex("""\[\s*(?:\d+(?:\s*[-–—,]\s*\d+)*|\*+)\s*\]""")
+    private val BRACE_FOOTNOTE_REGEX = Regex("""\{\s*\d+\s*\}""")
     private val CARET_FOOTNOTE_REGEX = Regex("""(?<=[\p{L}\p{N}.,!?;:»"')\]])\^\d+""")
     private val SUPERSCRIPT_DIGITS_REGEX = Regex("""[\u00B9\u00B2\u00B3\u2070-\u2079]+""")
     private val DECORATIVE_STARS_REGEX = Regex("""(?:\*\s*){3,}""")

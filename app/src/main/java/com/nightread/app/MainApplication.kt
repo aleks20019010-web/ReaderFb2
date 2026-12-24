@@ -10,8 +10,7 @@ import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import com.nightread.app.data.SettingsManager
 import com.nightread.app.data.ThemeManager
-import java.io.PrintWriter
-import java.io.StringWriter
+import com.nightread.app.util.StartupCrashGuard
 import kotlinx.coroutines.launch
 
 class MainApplication : Application(), ImageLoaderFactory, androidx.work.Configuration.Provider {
@@ -59,29 +58,23 @@ class MainApplication : Application(), ImageLoaderFactory, androidx.work.Configu
         
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            try {
-                val sw = StringWriter()
-                val pw = PrintWriter(sw)
-                throwable.printStackTrace(pw)
-                val crashLog = sw.toString()
-                
-                val prefs = getSharedPreferences("crash_prefs", Context.MODE_PRIVATE)
-                prefs.edit().putString("last_crash", crashLog).commit()
-            } catch (e: Exception) {
-                // Ignore
-            }
+            StartupCrashGuard.recordCrash(this, throwable)
             defaultHandler?.uncaughtException(thread, throwable)
         }
 
-        val prefs = getSharedPreferences("crash_prefs", Context.MODE_PRIVATE)
-        if (prefs.contains("last_crash")) {
-            // If there's a crash, we still want to initialize essentials like ThemeManager
+        StartupCrashGuard.recordLaunch(this)
+        val recoveryPending = StartupCrashGuard.shouldShowRecovery(this)
+
+        Log.d("MainApplication", "MainApplication onCreate: Initializing app. recoveryPending=$recoveryPending")
+
+        if (recoveryPending) {
+            Log.w("MainApplication", "Startup crash recovery is pending; skipping theme and background startup tasks.")
+            return
         }
 
-        Log.d("MainApplication", "MainApplication onCreate: Initializing app.")
-
         // Apply theme immediately on startup before first frame
-        ThemeManager.applyTheme(this)
+        runCatching { ThemeManager.applyTheme(this) }
+            .onFailure { Log.e("MainApplication", "Failed to apply theme on startup", it) }
 
         // Defer non-blocking startup housekeeping (cache cleanup, WorkManager scheduling) to background IO
         val appCtx = applicationContext

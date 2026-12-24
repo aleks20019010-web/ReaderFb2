@@ -66,9 +66,9 @@ object CloudProfileSyncHelper {
             if (SyncCancellationManager.isCancelled()) throw e
             Log.w(TAG, "[$backendName] $stepName cancelled unexpectedly: ${e.message}")
             fallbackTs
-        } catch (e: Exception) {
-            Log.w(TAG, "[$backendName] $stepName failed: ${e.message}")
-            if (isConnectivityOrAuthFailure(e)) {
+        } catch (t: Throwable) {
+            Log.w(TAG, "[$backendName] $stepName failed: ${t.javaClass.simpleName}: ${t.message}", t)
+            if (isConnectivityOrAuthFailure(t)) {
                 onAbortRemaining()
             }
             fallbackTs
@@ -319,8 +319,8 @@ object CloudProfileSyncHelper {
                 if (SyncCancellationManager.isCancelled()) throw e
                 Log.w(TAG, "[${backend.displayName}] $stepName (dirty) cancelled unexpectedly: ${e.message}")
                 false
-            } catch (e: Exception) {
-                Log.w(TAG, "[${backend.displayName}] $stepName (dirty) failed: ${e.message}")
+            } catch (t: Throwable) {
+                Log.w(TAG, "[${backend.displayName}] $stepName (dirty) failed: ${t.javaClass.simpleName}: ${t.message}", t)
                 false
             }
         }
@@ -651,10 +651,10 @@ object CloudProfileSyncHelper {
         knownManifest: SyncManifestPayload?
     ): ProfileSyncTimestamps {
         return ProfileSyncTimestamps(
-            profileUpdatedAt = maxOf(SettingsManager.getProfileModifiedAt(context), knownManifest?.profileUpdatedAt ?: 0L),
-            libraryFlagsUpdatedAt = maxOf(LibraryFlagsSyncStore.getLastUpdatedAt(context), knownManifest?.libraryFlagsUpdatedAt ?: 0L),
-            ttsDictionaryUpdatedAt = maxOf(TtsPronunciationManager.getLastUpdatedAt(context), knownManifest?.ttsDictionaryUpdatedAt ?: 0L),
-            readingStatsUpdatedAt = maxOf(ReadingStatsManager.getLastUpdatedAt(context), knownManifest?.readingStatsUpdatedAt ?: 0L)
+            profileUpdatedAt = maxOf(runCatching { SettingsManager.getProfileModifiedAt(context) }.getOrDefault(0L), knownManifest?.profileUpdatedAt ?: 0L),
+            libraryFlagsUpdatedAt = maxOf(runCatching { LibraryFlagsSyncStore.getLastUpdatedAt(context) }.getOrDefault(0L), knownManifest?.libraryFlagsUpdatedAt ?: 0L),
+            ttsDictionaryUpdatedAt = maxOf(runCatching { TtsPronunciationManager.getLastUpdatedAt(context) }.getOrDefault(0L), knownManifest?.ttsDictionaryUpdatedAt ?: 0L),
+            readingStatsUpdatedAt = maxOf(runCatching { ReadingStatsManager.getLastUpdatedAt(context) }.getOrDefault(0L), knownManifest?.readingStatsUpdatedAt ?: 0L)
         )
     }
 }

@@ -37,8 +37,15 @@ class MainActivity : BaseActivity() {
     override fun shouldApplyGalaxyBackground(): Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        com.nightread.app.data.ThemeHelper.applyTheme(this)
+        if (com.nightread.app.util.StartupCrashGuard.shouldShowRecovery(this)) {
+            inCrashRecoveryMode = true
+            super.onCreate(null)
+            com.nightread.app.util.StartupCrashGuard.showRecoveryScreen(this)
+            return
+        }
+        runCatching { com.nightread.app.data.ThemeHelper.applyTheme(this) }
         super.onCreate(savedInstanceState)
+        com.nightread.app.util.StartupCrashGuard.scheduleHealthyCheck(this)
 
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
             splashScreen.setOnExitAnimationListener { splashScreenView ->
@@ -408,6 +415,7 @@ class MainActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (inCrashRecoveryMode) return
         if (!isSplashActive && !isMainUiInitialized) {
             window.statusBarColor = Color.TRANSPARENT
             setContentView(R.layout.activity_main)
@@ -437,6 +445,7 @@ class MainActivity : BaseActivity() {
 
     override fun onStop() {
         super.onStop()
+        if (inCrashRecoveryMode) return
         com.nightread.app.service.ProgressSyncWorker.schedulePendingSync(
             context = applicationContext,
             delaySeconds = 3L
@@ -510,6 +519,7 @@ class MainActivity : BaseActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (inCrashRecoveryMode) return
         setIntent(intent)
         if (::drawerLayout.isInitialized && intent.getBooleanExtra("OPEN_DRAWER", false)) {
             drawerLayout.openDrawer(androidx.core.view.GravityCompat.START)

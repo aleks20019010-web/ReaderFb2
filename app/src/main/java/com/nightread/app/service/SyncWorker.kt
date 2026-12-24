@@ -216,10 +216,10 @@ class SyncWorker(
                                     AutoSyncScheduler.recordAutoSyncOutcome(context, backend.provider, true, msg)
                                 }
                             } catch (ce: CancellationException) {
-                                terminalUiFinalized = true
+                                terminalUiFinalized = !YandexSyncState.state.value.isRunning
                                 throw ce
                             } catch (t: Throwable) {
-                                terminalUiFinalized = true
+                                terminalUiFinalized = !YandexSyncState.state.value.isRunning
                                 throw t
                             }
                         } else {
@@ -244,10 +244,10 @@ class SyncWorker(
                                 }
                             } catch (ce: CancellationException) {
                                 throw ce
-                            } catch (e: Exception) {
-                                SyncErrorHandler.logError("SyncWorker (${backend.displayName})", e, true)
-                                lastFailure = e
-                                val friendly = SyncErrorHandler.getUserFriendlyMessage(e)
+                            } catch (t: Throwable) {
+                                SyncErrorHandler.logError("SyncWorker (${backend.displayName})", t, true)
+                                lastFailure = t
+                                val friendly = SyncErrorHandler.getUserFriendlyMessage(t)
                                 failedErrors.add("${backend.displayName}: $friendly")
                             }
                         }

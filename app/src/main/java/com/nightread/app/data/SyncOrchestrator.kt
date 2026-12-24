@@ -424,8 +424,8 @@ class SyncOrchestrator(
                     ttsDictionaryUpdatedAt = cloudManifest?.ttsDictionaryUpdatedAt ?: 0L,
                     readingStatsUpdatedAt = cloudManifest?.readingStatsUpdatedAt ?: 0L
                 )
-            } catch (e: Exception) {
-                Log.w(TAG, "[$providerLabel] Profile sync failed; continuing main sync: ${e.message}")
+            } catch (t: Throwable) {
+                Log.w(TAG, "[$providerLabel] Profile sync failed; continuing main sync: ${t.javaClass.simpleName}: ${t.message}", t)
                 ProfileSyncTimestamps(
                     profileUpdatedAt = cloudManifest?.profileUpdatedAt ?: 0L,
                     libraryFlagsUpdatedAt = cloudManifest?.libraryFlagsUpdatedAt ?: 0L,
@@ -1215,10 +1215,10 @@ class SyncOrchestrator(
                 }
             }
             throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "[$providerLabel] Sync orchestrator exception", e)
+        } catch (t: Throwable) {
+            Log.e(TAG, "[$providerLabel] Sync orchestrator fatal failure", t)
             if (finalizeUiState) {
-                val errorMsg = SyncErrorHandler.getUserFriendlyMessage(e)
+                val errorMsg = SyncErrorHandler.getUserFriendlyMessage(t)
                 progressTracker.finishStage("Ошибка", errorMsg)
                 progressTracker.showFinalNotification("Синхронизация прервана", errorMsg, false)
 
@@ -1233,7 +1233,7 @@ class SyncOrchestrator(
                     )
                 }
             }
-            throw e
+            throw t
         }
     }
 

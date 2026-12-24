@@ -103,9 +103,37 @@ object DatabaseMigrations {
 
     private val MIGRATION_15_16 = object : Migration(15, 16) {
         override fun migrate(database: SupportSQLiteDatabase) {
-            try {
-                database.execSQL("ALTER TABLE reading_progress ADD COLUMN textOffset INTEGER DEFAULT 0")
-            } catch (e: Exception) {}
+            // Recreate reading_progress so textOffset matches ReadingProgressEntity (INTEGER NOT NULL without SQL DEFAULT).
+            database.execSQL("""
+                CREATE TABLE IF NOT EXISTS `reading_progress_new` (
+                    `bookId` TEXT NOT NULL,
+                    `pageIndex` INTEGER NOT NULL,
+                    `totalPages` INTEGER NOT NULL,
+                    `timestamp` INTEGER NOT NULL,
+                    `textOffset` INTEGER NOT NULL,
+                    PRIMARY KEY(`bookId`)
+                )
+            """.trimIndent())
+            val existingColumns = HashSet<String>()
+            database.query("PRAGMA table_info(`reading_progress`)").use { cursor ->
+                val nameIdx = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIdx >= 0) {
+                        existingColumns.add(cursor.getString(nameIdx))
+                    }
+                }
+            }
+            if (existingColumns.contains("bookId") && existingColumns.contains("pageIndex")) {
+                val totalExpr = if (existingColumns.contains("totalPages")) "COALESCE(`totalPages`, 0)" else "0"
+                val tsExpr = if (existingColumns.contains("timestamp")) "COALESCE(`timestamp`, 0)" else "0"
+                val offsetExpr = if (existingColumns.contains("textOffset")) "COALESCE(`textOffset`, 0)" else "0"
+                database.execSQL(
+                    "INSERT OR REPLACE INTO `reading_progress_new` (`bookId`, `pageIndex`, `totalPages`, `timestamp`, `textOffset`) " +
+                        "SELECT CAST(`bookId` AS TEXT), COALESCE(`pageIndex`, 0), $totalExpr, $tsExpr, $offsetExpr FROM `reading_progress`"
+                )
+            }
+            database.execSQL("DROP TABLE IF EXISTS `reading_progress`")
+            database.execSQL("ALTER TABLE `reading_progress_new` RENAME TO `reading_progress`")
         }
     }
 

@@ -17,19 +17,24 @@ abstract class BaseActivity : AppCompatActivity() {
 
     private var currentLanguage: String? = null
     private var currentNightMode: Boolean = false
+    protected var inCrashRecoveryMode: Boolean = false
     private val screenKeepAwakeHandler = Handler(Looper.getMainLooper())
     private val clearKeepScreenOnRunnable = Runnable {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(SettingsManager.applyLocale(newBase))
+        val localized = runCatching { SettingsManager.applyLocale(newBase) }.getOrDefault(newBase)
+        super.attachBaseContext(localized)
     }
 
     open fun shouldApplyGalaxyBackground(): Boolean = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (inCrashRecoveryMode) {
+            return
+        }
         currentLanguage = SettingsManager.getLanguage(this)
         currentNightMode = com.nightread.app.data.ThemeManager.shouldBeNightMode(this)
         com.nightread.app.data.ThemeManager.applyTheme(this)
@@ -50,6 +55,9 @@ abstract class BaseActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (inCrashRecoveryMode) {
+            return
+        }
         resetScreenKeepAwakeTimer()
         
         val nightMode = com.nightread.app.data.ThemeManager.shouldBeNightMode(this)
