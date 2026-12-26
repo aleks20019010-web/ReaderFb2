@@ -438,6 +438,8 @@ object EpubParser : BookParser {
             .replace("&apos;", "'")
             .replace("&mdash;", "—")
             .replace("&ndash;", "–")
+            .replace("&laquo;", "«")
+            .replace("&raquo;", "»")
             .replace("&hellip;", "…")
 
         val lines = decoded.split('\n')

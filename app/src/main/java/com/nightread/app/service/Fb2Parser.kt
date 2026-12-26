@@ -74,6 +74,7 @@ object Fb2Parser : BookParser {
         RegexOption.IGNORE_CASE
     )
     private val WHITESPACE_RUN_REGEX = Regex("\\s+")
+    private val CONTROL_CHARS_REGEX = Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F]")
     private val HORIZONTAL_WS_REGEX = Regex("[ \\t\\r]+")
     private val HORIZONTAL_WS_EXT_REGEX = Regex("[ \\t\\x0B\\f\\r]+")
     private val SPACES_AROUND_NL_REGEX = Regex(" *\\n *")
@@ -638,6 +639,7 @@ object Fb2Parser : BookParser {
             .replace(STRIP_NON_STYLE_TAG_REGEX, "")
 
         return decodeCommonEntities(withChapters)
+            .replace(CONTROL_CHARS_REGEX, "")
             .replace(HORIZONTAL_WS_REGEX, " ")
             .replace(SPACES_AROUND_NL_REGEX, "\n")
             .replace(MULTI_NL_REGEX, "\n\n")

@@ -29,6 +29,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -37,8 +38,12 @@ import org.robolectric.annotation.Config
 @Config(qualifiers = "w480dp-h854dp")
 class ReaderChromeAndPlaybackUiTest {
 
+    private val composeRule = createComposeRule()
+
     @get:Rule
-    val composeRule = createComposeRule()
+    val ruleChain: RuleChain = RuleChain
+        .outerRule(EnsureComponentActivityRule())
+        .around(composeRule)
 
     @Test
     fun readerTopBar_rendersBookInfoAndDispatchesAllActionCallbacks() {
