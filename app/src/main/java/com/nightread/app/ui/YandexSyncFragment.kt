@@ -783,6 +783,7 @@ class YandexSyncFragment : Fragment() {
 
         var discoveryJob: Job? = null
         val foundServers = mutableListOf<DiscoveredWebDavServer>()
+        var userPickedServer = false
 
         fun applyDiscoveredServer(server: DiscoveredWebDavServer) {
             etUrl.setText(server.url)
@@ -835,6 +836,7 @@ class YandexSyncFragment : Fragment() {
                         bottomMargin = (6 * density).toInt()
                     }
                     setOnClickListener {
+                        userPickedServer = true
                         applyDiscoveredServer(server)
                     }
                 }.also { discoveredListContainer.addView(it) }
@@ -865,7 +867,8 @@ class YandexSyncFragment : Fragment() {
             txtDiscoverStatus.setTextColor(textSecondary)
             txtDiscoverStatus.text = "Поиск WebDAV-серверов в локальной сети..."
             btnDiscover.text = "Остановить поиск"
-            var autoFilled = false
+            userPickedServer = false
+            var autoFilledConfirmed = false
 
             discoveryJob = viewLifecycleOwner.lifecycleScope.launch {
                 val results = KaraDavDiscoveryHelper.discoverServers(
@@ -876,8 +879,8 @@ class YandexSyncFragment : Fragment() {
                             if (foundServers.none { it.url.equals(server.url, ignoreCase = true) }) {
                                 foundServers.add(server)
                                 rebuildDiscoveredList()
-                                if (!autoFilled && (etUrl.text.isNullOrBlank() || autoFillFirstIfEmpty)) {
-                                    autoFilled = true
+                                if (!autoFilledConfirmed && !userPickedServer && server.isConfirmedDav && etUrl.text.isNullOrBlank()) {
+                                    autoFilledConfirmed = true
                                     applyDiscoveredServer(server)
                                 } else {
                                     txtDiscoverStatus.visibility = View.VISIBLE
@@ -899,8 +902,9 @@ class YandexSyncFragment : Fragment() {
                     foundServers.clear()
                     foundServers.addAll(results)
                     rebuildDiscoveredList()
-                    if (!autoFilled && (etUrl.text.isNullOrBlank() || results.size == 1)) {
-                        applyDiscoveredServer(results.first())
+                    val best = results.first()
+                    if (!userPickedServer && (etUrl.text.isNullOrBlank() || (autoFillFirstIfEmpty && best.isConfirmedDav) || (results.size == 1 && best.isConfirmedDav))) {
+                        applyDiscoveredServer(best)
                     } else if (results.size > 1) {
                         txtDiscoverStatus.visibility = View.VISIBLE
                         txtDiscoverStatus.setTextColor(GlassDialogHelper.SUCCESS)

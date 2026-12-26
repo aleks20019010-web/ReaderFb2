@@ -121,7 +121,7 @@ object SyncOutboxManager {
             arr.put(obj)
         }
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString(KEY_PROGRESS_ENTRIES, arr.toString()).apply()
+        prefs.edit().putString(KEY_PROGRESS_ENTRIES, arr.toString()).commit()
         _pendingCountFlow.value = computeCountLocked(prefs, trimmed.size)
     }
 
@@ -230,7 +230,7 @@ object SyncOutboxManager {
         current.add(bookSha1OrId.trim())
         prefs.edit()
             .putStringSet(KEY_META_DIRTY_BOOKS, current)
-            .apply()
+            .commit()
         refreshCountLocked(context)
     }
 
@@ -255,7 +255,7 @@ object SyncOutboxManager {
                 editor.putBoolean(KEY_BOOKMARKS_DIRTY, false)
             }
         }
-        editor.apply()
+        editor.commit()
         refreshCountLocked(context)
     }
 
@@ -273,7 +273,7 @@ object SyncOutboxManager {
             books.add(bookId.trim())
             editor.putStringSet(KEY_META_DIRTY_BOOKS, books)
         }
-        editor.apply()
+        editor.commit()
         refreshCountLocked(context)
     }
 
@@ -285,7 +285,7 @@ object SyncOutboxManager {
             if (!prefs.getBoolean(KEY_BOOKMARKS_DIRTY, false)) {
                 editor.remove(KEY_META_DIRTY_BOOKS)
             }
-            editor.apply()
+            editor.commit()
         }
         refreshCountLocked(context)
     }
@@ -316,7 +316,7 @@ object SyncOutboxManager {
             books.add(bookSha1.trim())
             editor.putStringSet(KEY_META_DIRTY_BOOKS, books)
         }
-        editor.apply()
+        editor.commit()
         refreshCountLocked(context)
     }
 
@@ -328,7 +328,7 @@ object SyncOutboxManager {
             if (!prefs.getBoolean(KEY_NOTES_DIRTY, false)) {
                 editor.remove(KEY_META_DIRTY_BOOKS)
             }
-            editor.apply()
+            editor.commit()
         }
         refreshCountLocked(context)
     }
@@ -350,14 +350,14 @@ object SyncOutboxManager {
         prefs.edit()
             .putBoolean(KEY_PROFILE_DIRTY, true)
             .putLong(KEY_PROFILE_DIRTY_TS, timestamp)
-            .apply()
+            .commit()
         refreshCountLocked(context)
     }
 
     fun markProfileSynced(context: Context, syncedAtMs: Long = System.currentTimeMillis()) = synchronized(lock) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (prefs.getLong(KEY_PROFILE_DIRTY_TS, 0L) <= syncedAtMs) {
-            prefs.edit().putBoolean(KEY_PROFILE_DIRTY, false).apply()
+            prefs.edit().putBoolean(KEY_PROFILE_DIRTY, false).commit()
         }
         refreshCountLocked(context)
     }
@@ -373,14 +373,14 @@ object SyncOutboxManager {
         prefs.edit()
             .putBoolean(KEY_LIBRARY_FLAGS_DIRTY, true)
             .putLong(KEY_LIBRARY_FLAGS_DIRTY_TS, timestamp)
-            .apply()
+            .commit()
         refreshCountLocked(context)
     }
 
     fun markLibraryFlagsSynced(context: Context, syncedAtMs: Long = System.currentTimeMillis()) = synchronized(lock) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (prefs.getLong(KEY_LIBRARY_FLAGS_DIRTY_TS, 0L) <= syncedAtMs) {
-            prefs.edit().putBoolean(KEY_LIBRARY_FLAGS_DIRTY, false).apply()
+            prefs.edit().putBoolean(KEY_LIBRARY_FLAGS_DIRTY, false).commit()
         }
         refreshCountLocked(context)
     }
@@ -396,14 +396,14 @@ object SyncOutboxManager {
         prefs.edit()
             .putBoolean(KEY_TTS_DICT_DIRTY, true)
             .putLong(KEY_TTS_DICT_DIRTY_TS, timestamp)
-            .apply()
+            .commit()
         refreshCountLocked(context)
     }
 
     fun markTtsDictionarySynced(context: Context, syncedAtMs: Long = System.currentTimeMillis()) = synchronized(lock) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (prefs.getLong(KEY_TTS_DICT_DIRTY_TS, 0L) <= syncedAtMs) {
-            prefs.edit().putBoolean(KEY_TTS_DICT_DIRTY, false).apply()
+            prefs.edit().putBoolean(KEY_TTS_DICT_DIRTY, false).commit()
         }
         refreshCountLocked(context)
     }
@@ -419,14 +419,14 @@ object SyncOutboxManager {
         prefs.edit()
             .putBoolean(KEY_STATS_DIRTY, true)
             .putLong(KEY_STATS_DIRTY_TS, timestamp)
-            .apply()
+            .commit()
         refreshCountLocked(context)
     }
 
     fun markReadingStatsSynced(context: Context, syncedAtMs: Long = System.currentTimeMillis()) = synchronized(lock) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (prefs.getLong(KEY_STATS_DIRTY_TS, 0L) <= syncedAtMs) {
-            prefs.edit().putBoolean(KEY_STATS_DIRTY, false).apply()
+            prefs.edit().putBoolean(KEY_STATS_DIRTY, false).commit()
         }
         refreshCountLocked(context)
     }
@@ -479,7 +479,7 @@ object SyncOutboxManager {
             .putBoolean(KEY_LIBRARY_FLAGS_DIRTY, false)
             .putBoolean(KEY_TTS_DICT_DIRTY, false)
             .putBoolean(KEY_STATS_DIRTY, false)
-            .apply()
+            .commit()
         _pendingCountFlow.value = 0
     }
 

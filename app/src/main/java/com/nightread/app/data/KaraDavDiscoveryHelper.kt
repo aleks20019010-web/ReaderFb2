@@ -46,7 +46,8 @@ data class DiscoveredWebDavServer(
     val name: String,
     val requiresAuth: Boolean = false,
     val isHttps: Boolean = false,
-    val source: String = "LAN"
+    val source: String = "LAN",
+    val isConfirmedDav: Boolean = true
 )
 
 /**
@@ -159,13 +160,37 @@ object KaraDavDiscoveryHelper {
             runCatching { probeClient.dispatcher.executorService.shutdown() }
         }
 
-        found.values.sortedWith(
+        sortDiscoveredServers(found.values)
+    }
+
+    internal fun sortDiscoveredServers(servers: Collection<DiscoveredWebDavServer>): List<DiscoveredWebDavServer> {
+        return servers.sortedWith(
             compareByDescending<DiscoveredWebDavServer> { it.name.contains("karadav", ignoreCase = true) || it.url.contains("karadav", ignoreCase = true) }
+                .thenByDescending { it.isConfirmedDav }
                 .thenByDescending { it.source == "mDNS" }
                 .thenBy { it.requiresAuth }
                 .thenBy { it.isHttps }
                 .thenBy { it.url }
         )
+    }
+
+    internal fun extractMdnsBasePath(attributes: Map<String, ByteArray>?): String {
+        if (attributes.isNullOrEmpty()) return ""
+        val rawBytes = attributes.entries.firstOrNull { it.key.equals("path", ignoreCase = true) }?.value ?: return ""
+        val raw = runCatching { rawBytes.toString(Charsets.UTF_8).trim() }.getOrDefault("")
+        if (raw.isEmpty() || raw == "/") return ""
+        val normalized = "/" + raw.trim('/')
+        return normalized
+    }
+
+    internal fun buildCandidateSubpaths(mdnsPath: String? = null): List<String> {
+        val result = LinkedHashSet<String>()
+        val cleanMdns = mdnsPath?.trim().orEmpty().let { raw ->
+            if (raw.isEmpty() || raw == "/") "" else "/" + raw.trim('/')
+        }
+        if (cleanMdns.isNotEmpty()) result.add(cleanMdns)
+        result.addAll(SUBPATHS_TO_TRY)
+        return result.toList()
     }
 
     private suspend fun scanSubnet(
@@ -316,6 +341,7 @@ object KaraDavDiscoveryHelper {
                                 "http"
                             }
                             val nameHint = resolved.serviceName?.takeIf { it.isNotBlank() }
+                            val mdnsPath = extractMdnsBasePath(resolved.attributes)
                             httpSemaphore.withPermit {
                                 currentCoroutineContext().ensureActive()
                                 val verified = verifyWebDavEndpoint(
@@ -324,7 +350,8 @@ object KaraDavDiscoveryHelper {
                                     host = host,
                                     port = port,
                                     displayNameHint = nameHint,
-                                    sourceLabel = "mDNS"
+                                    sourceLabel = "mDNS",
+                                    mdnsPath = mdnsPath
                                 )
                                 if (verified != null) {
                                     onFound(verified)
@@ -384,19 +411,21 @@ object KaraDavDiscoveryHelper {
         }
     }
 
-    private fun verifyWebDavEndpoint(
+    internal fun verifyWebDavEndpoint(
         probeClient: OkHttpClient,
         scheme: String,
         host: String,
         port: Int,
         displayNameHint: String?,
-        sourceLabel: String
+        sourceLabel: String,
+        mdnsPath: String? = null
     ): DiscoveredWebDavServer? {
         val defaultPort = (scheme == "http" && port == 80) || (scheme == "https" && port == 443)
         val baseOrigin = if (defaultPort) "$scheme://$host" else "$scheme://$host:$port"
         val isNonRouterPort = port in NON_ROUTER_PORTS
+        var weakFallback: DiscoveredWebDavServer? = null
 
-        for (subpath in SUBPATHS_TO_TRY) {
+        for (subpath in buildCandidateSubpaths(mdnsPath)) {
             val candidateUrl = baseOrigin + subpath
             val probe = probeSingleUrl(probeClient, candidateUrl, isNonRouterPort, sourceLabel)
             if (probe != null) {
@@ -408,22 +437,30 @@ object KaraDavDiscoveryHelper {
                     port = port,
                     subpath = subpath
                 )
-                return DiscoveredWebDavServer(
+                val server = DiscoveredWebDavServer(
                     url = candidateUrl,
                     name = finalName,
                     requiresAuth = probe.requiresAuth,
                     isHttps = scheme == "https",
-                    source = sourceLabel
+                    source = sourceLabel,
+                    isConfirmedDav = probe.isConfirmedDav
                 )
+                if (probe.isConfirmedDav) {
+                    return server
+                }
+                if (weakFallback == null) {
+                    weakFallback = server
+                }
             }
         }
-        return null
+        return weakFallback
     }
 
     private data class ProbeMatch(
         val requiresAuth: Boolean,
         val serverHeader: String,
-        val realm: String
+        val realm: String,
+        val isConfirmedDav: Boolean = true
     )
 
     private fun probeSingleUrl(
@@ -491,10 +528,11 @@ object KaraDavDiscoveryHelper {
                 val davHint = looksLikeDav(srv, foundRealm)
 
                 when {
-                    resp.code == 207 -> ProbeMatch(requiresAuth = false, serverHeader = srv, realm = foundRealm)
-                    hasDav || hasAllow -> ProbeMatch(requiresAuth = resp.code == 401, serverHeader = srv, realm = foundRealm)
-                    resp.code == 401 && (davHint || sourceLabel == "mDNS" || (isNonRouterPort && wwwAuth.isNotBlank())) -> {
-                        ProbeMatch(requiresAuth = true, serverHeader = srv, realm = foundRealm)
+                    resp.code == 207 -> ProbeMatch(requiresAuth = false, serverHeader = srv, realm = foundRealm, isConfirmedDav = true)
+                    hasDav || hasAllow -> ProbeMatch(requiresAuth = resp.code == 401, serverHeader = srv, realm = foundRealm, isConfirmedDav = true)
+                    resp.code == 401 && davHint -> ProbeMatch(requiresAuth = true, serverHeader = srv, realm = foundRealm, isConfirmedDav = true)
+                    resp.code == 401 && sourceLabel == "mDNS" && wwwAuth.isNotBlank() -> {
+                        ProbeMatch(requiresAuth = true, serverHeader = srv, realm = foundRealm, isConfirmedDav = false)
                     }
                     else -> null
                 }
