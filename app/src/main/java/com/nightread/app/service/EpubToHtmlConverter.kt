@@ -60,7 +60,10 @@ object EpubToHtmlConverter {
                 var attrs = match.groupValues[2]
                 
                 if (attrs.contains("id=", ignoreCase = true)) {
-                    attrs = attrs.replace(Regex("id\\s*=\\s*['\"][^'\"]*['\"]", RegexOption.IGNORE_CASE), "")
+                    attrs = attrs.replace(
+                        Regex("(?:^|\\s)id\\s*=\\s*['\"][^'\"]*['\"]", RegexOption.IGNORE_CASE),
+                        ""
+                    )
                 }
                 
                 val replacement = "<$tag id=\"p_$paragraphCounter\"$attrs>"

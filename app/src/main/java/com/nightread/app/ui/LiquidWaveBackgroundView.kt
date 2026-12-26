@@ -47,8 +47,12 @@ class LiquidWaveBackgroundView @JvmOverloads constructor(
     private val shaderPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fallbackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    private val runtimeShader: RuntimeShader? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        RuntimeShader(NIGHTREAD_LIQUID_WAVE_AGSL)
+    private val runtimeShader: RuntimeShader? = if (!isInEditMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        try {
+            RuntimeShader(NIGHTREAD_LIQUID_WAVE_AGSL)
+        } catch (_: Throwable) {
+            null
+        }
     } else {
         null
     }
@@ -134,20 +138,24 @@ class LiquidWaveBackgroundView @JvmOverloads constructor(
         computeCurrentColors(timeSec)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && runtimeShader != null) {
-            val t = timeSec.toFloat()
-            val flowX = (sin(timeSec * 0.065) * 0.85 + cos(timeSec * 0.037) * 0.45).toFloat()
-            val flowY = (cos(timeSec * 0.055) * 0.85 + sin(timeSec * 0.031) * 0.45).toFloat()
+            try {
+                val t = timeSec.toFloat()
+                val flowX = (sin(timeSec * 0.065) * 0.85 + cos(timeSec * 0.037) * 0.45).toFloat()
+                val flowY = (cos(timeSec * 0.055) * 0.85 + sin(timeSec * 0.031) * 0.45).toFloat()
 
-            runtimeShader.setFloatUniform("iResolution", w, h)
-            runtimeShader.setFloatUniform("iTime", t)
-            runtimeShader.setFloatUniform("iFlow", flowX, flowY)
-            runtimeShader.setFloatUniform("iLightMode", if (isLightTheme) 1.0f else 0.0f)
-            runtimeShader.setFloatUniform("c1", c1Cur[0], c1Cur[1], c1Cur[2])
-            runtimeShader.setFloatUniform("c2", c2Cur[0], c2Cur[1], c2Cur[2])
-            runtimeShader.setFloatUniform("c3", c3Cur[0], c3Cur[1], c3Cur[2])
+                runtimeShader.setFloatUniform("iResolution", w, h)
+                runtimeShader.setFloatUniform("iTime", t)
+                runtimeShader.setFloatUniform("iFlow", flowX, flowY)
+                runtimeShader.setFloatUniform("iLightMode", if (isLightTheme) 1.0f else 0.0f)
+                runtimeShader.setFloatUniform("c1", c1Cur[0], c1Cur[1], c1Cur[2])
+                runtimeShader.setFloatUniform("c2", c2Cur[0], c2Cur[1], c2Cur[2])
+                runtimeShader.setFloatUniform("c3", c3Cur[0], c3Cur[1], c3Cur[2])
 
-            shaderPaint.shader = runtimeShader
-            canvas.drawRect(0f, 0f, w, h, shaderPaint)
+                shaderPaint.shader = runtimeShader
+                canvas.drawRect(0f, 0f, w, h, shaderPaint)
+            } catch (_: Throwable) {
+                drawFallbackCanvas(canvas, w, h, timeSec.toFloat())
+            }
         } else {
             drawFallbackCanvas(canvas, w, h, timeSec.toFloat())
         }

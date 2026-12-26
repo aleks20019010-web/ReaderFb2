@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.testing.Test
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -99,6 +101,25 @@ configurations.all {
     exclude(group = "com.android.support")
 }
 
+val robolectricSdks by configurations.creating {
+  isCanBeConsumed = false
+  isCanBeResolved = true
+  isTransitive = false
+}
+
+val robolectricSdksDir = layout.buildDirectory.dir("robolectric-android-all")
+
+val prepareRobolectricSdks by tasks.registering(Sync::class) {
+  from(robolectricSdks)
+  into(robolectricSdksDir)
+}
+
+tasks.withType<Test>().configureEach {
+  dependsOn(prepareRobolectricSdks)
+  systemProperty("robolectric.offline", "true")
+  systemProperty("robolectric.dependency.dir", robolectricSdksDir.get().asFile.absolutePath)
+}
+
 dependencies {
   coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
   implementation("androidx.media:media:1.6.0")
@@ -142,6 +163,7 @@ dependencies {
   testImplementation(libs.kotlinx.coroutines.test)
   testImplementation(libs.mockito.kotlin)
   testImplementation(libs.robolectric)
+  robolectricSdks("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
   testImplementation(libs.roborazzi)
   testImplementation(libs.roborazzi.compose)
   testImplementation(libs.roborazzi.junit.rule)

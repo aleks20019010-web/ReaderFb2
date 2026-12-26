@@ -78,6 +78,11 @@ jobs:
           echo "- **SHA-1:** \`$SHA1_FINGERPRINT\`" >> $GITHUB_STEP_SUMMARY
           echo "- **SHA-256:** \`$SHA256_FINGERPRINT\`" >> $GITHUB_STEP_SUMMARY
 
+      - name: Run Unit Tests
+        run: |
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest --no-daemon
+
       - name: Build Release APK
         env:
           ENABLE_RELEASE_BUILD: "true"

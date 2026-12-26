@@ -1,12 +1,6 @@
 package com.nightread.app.ui
 
 import android.net.Uri
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -690,25 +684,7 @@ private fun GlassBookGrid(
         }
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "cover_pulse_transition")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.03f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "cover_pulse_scale"
-    )
-    val glowAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.55f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "cover_glow_alpha"
-    )
+    val pulsePhaseState = rememberCoverPulsePhase()
 
     LazyVerticalGrid(
         state = gridState,
@@ -730,8 +706,7 @@ private fun GlassBookGrid(
                     val isSelected = selectedSha1s.contains(book.sha1)
                     GlassBookCard(
                         book = book,
-                        pulseScale = pulseScale,
-                        glowAlpha = glowAlpha,
+                        pulsePhaseProvider = { pulsePhaseState.value },
                         isSelectionMode = isSelectionMode,
                         isSelected = isSelected,
                         onClicked = {
@@ -745,8 +720,7 @@ private fun GlassBookGrid(
                 is LibraryDisplayItem.SeriesGroup -> {
                     GlassSeriesCard(
                         group = item,
-                        pulseScale = pulseScale,
-                        glowAlpha = glowAlpha,
+                        pulsePhaseProvider = { pulsePhaseState.value },
                         isSelectionMode = isSelectionMode,
                         selectedSha1s = selectedSha1s,
                         onClicked = {
@@ -768,6 +742,8 @@ internal fun GlassBookCard(
     book: BookEntity,
     pulseScale: Float = 1.0f,
     glowAlpha: Float = 0.35f,
+    glintProgress: Float = -1f,
+    pulsePhaseProvider: (() -> Float)? = null,
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     onClicked: () -> Unit,
@@ -863,9 +839,12 @@ internal fun GlassBookCard(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            scaleX = pulseScale * 1.04f
-                            scaleY = pulseScale * 1.04f
-                            alpha = glowAlpha
+                            val phase = pulsePhaseProvider?.invoke()
+                            val currentScale = if (phase != null) CoverPulseEffect.pulseScale(phase) else pulseScale
+                            val currentAlpha = if (phase != null) CoverPulseEffect.glowAlpha(phase) else glowAlpha
+                            scaleX = currentScale * 1.04f
+                            scaleY = currentScale * 1.04f
+                            alpha = currentAlpha
                         }
                         .background(
                             brush = Brush.radialGradient(
@@ -883,8 +862,10 @@ internal fun GlassBookCard(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            scaleX = pulseScale
-                            scaleY = pulseScale
+                            val phase = pulsePhaseProvider?.invoke()
+                            val currentScale = if (phase != null) CoverPulseEffect.pulseScale(phase) else pulseScale
+                            scaleX = currentScale
+                            scaleY = currentScale
                         }
                         .shadow(8.dp, RoundedCornerShape(10.dp), spotColor = Color.Black)
                         .clip(RoundedCornerShape(10.dp))
@@ -934,6 +915,20 @@ internal fun GlassBookCard(
                             .width(2.5.dp)
                             .align(Alignment.CenterEnd)
                             .background(Color.White.copy(alpha = 0.28f))
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .drawBehind {
+                                val phase = pulsePhaseProvider?.invoke()
+                                val progress = if (phase != null) {
+                                    CoverPulseEffect.glintProgress(phase)
+                                } else {
+                                    glintProgress
+                                }
+                                drawCoverPeakGlint(progress)
+                            }
                     )
 
                     if (progressFraction > 0f) {
@@ -1043,6 +1038,8 @@ private fun GlassSeriesCard(
     group: LibraryDisplayItem.SeriesGroup,
     pulseScale: Float = 1.0f,
     glowAlpha: Float = 0.35f,
+    glintProgress: Float = -1f,
+    pulsePhaseProvider: (() -> Float)? = null,
     isSelectionMode: Boolean = false,
     selectedSha1s: Set<String> = emptySet(),
     onClicked: () -> Unit,
@@ -1142,9 +1139,12 @@ private fun GlassSeriesCard(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            scaleX = pulseScale * 1.03f
-                            scaleY = pulseScale * 1.03f
-                            alpha = glowAlpha
+                            val phase = pulsePhaseProvider?.invoke()
+                            val currentScale = if (phase != null) CoverPulseEffect.pulseScale(phase) else pulseScale
+                            val currentAlpha = if (phase != null) CoverPulseEffect.glowAlpha(phase) else glowAlpha
+                            scaleX = currentScale * 1.03f
+                            scaleY = currentScale * 1.03f
+                            alpha = currentAlpha
                         }
                         .background(
                             brush = Brush.radialGradient(
@@ -1194,8 +1194,10 @@ private fun GlassSeriesCard(
                         .fillMaxSize()
                         .padding(top = 6.dp, end = 6.dp)
                         .graphicsLayer {
-                            scaleX = pulseScale
-                            scaleY = pulseScale
+                            val phase = pulsePhaseProvider?.invoke()
+                            val currentScale = if (phase != null) CoverPulseEffect.pulseScale(phase) else pulseScale
+                            scaleX = currentScale
+                            scaleY = currentScale
                         }
                         .shadow(8.dp, RoundedCornerShape(10.dp), spotColor = Color.Black)
                         .clip(RoundedCornerShape(10.dp))
@@ -1218,6 +1220,20 @@ private fun GlassSeriesCard(
                             fontWeight = FontWeight.Bold
                         )
                     }
+
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .drawBehind {
+                                val phase = pulsePhaseProvider?.invoke()
+                                val progress = if (phase != null) {
+                                    CoverPulseEffect.glintProgress(phase)
+                                } else {
+                                    glintProgress
+                                }
+                                drawCoverPeakGlint(progress, tint = Color(0xFFFFF6E3))
+                            }
+                    )
 
                     if (seriesProgress > 0f) {
                         Box(

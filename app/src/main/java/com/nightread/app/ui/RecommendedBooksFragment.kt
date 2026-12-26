@@ -5,12 +5,6 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -309,25 +303,7 @@ private fun RecommendedBooksScreen(
                 }
             }
         } else if (isGridView) {
-            val infiniteTransition = rememberInfiniteTransition(label = "recommended_cover_pulse")
-            val pulseScale by infiniteTransition.animateFloat(
-                initialValue = 1.0f,
-                targetValue = 1.03f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "recommended_pulse_scale"
-            )
-            val glowAlpha by infiniteTransition.animateFloat(
-                initialValue = 0.25f,
-                targetValue = 0.55f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "recommended_glow_alpha"
-            )
+            val pulsePhaseState = rememberCoverPulsePhase()
 
             LazyVerticalGrid(
                 columns = GridCells.Fixed(3),
@@ -341,8 +317,7 @@ private fun RecommendedBooksScreen(
                 items(books, key = { it.sha1 }) { book ->
                     GlassBookCard(
                         book = book,
-                        pulseScale = pulseScale,
-                        glowAlpha = glowAlpha,
+                        pulsePhaseProvider = { pulsePhaseState.value },
                         onClicked = { onBookClicked(book) }
                     )
                 }
