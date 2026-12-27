@@ -448,6 +448,7 @@ class BookSelectionHelper(
                     lifecycleOwner.lifecycleScope.launch {
                         withContext(Dispatchers.IO) {
                             val dao = AppDatabase.getDatabase(context.applicationContext).bookDao()
+                            val previousTagsBySha1 = selectedBooks.associate { it.sha1 to it.tags }
                             val updated = selectedBooks.distinctBy { it.sha1 }.mapNotNull { book ->
                                 var nextTags = book.tags
                                 toRemove.forEach { nextTags = BookShelvesHelper.removeShelf(nextTags, it) }
@@ -464,6 +465,13 @@ class BookSelectionHelper(
                                     com.nightread.app.data.LibraryFlagsSyncStore.recordBatchFlagChanges(
                                         context,
                                         updated.map { it.sha1 }
+                                    )
+                                }
+                                val tagsChangedSha1s = updated.filter { it.tags != previousTagsBySha1[it.sha1] }.map { it.sha1 }
+                                if (tagsChangedSha1s.isNotEmpty()) {
+                                    com.nightread.app.data.BookMetadataSyncStore.recordBatchTagsChanges(
+                                        context,
+                                        tagsChangedSha1s
                                     )
                                 }
                             }

@@ -134,8 +134,18 @@ class SafeProgressManager private constructor(context: Context) {
         private var instance: SafeProgressManager? = null
 
         fun getInstance(context: Context): SafeProgressManager {
-            return instance ?: synchronized(this) {
-                instance ?: SafeProgressManager(context).also { instance = it }
+            val appCtx = context.applicationContext ?: context
+            val current = instance
+            if (current != null && current.appContext === appCtx) {
+                return current
+            }
+            return synchronized(this) {
+                val existing = instance
+                if (existing != null && existing.appContext === appCtx) {
+                    existing
+                } else {
+                    SafeProgressManager(appCtx).also { instance = it }
+                }
             }
         }
     }

@@ -197,6 +197,13 @@ class YandexSyncManager(private val context: Context) {
             val allCachedEntities = cloudFileDao.getAll()
             val cachedMap = allCachedEntities.associateBy { it.path }
 
+            PreSyncLibraryScannerHelper.ensureLocalLibraryScanned(
+                context = context,
+                bookDao = database.bookDao(),
+                progressAndNotesOnly = false,
+                onStatus = { status -> onProgress(status) }
+            )
+
             // Загружаем локальные книги для сопоставления по имени и названию
             val localBooksList = try { database.bookDao().getAllBooksSync() } catch (e: Exception) { emptyList() }
             val localBooksMapByName = HashMap<String, String>()
@@ -934,6 +941,17 @@ class YandexSyncManager(private val context: Context) {
                             tempFile.copyTo(localFile, overwrite = true)
                             if (repository.insertBookSafely(candidateBook)) {
                                 downloadedCount++
+                                runCatching {
+                                    val inserted = database.bookDao().getBookBySha1(finalSha1) ?: candidateBook
+                                    val yandexBackend = YandexSyncBackend(context)
+                                    BookMetadataSyncStore.applyCachedOverrideOnBookReady(
+                                        context = context,
+                                        book = inserted,
+                                        backend = yandexBackend,
+                                        profileFolder = yandexBackend.normalizePath("$syncFolder/Profile"),
+                                        bookDao = database.bookDao()
+                                    )
+                                }
                                 if (resolvedCloud != null) {
                                     context.getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
                                         .edit()

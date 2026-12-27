@@ -10,6 +10,7 @@ import com.nightread.app.data.AppDatabase
 import com.nightread.app.data.BookDao
 import com.nightread.app.data.BookDeduplicator
 import com.nightread.app.data.BookEntity
+import com.nightread.app.data.BookMetadataSyncStore
 import com.nightread.app.data.BookReadingStatus
 import com.nightread.app.data.BookRecommendationEngine
 import com.nightread.app.data.BookShelvesHelper
@@ -387,6 +388,7 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             val updatedList = ArrayList<BookEntity>(books.size)
+            val tagsChangedSha1s = ArrayList<String>(books.size)
             for (book in books.distinctBy { it.sha1 }) {
                 var nextTags = book.tags
                 for (shelf in shelvesToRemove) {
@@ -397,6 +399,9 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val nextFav = favoriteOverride ?: book.isFavorite
                 val nextWant = wantToReadOverride ?: book.isWantToRead
+                if (nextTags != book.tags) {
+                    tagsChangedSha1s.add(book.sha1)
+                }
                 if (nextTags != book.tags || nextFav != book.isFavorite || nextWant != book.isWantToRead) {
                     updatedList.add(
                         book.copy(
@@ -415,6 +420,12 @@ class BookViewModel(application: Application) : AndroidViewModel(application) {
                     LibraryFlagsSyncStore.recordBatchFlagChanges(
                         getApplication(),
                         updatedList.map { it.sha1 }
+                    )
+                }
+                if (tagsChangedSha1s.isNotEmpty()) {
+                    BookMetadataSyncStore.recordBatchTagsChanges(
+                        getApplication(),
+                        tagsChangedSha1s
                     )
                 }
             }

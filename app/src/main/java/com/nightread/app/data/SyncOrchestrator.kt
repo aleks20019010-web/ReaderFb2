@@ -108,11 +108,21 @@ class SyncOrchestrator(
                 throw java.io.IOException("Не удалось проверить или создать папку прогресса ($providerLabel)")
             }
             checkCancellation()
-
-            progressTracker.startStage("Синхронизация прогресса", 0, "Чтение прогресса ($providerLabel)...")
             val db = AppDatabase.getDatabase(context)
             val bookDao = db.bookDao()
+            val progressAndNotesOnly = progressAndNotesOnlyOverride ?: SyncSettingsManager.isSyncProgressAndNotesOnly(context)
 
+            PreSyncLibraryScannerHelper.ensureLocalLibraryScanned(
+                context = context,
+                bookDao = bookDao,
+                progressAndNotesOnly = progressAndNotesOnly,
+                onStatus = { statusText ->
+                    progressTracker.startStage("Поиск локальных книг", 0, "$statusText ($providerLabel)")
+                }
+            )
+            checkCancellation()
+
+            progressTracker.startStage("Синхронизация прогресса", 0, "Чтение прогресса ($providerLabel)...")
             val manifestPath = backend.normalizePath("$syncFolder/sync_index.json")
             val cloudManifest = try {
                 val manifestStr = backend.downloadText(context, manifestPath)
@@ -475,8 +485,6 @@ class SyncOrchestrator(
                 }
             }
 
-            val progressAndNotesOnly = progressAndNotesOnlyOverride ?: SyncSettingsManager.isSyncProgressAndNotesOnly(context)
-
             checkCancellation()
             var updatedMetaRevisions: Map<String, Long> = cloudManifest?.metaRevisions.orEmpty()
             progressTracker.startStage("Синхронизация заметок и закладок", 0, "Синхронизация заметок и закладок ($providerLabel)...")
@@ -494,7 +502,7 @@ class SyncOrchestrator(
             )
 
             checkCancellation()
-            val profileStepTotal = 1 +
+            val profileStepTotal = 2 +
                 (if (SyncSettingsManager.isSyncProfileAndTtsEnabled(context)) 2 else 0) +
                 (if (SyncSettingsManager.isSyncReadingStatsEnabled(context)) 1 else 0)
             progressTracker.startStage("Синхронизация профиля", profileStepTotal, "Синхронизация профиля и статистики ($providerLabel)...")
@@ -517,7 +525,8 @@ class SyncOrchestrator(
                     profileUpdatedAt = cloudManifest?.profileUpdatedAt ?: 0L,
                     libraryFlagsUpdatedAt = cloudManifest?.libraryFlagsUpdatedAt ?: 0L,
                     ttsDictionaryUpdatedAt = cloudManifest?.ttsDictionaryUpdatedAt ?: 0L,
-                    readingStatsUpdatedAt = cloudManifest?.readingStatsUpdatedAt ?: 0L
+                    readingStatsUpdatedAt = cloudManifest?.readingStatsUpdatedAt ?: 0L,
+                    bookMetadataUpdatedAt = cloudManifest?.bookMetadataUpdatedAt ?: 0L
                 )
             } catch (t: Throwable) {
                 Log.w(TAG, "[$providerLabel] Profile sync failed; continuing main sync: ${t.javaClass.simpleName}: ${t.message}", t)
@@ -525,7 +534,8 @@ class SyncOrchestrator(
                     profileUpdatedAt = cloudManifest?.profileUpdatedAt ?: 0L,
                     libraryFlagsUpdatedAt = cloudManifest?.libraryFlagsUpdatedAt ?: 0L,
                     ttsDictionaryUpdatedAt = cloudManifest?.ttsDictionaryUpdatedAt ?: 0L,
-                    readingStatsUpdatedAt = cloudManifest?.readingStatsUpdatedAt ?: 0L
+                    readingStatsUpdatedAt = cloudManifest?.readingStatsUpdatedAt ?: 0L,
+                    bookMetadataUpdatedAt = cloudManifest?.bookMetadataUpdatedAt ?: 0L
                 )
             }
             Log.d(TAG, "[$providerLabel] Profile sync stage finished in ${System.currentTimeMillis() - profileSyncStartedAt}ms")
@@ -1042,7 +1052,7 @@ class SyncOrchestrator(
                                                     tempFile.copyTo(localFile, overwrite = true)
 
                                                     val newBook = candidateBook.copy(filePath = localFile.absolutePath)
-                                                    val savedBook = if (dupMatch != null) {
+                                                    val savedBookRaw = if (dupMatch != null) {
                                                         val merged = BookDeduplicator.mergeDuplicate(dupMatch.existing, newBook)
                                                         bookDao.updateBook(merged)
                                                         downloadDedupIndex.addOrUpdate(merged)
@@ -1051,6 +1061,16 @@ class SyncOrchestrator(
                                                         bookDao.insertBook(newBook)
                                                         downloadDedupIndex.addOrUpdate(newBook)
                                                         newBook
+                                                    }
+                                                    val savedBook = BookMetadataSyncStore.applyCachedOverrideOnBookReady(
+                                                        context = context,
+                                                        book = savedBookRaw,
+                                                        backend = backend,
+                                                        profileFolder = backend.normalizePath("$syncFolder/Profile"),
+                                                        bookDao = bookDao
+                                                    )
+                                                    if (savedBook != savedBookRaw) {
+                                                        downloadDedupIndex.addOrUpdate(savedBook)
                                                     }
                                                     val savedSha1 = savedBook.sha1
                                                     downloadedCount.incrementAndGet()
@@ -1276,7 +1296,8 @@ class SyncOrchestrator(
                     profileUpdatedAt = profileSyncTimestamps.profileUpdatedAt,
                     libraryFlagsUpdatedAt = profileSyncTimestamps.libraryFlagsUpdatedAt,
                     ttsDictionaryUpdatedAt = profileSyncTimestamps.ttsDictionaryUpdatedAt,
-                    readingStatsUpdatedAt = profileSyncTimestamps.readingStatsUpdatedAt
+                    readingStatsUpdatedAt = profileSyncTimestamps.readingStatsUpdatedAt,
+                    bookMetadataUpdatedAt = profileSyncTimestamps.bookMetadataUpdatedAt
                 )
                 val manifestJson = manifestAdapter.toJson(manifest)
                 backend.uploadJson(context, manifestPath, manifestJson)

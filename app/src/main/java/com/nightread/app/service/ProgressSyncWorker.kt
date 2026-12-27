@@ -72,6 +72,7 @@ class ProgressSyncWorker(
         val bookmarksDirty = SyncOutboxManager.isBookmarksDirty(ctx)
         val profileDirty = SyncOutboxManager.isProfileDirty(ctx)
         val flagsDirty = SyncOutboxManager.isLibraryFlagsDirty(ctx)
+        val bookMetaDirty = SyncOutboxManager.isBookMetadataDirty(ctx)
         val ttsDirty = SyncOutboxManager.isTtsDictionaryDirty(ctx)
         val statsDirty = SyncOutboxManager.isReadingStatsDirty(ctx)
         if (!SyncOutboxManager.hasPending(ctx)) {
@@ -82,7 +83,7 @@ class ProgressSyncWorker(
         Log.d(
             TAG,
             "Draining sync outbox: progressEntries=${pendingEntries.size}, metaBooks=${dirtyMetaBookIds.size}, " +
-                "notesDirty=$notesDirty, bookmarksDirty=$bookmarksDirty, profile=$profileDirty, flags=$flagsDirty, tts=$ttsDirty, stats=$statsDirty"
+                "notesDirty=$notesDirty, bookmarksDirty=$bookmarksDirty, profile=$profileDirty, flags=$flagsDirty, bookMeta=$bookMetaDirty, tts=$ttsDirty, stats=$statsDirty"
         )
         SyncSettingsManager.setAutoSyncStatus(ctx, AutoSyncStatus.SYNCING)
 
@@ -154,7 +155,7 @@ class ProgressSyncWorker(
                 }
             }
 
-            if (profileDirty || flagsDirty || ttsDirty || statsDirty) {
+            if (profileDirty || flagsDirty || bookMetaDirty || ttsDirty || statsDirty) {
                 var profileSyncedAny = false
                 for (backend in backends) {
                     if (!backend.isConfigured(ctx) || !backend.hasNetworkConnection(ctx)) continue
@@ -165,7 +166,8 @@ class ProgressSyncWorker(
                             forceProfile = profileDirty,
                             forceFlags = flagsDirty,
                             forceTts = ttsDirty,
-                            forceStats = statsDirty
+                            forceStats = statsDirty,
+                            forceBookMetadata = bookMetaDirty
                         )
                         if (ok) profileSyncedAny = true
                     } catch (e: kotlinx.coroutines.CancellationException) {
@@ -176,6 +178,7 @@ class ProgressSyncWorker(
                 }
                 val stillProfileDirty = SyncOutboxManager.isProfileDirty(ctx) ||
                     SyncOutboxManager.isLibraryFlagsDirty(ctx) ||
+                    SyncOutboxManager.isBookMetadataDirty(ctx) ||
                     SyncOutboxManager.isTtsDictionaryDirty(ctx) ||
                     SyncOutboxManager.isReadingStatsDirty(ctx)
                 if (profileSyncedAny) {

@@ -13,17 +13,19 @@ data class ProfileSyncTimestamps(
     val profileUpdatedAt: Long = 0L,
     val libraryFlagsUpdatedAt: Long = 0L,
     val ttsDictionaryUpdatedAt: Long = 0L,
-    val readingStatsUpdatedAt: Long = 0L
+    val readingStatsUpdatedAt: Long = 0L,
+    val bookMetadataUpdatedAt: Long = 0L
 )
 
 /**
  * Syncs cross-device reader profile settings, library flags (Favorite / Want-to-Read),
- * TTS pronunciation dictionary, and monotonic reading statistics via Profile JSON files
- * on both Yandex Disk and KaraDAV.
+ * book metadata/covers/shelves, TTS pronunciation dictionary, and monotonic reading statistics
+ * via Profile JSON files on both Yandex Disk and KaraDAV.
  */
 object CloudProfileSyncHelper {
     private const val TAG = "CloudProfileSyncHelper"
     private const val PROFILE_STEP_TIMEOUT_MS = 12_000L
+    private const val BOOK_META_STEP_TIMEOUT_MS = 30_000L
 
     private const val PROFILE_RETRY_DELAY_MS = 500L
 
@@ -89,6 +91,7 @@ object CloudProfileSyncHelper {
         stepName: String,
         fallbackTs: Long,
         onAbortRemaining: () -> Unit,
+        timeoutMs: Long = PROFILE_STEP_TIMEOUT_MS,
         block: suspend () -> Long
     ): Long {
         val backendName = backend.displayName
@@ -105,7 +108,7 @@ object CloudProfileSyncHelper {
                 return fallbackTs
             }
             try {
-                val result = withTimeoutOrNull(PROFILE_STEP_TIMEOUT_MS) {
+                val result = withTimeoutOrNull(timeoutMs) {
                     block()
                 }
                 val elapsed = System.currentTimeMillis() - started
@@ -214,7 +217,7 @@ object CloudProfileSyncHelper {
         val syncProfileAndTts = SyncSettingsManager.isSyncProfileAndTtsEnabled(context)
         val syncStats = SyncSettingsManager.isSyncReadingStatsEnabled(context)
 
-        val totalSteps = 1 + (if (syncProfileAndTts) 2 else 0) + (if (syncStats) 1 else 0)
+        val totalSteps = 2 + (if (syncProfileAndTts) 2 else 0) + (if (syncStats) 1 else 0)
         var completedSteps = 0
         val initialLabel = if (syncProfileAndTts) "Настройки читалки" else "Избранное и списки книг"
         onProgress?.invoke(completedSteps, totalSteps, initialLabel)
@@ -242,6 +245,10 @@ object CloudProfileSyncHelper {
         var outFlagsTs = maxOf(
             runCatching { LibraryFlagsSyncStore.getLastUpdatedAt(context) }.getOrDefault(0L),
             knownManifest?.libraryFlagsUpdatedAt ?: 0L
+        )
+        var outBookMetaTs = maxOf(
+            runCatching { BookMetadataSyncStore.getLastUpdatedAt(context) }.getOrDefault(0L),
+            knownManifest?.bookMetadataUpdatedAt ?: 0L
         )
         var outTtsTs = maxOf(
             runCatching { TtsPronunciationManager.getLastUpdatedAt(context) }.getOrDefault(0L),
@@ -302,6 +309,32 @@ object CloudProfileSyncHelper {
             completedSteps++
         }
 
+        if (!backendUnreachable) {
+            onProgress?.invoke(completedSteps, totalSteps, "Метаданные, полки и обложки")
+            outBookMetaTs = runProfileStep(
+                context = context,
+                backend = backend,
+                stepName = "syncBookMetadata",
+                fallbackTs = outBookMetaTs,
+                onAbortRemaining = { backendUnreachable = true },
+                timeoutMs = BOOK_META_STEP_TIMEOUT_MS
+            ) {
+                syncBookMetadata(
+                    context = context,
+                    backend = backend,
+                    profileFolder = profileFolder,
+                    knownRemoteTs = knownManifest?.bookMetadataUpdatedAt ?: 0L,
+                    onNetworkFailure = { backendUnreachable = true },
+                    ensureDir = { ensureDirIfNeeded() }
+                )
+            }
+            completedSteps++
+            onProgress?.invoke(completedSteps, totalSteps, "Метаданные, полки и обложки")
+            currentCoroutineContext().ensureActive()
+        } else {
+            completedSteps++
+        }
+
         if (syncProfileAndTts && !backendUnreachable) {
             onProgress?.invoke(completedSteps, totalSteps, "Словарь произношения TTS")
             outTtsTs = runProfileStep(
@@ -356,7 +389,8 @@ object CloudProfileSyncHelper {
             profileUpdatedAt = outProfileTs,
             libraryFlagsUpdatedAt = outFlagsTs,
             ttsDictionaryUpdatedAt = outTtsTs,
-            readingStatsUpdatedAt = outStatsTs
+            readingStatsUpdatedAt = outStatsTs,
+            bookMetadataUpdatedAt = outBookMetaTs
         )
     }
 
@@ -367,7 +401,8 @@ object CloudProfileSyncHelper {
         forceProfile: Boolean = false,
         forceFlags: Boolean = false,
         forceTts: Boolean = false,
-        forceStats: Boolean = false
+        forceStats: Boolean = false,
+        forceBookMetadata: Boolean = false
     ): Boolean = withContext(Dispatchers.IO) {
         if (!backend.isConfigured(context) || !backend.hasNetworkConnection(context)) {
             return@withContext false
@@ -386,10 +421,11 @@ object CloudProfileSyncHelper {
 
         val needProfile = syncProfileAndTts && (forceProfile || SyncOutboxManager.isProfileDirty(context))
         val needFlags = forceFlags || SyncOutboxManager.isLibraryFlagsDirty(context)
+        val needBookMetadata = forceBookMetadata || SyncOutboxManager.isBookMetadataDirty(context)
         val needTts = syncProfileAndTts && (forceTts || SyncOutboxManager.isTtsDictionaryDirty(context))
         val needStats = syncStats && (forceStats || SyncOutboxManager.isReadingStatsDirty(context))
 
-        if (!needProfile && !needFlags && !needTts && !needStats) {
+        if (!needProfile && !needFlags && !needBookMetadata && !needTts && !needStats) {
             return@withContext true
         }
 
@@ -403,7 +439,11 @@ object CloudProfileSyncHelper {
             }
         }
 
-        suspend fun runDirtyStep(stepName: String, block: suspend () -> Long): Boolean {
+        suspend fun runDirtyStep(
+            stepName: String,
+            timeoutMs: Long = PROFILE_STEP_TIMEOUT_MS,
+            block: suspend () -> Long
+        ): Boolean {
             for (attempt in 0..1) {
                 currentCoroutineContext().ensureActive()
                 if (SyncCancellationManager.isCancelled()) {
@@ -411,14 +451,14 @@ object CloudProfileSyncHelper {
                 }
                 if (!backend.hasNetworkConnection(context)) return false
                 try {
-                    val res = withTimeoutOrNull(PROFILE_STEP_TIMEOUT_MS) { block() }
+                    val res = withTimeoutOrNull(timeoutMs) { block() }
                     if (res != null) return true
                     if (attempt == 0 && backend.hasNetworkConnection(context)) {
                         Log.w(TAG, "[${backend.displayName}] $stepName (dirty) timed out; retrying once")
                         kotlinx.coroutines.delay(PROFILE_RETRY_DELAY_MS)
                         continue
                     }
-                    Log.w(TAG, "[${backend.displayName}] $stepName (dirty) timed out after ${PROFILE_STEP_TIMEOUT_MS}ms")
+                    Log.w(TAG, "[${backend.displayName}] $stepName (dirty) timed out after ${timeoutMs}ms")
                     return false
                 } catch (e: CancellationException) {
                     currentCoroutineContext().ensureActive()
@@ -448,6 +488,12 @@ object CloudProfileSyncHelper {
         if (needFlags) {
             if (!runDirtyStep("syncLibraryFlags") {
                     syncLibraryFlags(context, backend, profileFolder, 0L, forceUpload = needFlags) { ensureDirIfNeeded() }
+                }
+            ) allOk = false
+        }
+        if (needBookMetadata) {
+            if (!runDirtyStep("syncBookMetadata", timeoutMs = BOOK_META_STEP_TIMEOUT_MS) {
+                    syncBookMetadata(context, backend, profileFolder, 0L, forceUpload = needBookMetadata) { ensureDirIfNeeded() }
                 }
             ) allOk = false
         }
@@ -763,6 +809,168 @@ object CloudProfileSyncHelper {
         }
     }
 
+    private suspend fun syncBookMetadata(
+        context: Context,
+        backend: SyncBackend,
+        profileFolder: String,
+        knownRemoteTs: Long,
+        forceUpload: Boolean = false,
+        onNetworkFailure: (() -> Unit)? = null,
+        ensureDir: suspend () -> Unit
+    ): Long {
+        val syncStartedAt = System.currentTimeMillis()
+        val localTs = BookMetadataSyncStore.getLastUpdatedAt(context)
+        val isDirty = forceUpload || SyncOutboxManager.isBookMetadataDirty(context)
+        val bookDao = AppDatabase.getDatabase(context).bookDao()
+
+        if (!isDirty && knownRemoteTs > 0L && localTs >= knownRemoteTs) {
+            val quickBooks = runCatching { bookDao.getAllBooksSync() }.getOrDefault(emptyList())
+            val hasPendingCoverUp = BookMetadataSyncStore.collectCoversToUpload(context, quickBooks, backend.displayName).isNotEmpty()
+            val hasMissingCoverDown = BookMetadataSyncStore.hasPendingLocalCustomCoverDownload(context, quickBooks)
+            if (!hasPendingCoverUp && !hasMissingCoverDown) {
+                return localTs
+            }
+        }
+
+        val adapter = YandexDiskManager.moshi.adapter(SyncBookMetadataBundlePayload::class.java)
+        val remotePath = backend.normalizePath("$profileFolder/book_metadata.json")
+
+        return when (val res = backend.downloadTextDetailed(context, remotePath)) {
+            is CloudTextResult.Found -> {
+                val remote = runCatching { adapter.fromJson(res.text) }.getOrNull()
+                if (remote == null) {
+                    val books = runCatching { bookDao.getAllBooksSync() }.getOrDefault(emptyList())
+                    val bundle = BookMetadataSyncStore.exportSyncBundle(context, books)
+                    if (bundle.items.isNotEmpty() || isDirty) {
+                        ensureDir()
+                        val coversOk = uploadPendingCustomCovers(context, backend, profileFolder, books, ensureDir)
+                        if (backend.uploadJson(context, remotePath, adapter.toJson(bundle)) && coversOk) {
+                            SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
+                            return bundle.lastUpdated
+                        }
+                        throw TransientProfileUploadException("Failed uploading book_metadata.json to ${backend.displayName}")
+                    }
+                    return localTs
+                }
+
+                val mergeResult = BookMetadataSyncStore.mergeRemoteBundle(context, remote, bookDao)
+                if (mergeResult.neededCoverDownloads.isNotEmpty()) {
+                    downloadNeededCovers(
+                        context = context,
+                        backend = backend,
+                        profileFolder = profileFolder,
+                        needed = mergeResult.neededCoverDownloads,
+                        bookDao = bookDao
+                    )
+                }
+
+                val books = runCatching { bookDao.getAllBooksSync() }.getOrDefault(emptyList())
+                val hasPendingCovers = BookMetadataSyncStore.collectCoversToUpload(context, books, backend.displayName).isNotEmpty()
+                if (mergeResult.remoteNeedsUpload || isDirty || hasPendingCovers) {
+                    ensureDir()
+                    val coversOk = uploadPendingCustomCovers(context, backend, profileFolder, books, ensureDir)
+                    val bundle = BookMetadataSyncStore.exportSyncBundle(context, books)
+                    if (backend.uploadJson(context, remotePath, adapter.toJson(bundle)) && coversOk) {
+                        SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
+                        maxOf(bundle.lastUpdated, remote.lastUpdated)
+                    } else {
+                        throw TransientProfileUploadException("Failed uploading book_metadata.json to ${backend.displayName}")
+                    }
+                } else {
+                    SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
+                    maxOf(BookMetadataSyncStore.getLastUpdatedAt(context), remote.lastUpdated)
+                }
+            }
+            is CloudTextResult.NotFound -> {
+                val books = runCatching { bookDao.getAllBooksSync() }.getOrDefault(emptyList())
+                val bundle = BookMetadataSyncStore.exportSyncBundle(context, books)
+                if (bundle.items.isNotEmpty() || isDirty) {
+                    ensureDir()
+                    val coversOk = uploadPendingCustomCovers(context, backend, profileFolder, books, ensureDir)
+                    if (backend.uploadJson(context, remotePath, adapter.toJson(bundle)) && coversOk) {
+                        SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
+                        bundle.lastUpdated
+                    } else {
+                        throw TransientProfileUploadException("Failed creating book_metadata.json on ${backend.displayName}")
+                    }
+                } else {
+                    SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
+                    localTs
+                }
+            }
+            is CloudTextResult.Error -> {
+                Log.w(TAG, "[${backend.displayName}] Book metadata download failed: ${res.error.message}")
+                if (isFatalAuthOrHostFailure(res.error)) onNetworkFailure?.invoke()
+                throw res.error
+            }
+        }
+    }
+
+    private suspend fun uploadPendingCustomCovers(
+        context: Context,
+        backend: SyncBackend,
+        profileFolder: String,
+        books: List<BookEntity>,
+        ensureDir: suspend () -> Unit
+    ): Boolean {
+        val pending = BookMetadataSyncStore.collectCoversToUpload(context, books, backend.displayName)
+        if (pending.isEmpty()) return true
+        ensureDir()
+        val coversFolder = backend.normalizePath("$profileFolder/covers")
+        backend.ensureDirectory(context, coversFolder)
+
+        var allOk = true
+        for ((coverHash, file) in pending) {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) {
+                throw CancellationException("Синхронизация отменена")
+            }
+            val remoteCoverPath = backend.normalizePath("$coversFolder/$coverHash.jpg")
+            val existingMeta = runCatching { backend.getFileMetadata(context, remoteCoverPath) }.getOrNull()
+            if (existingMeta != null && (existingMeta.size ?: 0L) > 0L) {
+                BookMetadataSyncStore.markCoverUploaded(context, backend.displayName, coverHash)
+                continue
+            }
+            val uploaded = runCatching { backend.uploadFile(context, file, remoteCoverPath) }.getOrDefault(false)
+            if (uploaded) {
+                BookMetadataSyncStore.markCoverUploaded(context, backend.displayName, coverHash)
+            } else {
+                allOk = false
+                Log.w(TAG, "[${backend.displayName}] Failed uploading custom cover $coverHash.jpg")
+            }
+        }
+        return allOk
+    }
+
+    private suspend fun downloadNeededCovers(
+        context: Context,
+        backend: SyncBackend,
+        profileFolder: String,
+        needed: List<BookMetadataSyncStore.NeededCoverDownload>,
+        bookDao: BookDao
+    ) {
+        if (needed.isEmpty()) return
+        for (item in needed) {
+            currentCoroutineContext().ensureActive()
+            if (SyncCancellationManager.isCancelled()) {
+                throw CancellationException("Синхронизация отменена")
+            }
+            val targetFile = BookMetadataSyncStore.downloadCustomCoverAsset(
+                context = context,
+                backend = backend,
+                profileFolder = profileFolder,
+                bookSha1 = item.bookSha1,
+                coverHash = item.coverHash
+            )
+            if (targetFile != null) {
+                runCatching { bookDao.updateCoverPath(item.bookSha1, targetFile.absolutePath) }
+                ReaderDocumentCache.invalidate(item.bookSha1)
+            } else {
+                BookMetadataSyncStore.resetMetaTimestampForCoverRetry(context, item.bookSha1)
+            }
+        }
+    }
+
     private fun currentLocalTimestamps(
         context: Context,
         knownManifest: SyncManifestPayload?
@@ -771,7 +979,8 @@ object CloudProfileSyncHelper {
             profileUpdatedAt = maxOf(runCatching { SettingsManager.getProfileModifiedAt(context) }.getOrDefault(0L), knownManifest?.profileUpdatedAt ?: 0L),
             libraryFlagsUpdatedAt = maxOf(runCatching { LibraryFlagsSyncStore.getLastUpdatedAt(context) }.getOrDefault(0L), knownManifest?.libraryFlagsUpdatedAt ?: 0L),
             ttsDictionaryUpdatedAt = maxOf(runCatching { TtsPronunciationManager.getLastUpdatedAt(context) }.getOrDefault(0L), knownManifest?.ttsDictionaryUpdatedAt ?: 0L),
-            readingStatsUpdatedAt = maxOf(runCatching { ReadingStatsManager.getLastUpdatedAt(context) }.getOrDefault(0L), knownManifest?.readingStatsUpdatedAt ?: 0L)
+            readingStatsUpdatedAt = maxOf(runCatching { ReadingStatsManager.getLastUpdatedAt(context) }.getOrDefault(0L), knownManifest?.readingStatsUpdatedAt ?: 0L),
+            bookMetadataUpdatedAt = maxOf(runCatching { BookMetadataSyncStore.getLastUpdatedAt(context) }.getOrDefault(0L), knownManifest?.bookMetadataUpdatedAt ?: 0L)
         )
     }
 }

@@ -30,6 +30,8 @@ object SyncOutboxManager {
     private const val KEY_TTS_DICT_DIRTY_TS = "tts_dict_dirty_ts"
     private const val KEY_STATS_DIRTY = "reading_stats_dirty"
     private const val KEY_STATS_DIRTY_TS = "reading_stats_dirty_ts"
+    private const val KEY_BOOK_META_DIRTY = "book_meta_dirty"
+    private const val KEY_BOOK_META_DIRTY_TS = "book_meta_dirty_ts"
     private const val MAX_ENTRIES = 128
 
     private val lock = Any()
@@ -56,7 +58,9 @@ object SyncOutboxManager {
         val ttsDictionaryDirty: Boolean = false,
         val ttsDictionaryDirtyTs: Long = 0L,
         val readingStatsDirty: Boolean = false,
-        val readingStatsDirtyTs: Long = 0L
+        val readingStatsDirtyTs: Long = 0L,
+        val bookMetadataDirty: Boolean = false,
+        val bookMetadataDirtyTs: Long = 0L
     ) {
         val totalCount: Int
             get() = progressEntries.size +
@@ -65,7 +69,8 @@ object SyncOutboxManager {
                 (if (profileDirty) 1 else 0) +
                 (if (libraryFlagsDirty) 1 else 0) +
                 (if (ttsDictionaryDirty) 1 else 0) +
-                (if (readingStatsDirty) 1 else 0)
+                (if (readingStatsDirty) 1 else 0) +
+                (if (bookMetadataDirty) 1 else 0)
     }
 
     private val _pendingCountFlow = MutableStateFlow(0)
@@ -132,7 +137,8 @@ object SyncOutboxManager {
             (if (prefs.getBoolean(KEY_PROFILE_DIRTY, false)) 1 else 0) +
             (if (prefs.getBoolean(KEY_LIBRARY_FLAGS_DIRTY, false)) 1 else 0) +
             (if (prefs.getBoolean(KEY_TTS_DICT_DIRTY, false)) 1 else 0) +
-            (if (prefs.getBoolean(KEY_STATS_DIRTY, false)) 1 else 0)
+            (if (prefs.getBoolean(KEY_STATS_DIRTY, false)) 1 else 0) +
+            (if (prefs.getBoolean(KEY_BOOK_META_DIRTY, false)) 1 else 0)
     }
 
     private fun refreshCountLocked(context: Context) {
@@ -437,6 +443,29 @@ object SyncOutboxManager {
             .getBoolean(KEY_STATS_DIRTY, false)
     }
 
+    fun markBookMetadataDirty(context: Context, timestamp: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean(KEY_BOOK_META_DIRTY, true)
+            .putLong(KEY_BOOK_META_DIRTY_TS, timestamp)
+            .commit()
+        refreshCountLocked(context)
+    }
+
+    fun markBookMetadataSynced(context: Context, syncedAtMs: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getLong(KEY_BOOK_META_DIRTY_TS, 0L) <= syncedAtMs) {
+            prefs.edit().putBoolean(KEY_BOOK_META_DIRTY, false).commit()
+        }
+        refreshCountLocked(context)
+    }
+
+    fun isBookMetadataDirty(context: Context): Boolean = synchronized(lock) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_BOOK_META_DIRTY, false)
+    }
+
     fun getOutboxSummary(context: Context): OutboxSummary = synchronized(lock) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val entries = readEntriesLocked(context).values.sortedByDescending { it.timestamp }
@@ -454,7 +483,9 @@ object SyncOutboxManager {
             ttsDictionaryDirty = prefs.getBoolean(KEY_TTS_DICT_DIRTY, false),
             ttsDictionaryDirtyTs = prefs.getLong(KEY_TTS_DICT_DIRTY_TS, 0L),
             readingStatsDirty = prefs.getBoolean(KEY_STATS_DIRTY, false),
-            readingStatsDirtyTs = prefs.getLong(KEY_STATS_DIRTY_TS, 0L)
+            readingStatsDirtyTs = prefs.getLong(KEY_STATS_DIRTY_TS, 0L),
+            bookMetadataDirty = prefs.getBoolean(KEY_BOOK_META_DIRTY, false),
+            bookMetadataDirtyTs = prefs.getLong(KEY_BOOK_META_DIRTY_TS, 0L)
         )
     }
 
@@ -479,6 +510,7 @@ object SyncOutboxManager {
             .putBoolean(KEY_LIBRARY_FLAGS_DIRTY, false)
             .putBoolean(KEY_TTS_DICT_DIRTY, false)
             .putBoolean(KEY_STATS_DIRTY, false)
+            .putBoolean(KEY_BOOK_META_DIRTY, false)
             .commit()
         _pendingCountFlow.value = 0
     }
@@ -491,6 +523,7 @@ object SyncOutboxManager {
             prefs.getBoolean(KEY_PROFILE_DIRTY, false) ||
             prefs.getBoolean(KEY_LIBRARY_FLAGS_DIRTY, false) ||
             prefs.getBoolean(KEY_TTS_DICT_DIRTY, false) ||
-            prefs.getBoolean(KEY_STATS_DIRTY, false)
+            prefs.getBoolean(KEY_STATS_DIRTY, false) ||
+            prefs.getBoolean(KEY_BOOK_META_DIRTY, false)
     }
 }

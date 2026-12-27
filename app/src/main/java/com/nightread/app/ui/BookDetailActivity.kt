@@ -632,7 +632,10 @@ class BookDetailActivity : BaseActivity() {
                         )
                     }
                     tvCoverLetter.visibility = View.GONE
-                } else if (!book.filePath.isNullOrEmpty() && com.nightread.app.data.BookFormatHelper.isWebViewBook(book.filePath)) {
+                } else if (!book.filePath.isNullOrEmpty() &&
+                    com.nightread.app.data.BookFormatHelper.isWebViewBook(book.filePath) &&
+                    !com.nightread.app.data.BookMetadataSyncStore.isCoverExplicitlyCleared(this@BookDetailActivity, book.sha1)
+                ) {
                     ivCover.setImageDrawable(null)
                     tvCoverLetter.visibility = View.VISIBLE
                     tvCoverLetter.text = if (book.title.isNotEmpty()) book.title.take(1).uppercase(Locale.ROOT) else "?"
@@ -1137,7 +1140,10 @@ class BookDetailActivity : BaseActivity() {
         val updated = book.copy(tags = newTags)
         lifecycleScope.launch {
             val db = AppDatabase.getDatabase(this@BookDetailActivity)
-            withContext(Dispatchers.IO) { db.bookDao().updateBook(updated) }
+            withContext(Dispatchers.IO) {
+                db.bookDao().updateBook(updated)
+                com.nightread.app.data.BookMetadataSyncStore.recordTagsChange(applicationContext, updated.sha1)
+            }
             currentBook = updated
             renderShelvesAndStatus(updated)
             CustomToast.show(this@BookDetailActivity, "Убрано с полки «$shelfName»")
@@ -1238,7 +1244,10 @@ class BookDetailActivity : BaseActivity() {
                     val updated = latest.copy(tags = newTags)
                     lifecycleScope.launch {
                         val db = AppDatabase.getDatabase(this@BookDetailActivity)
-                        withContext(Dispatchers.IO) { db.bookDao().updateBook(updated) }
+                        withContext(Dispatchers.IO) {
+                            db.bookDao().updateBook(updated)
+                            com.nightread.app.data.BookMetadataSyncStore.recordTagsChange(applicationContext, updated.sha1)
+                        }
                         currentBook = updated
                         renderShelvesAndStatus(updated)
                         CustomToast.show(this@BookDetailActivity, getString(R.string.shelf_updated_toast))
@@ -1698,6 +1707,14 @@ class BookDetailActivity : BaseActivity() {
                                 }
                                 else -> latest.coverPath
                             }
+                            val coverAction = when {
+                                pickedUri != null && resolvedCoverPath != null && resolvedCoverPath != latest.coverPath ->
+                                    com.nightread.app.data.BookMetadataSyncStore.CoverAction.CUSTOM
+                                shouldClearCover ->
+                                    com.nightread.app.data.BookMetadataSyncStore.CoverAction.CLEARED
+                                else ->
+                                    com.nightread.app.data.BookMetadataSyncStore.CoverAction.UNCHANGED
+                            }
                             val updated = latest.copy(
                                 title = newTitle,
                                 author = newAuthor,
@@ -1708,6 +1725,11 @@ class BookDetailActivity : BaseActivity() {
                                 coverPath = resolvedCoverPath
                             )
                             db.bookDao().updateBook(updated)
+                            com.nightread.app.data.BookMetadataSyncStore.recordMetadataEdit(
+                                applicationContext,
+                                updated,
+                                coverAction
+                            )
                             com.nightread.app.data.ReaderDocumentCache.invalidate(book.sha1)
                             com.nightread.app.util.LauncherShortcutHelper.refresh(applicationContext)
                         }.isSuccess

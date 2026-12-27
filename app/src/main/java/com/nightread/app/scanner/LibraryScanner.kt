@@ -30,7 +30,7 @@ class LibraryScanner(
         private const val TIMEOUT_PER_BOOK_MS = 15_000L
         private const val MAX_FILES_TO_SCAN = 10000
         private const val SCAN_COOLDOWN_MS = 3000L
-        private const val MAX_SCAN_DEPTH = 5
+        private const val MAX_SCAN_DEPTH = 6
         private const val MAX_FILE_SIZE_BYTES = 100L * 1024 * 1024 // 100 MB
         private const val AUTO_SERIES_BACKFILL_VERSION = 2
         private val PARALLEL_WORKERS: Int
@@ -40,9 +40,22 @@ class LibraryScanner(
         private var INSTANCE: LibraryScanner? = null
 
         fun getInstance(context: Context, bookDao: BookDao): LibraryScanner {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: LibraryScanner(context.applicationContext, bookDao).also {
-                    INSTANCE = it
+            val appContext = context.applicationContext ?: context
+            val current = INSTANCE
+            if (current != null && current.context === appContext && current.bookDao === bookDao) {
+                return current
+            }
+            return synchronized(this) {
+                val existing = INSTANCE
+                if (existing != null && existing.context === appContext && existing.bookDao === bookDao) {
+                    existing
+                } else {
+                    if (existing != null && existing.isScanning) {
+                        existing.cancelScanning()
+                    }
+                    LibraryScanner(appContext, bookDao).also {
+                        INSTANCE = it
+                    }
                 }
             }
         }
@@ -176,7 +189,10 @@ class LibraryScanner(
             }
         }
 
-        _isScanning.set(true)
+        if (!_isScanning.compareAndSet(false, true)) {
+            Log.d(TAG, "Scan already in progress")
+            return scanJob ?: CompletableDeferred(Unit)
+        }
         etaCalculator.reset()
 
         scanJob = scannerScope.launch {
@@ -267,6 +283,7 @@ class LibraryScanner(
             }
         }
 
+        val knownBookDirs = LinkedHashSet<File>()
         val existingPaths = withContext(Dispatchers.IO) {
             try {
                 val raw = bookDao.getAllBookPaths()
@@ -276,6 +293,10 @@ class LibraryScanner(
                     set.add(p)
                     set.add(norm)
                     set.add(norm.lowercase())
+                    if (knownBookDirs.size < 200) {
+                        val parent = File(norm).parentFile
+                        if (parent != null) knownBookDirs.add(parent)
+                    }
                 }
                 set
             } catch (e: Throwable) {
@@ -311,7 +332,8 @@ class LibraryScanner(
             fullScan = force,
             silent = silent,
             existingPaths = existingPaths,
-            bookCacheByPath = bookCacheByPath
+            bookCacheByPath = bookCacheByPath,
+            knownBookDirs = knownBookDirs
         )
         Log.d(TAG, "Discovered ${discoveredFiles.size} candidate files (existing DB paths: ${existingPaths.size / 3}, cached: ${bookCacheByPath.size})")
 
@@ -499,6 +521,9 @@ class LibraryScanner(
 
             val updates = ArrayList<com.nightread.app.data.BookSeriesBackfillUpdate>()
             for (row in candidates) {
+                if (com.nightread.app.data.BookMetadataSyncStore.getBookMetaUpdatedAt(context, row.sha1) > 0L) {
+                    continue
+                }
                 val resolved = com.nightread.app.data.SeriesRecognitionEngine.resolveMissingSeries(
                     title = row.title,
                     filePath = row.filePath,
@@ -723,8 +748,11 @@ class LibraryScanner(
                     continue
                 }
 
-                // Skip books already verified to have no embedded cover so they aren't re-parsed on every scan
-                if (book.coverPath.isNullOrBlank() && book.sha1 in checkedNoCover) {
+                // Skip books already verified to have no embedded cover or explicitly cleared by the user
+                if (book.coverPath.isNullOrBlank() &&
+                    (book.sha1 in checkedNoCover ||
+                        com.nightread.app.data.BookMetadataSyncStore.isCoverExplicitlyCleared(context, book.sha1))
+                ) {
                     continue
                 }
 
@@ -850,7 +878,8 @@ class LibraryScanner(
         fullScan: Boolean,
         silent: Boolean,
         existingPaths: Set<String>,
-        bookCacheByPath: Map<String, BookCache> = emptyMap()
+        bookCacheByPath: Map<String, BookCache> = emptyMap(),
+        knownBookDirs: Collection<File> = emptyList()
     ): List<File> {
         val foundByPath = LinkedHashMap<String, File>()
         val nonBookZipCache = scanPrefs.getNonBookZipCache()
@@ -890,8 +919,8 @@ class LibraryScanner(
         }
 
         // Step 2: Fast targeted directory scan (catches newly downloaded files not yet indexed by MediaStore,
-        // app-internal folders, Telegram, custom Yandex download folder, and root on fullScan)
-        val rootDirs = getScanDirectories(includeRootStorage = fullScan)
+        // app-internal folders, Telegram, custom Yandex download folder, known book parent dirs, and root on fullScan)
+        val rootDirs = getScanDirectories(includeRootStorage = fullScan, knownBookDirs = knownBookDirs)
         Log.d(TAG, "MediaStore found ${foundByPath.size} files; scanning ${rootDirs.size} directories (fullScan=$fullScan)")
 
         val visitedDirs = HashSet<String>()
@@ -1120,7 +1149,10 @@ class LibraryScanner(
         }
     }
 
-    private fun getScanDirectories(includeRootStorage: Boolean): List<File> {
+    private fun getScanDirectories(
+        includeRootStorage: Boolean,
+        knownBookDirs: Collection<File> = emptyList()
+    ): List<File> {
         val dirs = mutableListOf<File>()
         val seenPaths = mutableSetOf<String>()
 
@@ -1145,8 +1177,10 @@ class LibraryScanner(
             }
         }
 
+        var externalStorageCanonical: String? = null
         try {
             val externalStorage = Environment.getExternalStorageDirectory()
+            externalStorageCanonical = runCatching { externalStorage.canonicalPath }.getOrNull()
 
             // Priority book/download folders first (scanned in both incremental & full scans)
             val bookDirs = listOf(
@@ -1174,6 +1208,14 @@ class LibraryScanner(
                 Log.w(TAG, "Failed resolving custom download folder URI", e)
             }
 
+            // Known folders where books already live on this device (skipping storage root itself unless includeRootStorage=true)
+            for (knownDir in knownBookDirs) {
+                val knownCanonical = runCatching { knownDir.canonicalPath }.getOrNull()
+                if (knownCanonical != null && knownCanonical != externalStorageCanonical) {
+                    addDirectory(knownDir)
+                }
+            }
+
             // Only walk the entire storage root during explicit full scans
             if (includeRootStorage) {
                 addDirectory(externalStorage)
@@ -1185,7 +1227,17 @@ class LibraryScanner(
         try {
             val appDirs = context.getExternalFilesDirs(null)
             for (dir in appDirs) {
-                if (dir != null) addDirectory(dir)
+                if (dir != null) {
+                    addDirectory(dir)
+                    if (includeRootStorage) {
+                        val absPath = dir.absolutePath
+                        val androidDataIdx = absPath.indexOf("/Android/data")
+                        if (androidDataIdx > 0) {
+                            val volumeRoot = File(absPath.substring(0, androidDataIdx))
+                            addDirectory(volumeRoot)
+                        }
+                    }
+                }
             }
 
             if (context.filesDir != null) {

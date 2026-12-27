@@ -99,7 +99,8 @@ data class SyncManifestPayload(
     @Json(name = "profileUpdatedAt") val profileUpdatedAt: Long = 0L,
     @Json(name = "libraryFlagsUpdatedAt") val libraryFlagsUpdatedAt: Long = 0L,
     @Json(name = "ttsDictionaryUpdatedAt") val ttsDictionaryUpdatedAt: Long = 0L,
-    @Json(name = "readingStatsUpdatedAt") val readingStatsUpdatedAt: Long = 0L
+    @Json(name = "readingStatsUpdatedAt") val readingStatsUpdatedAt: Long = 0L,
+    @Json(name = "bookMetadataUpdatedAt") val bookMetadataUpdatedAt: Long = 0L
 )
 
 @JsonClass(generateAdapter = true)
@@ -260,6 +261,32 @@ data class SyncReadingStatsPayload(
     @Json(name = "bestStreakDays") val bestStreakDays: Int = 0,
     @Json(name = "activeDays") val activeDays: List<String> = emptyList(),
     @Json(name = "daySeconds") val daySeconds: Map<String, Int> = emptyMap()
+)
+
+@JsonClass(generateAdapter = true)
+data class BookMetadataOverrideSyncPayload(
+    @Json(name = "syncKey") val syncKey: String,
+    @Json(name = "sha1") val sha1: String = "",
+    @Json(name = "matchTitle") val matchTitle: String = "",
+    @Json(name = "matchAuthor") val matchAuthor: String? = null,
+    @Json(name = "title") val title: String? = null,
+    @Json(name = "author") val author: String? = null,
+    @Json(name = "series") val series: String? = null,
+    @Json(name = "seriesIndex") val seriesIndex: Int? = null,
+    @Json(name = "language") val language: String? = null,
+    @Json(name = "annotation") val annotation: String? = null,
+    @Json(name = "coverState") val coverState: String = "default",
+    @Json(name = "coverHash") val coverHash: String? = null,
+    @Json(name = "metaUpdatedAt") val metaUpdatedAt: Long = 0L,
+    @Json(name = "tags") val tags: String? = null,
+    @Json(name = "tagsUpdatedAt") val tagsUpdatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class SyncBookMetadataBundlePayload(
+    @Json(name = "version") val version: Int = 1,
+    @Json(name = "lastUpdated") val lastUpdated: Long = 0L,
+    @Json(name = "items") val items: List<BookMetadataOverrideSyncPayload> = emptyList()
 )
 
 interface YandexDiskApi {
