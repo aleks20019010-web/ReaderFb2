@@ -156,26 +156,56 @@ class ProgressSyncWorker(
             }
 
             if (profileDirty || flagsDirty || bookMetaDirty || ttsDirty || statsDirty) {
+                val profileSyncStartedAt = System.currentTimeMillis()
+                var allProfileOk = true
+                var allFlagsOk = true
+                var allBookMetaOk = true
+                var allTtsOk = true
+                var allStatsOk = true
                 var profileSyncedAny = false
                 for (backend in backends) {
-                    if (!backend.isConfigured(ctx) || !backend.hasNetworkConnection(ctx)) continue
+                    if (!backend.isConfigured(ctx) || !backend.hasNetworkConnection(ctx)) {
+                        if (profileDirty) allProfileOk = false
+                        if (flagsDirty) allFlagsOk = false
+                        if (bookMetaDirty) allBookMetaOk = false
+                        if (ttsDirty) allTtsOk = false
+                        if (statsDirty) allStatsOk = false
+                        continue
+                    }
                     try {
-                        val ok = com.nightread.app.data.CloudProfileSyncHelper.syncDirtyProfileItems(
+                        val res = com.nightread.app.data.CloudProfileSyncHelper.syncDirtyProfileItemsDetailed(
                             context = ctx,
                             backend = backend,
                             forceProfile = profileDirty,
                             forceFlags = flagsDirty,
                             forceTts = ttsDirty,
                             forceStats = statsDirty,
-                            forceBookMetadata = bookMetaDirty
+                            forceBookMetadata = bookMetaDirty,
+                            clearDirtyFlags = false
                         )
-                        if (ok) profileSyncedAny = true
+                        if (res.anySucceeded) profileSyncedAny = true
+                        if (!res.profileOk) allProfileOk = false
+                        if (!res.flagsOk) allFlagsOk = false
+                        if (!res.bookMetaOk) allBookMetaOk = false
+                        if (!res.ttsOk) allTtsOk = false
+                        if (!res.statsOk) allStatsOk = false
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
+                        if (profileDirty) allProfileOk = false
+                        if (flagsDirty) allFlagsOk = false
+                        if (bookMetaDirty) allBookMetaOk = false
+                        if (ttsDirty) allTtsOk = false
+                        if (statsDirty) allStatsOk = false
                         Log.w(TAG, "Failed syncing dirty profile data to ${backend.displayName}: ${e.message}")
                     }
                 }
+                if (profileDirty && allProfileOk) SyncOutboxManager.markProfileSynced(ctx, profileSyncStartedAt)
+                if (flagsDirty && allFlagsOk) SyncOutboxManager.markLibraryFlagsSynced(ctx, profileSyncStartedAt)
+                if (bookMetaDirty && allBookMetaOk) SyncOutboxManager.markBookMetadataSynced(ctx, profileSyncStartedAt)
+                if (ttsDirty && allTtsOk) SyncOutboxManager.markTtsDictionarySynced(ctx, profileSyncStartedAt)
+                if (statsDirty && allStatsOk) SyncOutboxManager.markReadingStatsSynced(ctx, profileSyncStartedAt)
+
                 val stillProfileDirty = SyncOutboxManager.isProfileDirty(ctx) ||
                     SyncOutboxManager.isLibraryFlagsDirty(ctx) ||
                     SyncOutboxManager.isBookMetadataDirty(ctx) ||

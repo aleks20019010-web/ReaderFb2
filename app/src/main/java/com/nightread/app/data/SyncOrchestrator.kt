@@ -1062,11 +1062,16 @@ class SyncOrchestrator(
                                                         downloadDedupIndex.addOrUpdate(newBook)
                                                         newBook
                                                     }
-                                                    val savedBook = BookMetadataSyncStore.applyCachedOverrideOnBookReady(
+                                                    val savedBookMeta = BookMetadataSyncStore.applyCachedOverrideOnBookReady(
                                                         context = context,
                                                         book = savedBookRaw,
                                                         backend = backend,
                                                         profileFolder = backend.normalizePath("$syncFolder/Profile"),
+                                                        bookDao = bookDao
+                                                    )
+                                                    val savedBook = LibraryFlagsSyncStore.applyCachedFlagsOnBookReady(
+                                                        context = context,
+                                                        book = savedBookMeta,
                                                         bookDao = bookDao
                                                     )
                                                     if (savedBook != savedBookRaw) {

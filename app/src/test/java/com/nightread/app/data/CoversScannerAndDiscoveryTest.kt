@@ -243,23 +243,11 @@ class CoversScannerAndDiscoveryTest {
     }
 
     // -------------------------------------------------------------------------
-    // YandexSyncManager (local dir fallback, report model, unauthenticated guard)
+    // SyncReport model
     // -------------------------------------------------------------------------
 
     @Test
-    fun yandexSyncManager_returnsWritableDirAndNullStatsWhenUnauthenticated(): Unit = runBlocking {
-        val manager = YandexSyncManager(context)
-        val dir = manager.getLocalBooksDirectory()
-        assertNotNull(dir)
-        assertTrue(dir.exists())
-
-        // Robolectric ConnectivityManager may report offline or active; just verify no crash
-        manager.hasInternetConnection()
-
-        val statuses = mutableListOf<String>()
-        val stats = manager.calculateSyncStats { statuses.add(it) }
-        assertNull("Unauthenticated calculateSyncStats must return null", stats)
-
+    fun syncReport_storesCountsAndStatsSnapshot() {
         val report = SyncReport(
             booksOnDisk = 5,
             booksLocal = 3,

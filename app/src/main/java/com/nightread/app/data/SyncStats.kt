@@ -11,3 +11,15 @@ data class SyncStats(
     val duplicates: Int,                       // Количество пропущенных (уже существующих) книг
     val cloudProgressItems: List<ResourceItem> // Файлы прогресса чтения на диске
 )
+
+/**
+ * Отчет анализа синхронизации для подтверждения пользователем.
+ */
+data class SyncReport(
+    val booksOnDisk: Int,                   // Всего книг в облачной папке
+    val booksLocal: Int,                    // Всего книг в локальной БД
+    val duplicatesCount: Int,               // Книги, которые есть и в облаке, и локально (совпадают по SHA-1)
+    val toDownload: List<CloudFileEntity>,  // Книги, которых нет локально (будут скачаны)
+    val toUpload: List<BookEntity>,         // Книги, которых нет в облаке (будут загружены)
+    val stats: SyncStats                    // Ссылка на исходную статистику
+)

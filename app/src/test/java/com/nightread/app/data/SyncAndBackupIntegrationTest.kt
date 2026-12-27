@@ -107,7 +107,8 @@ class SyncAndBackupIntegrationTest {
             "note_sync_prefs",
             "bookmark_sync_prefs",
             "reader_prefs",
-            "tts_sync_meta"
+            "tts_sync_meta",
+            "book_metadata_sync_prefs"
         ).forEach { name ->
             context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
         }
@@ -231,6 +232,272 @@ class SyncAndBackupIntegrationTest {
 
         val exported = LibraryFlagsSyncStore.exportSyncBundle(context, dao.getAllBooksSync())
         assertEquals(2, exported.items.size)
+    }
+
+    @Test
+    fun libraryFlagsSyncStore_cachesMissingBooksPreservesOnExportAndAppliesOnReady() = runBlocking {
+        val dao = AppDatabase.getDatabase(context).bookDao()
+        val missingSyncKey = SyncKeyHelper.getSyncKey("cloud_only.fb2", "remote-missing")
+        val remote = SyncLibraryFlagsBundlePayload(
+            version = 1,
+            lastUpdated = 5_000L,
+            items = listOf(
+                LibraryBookFlagSyncPayload(
+                    syncKey = missingSyncKey,
+                    sha1 = "remote-missing",
+                    title = "Облачная книга",
+                    author = "Автор Облака",
+                    isFavorite = true,
+                    isWantToRead = true,
+                    updatedAt = 5_000L
+                )
+            )
+        )
+
+        // 1) Merge when local library is empty -> must cache remote flag without losing it
+        val (emptyLocalChanged, emptyNeedsUpload) = LibraryFlagsSyncStore.mergeRemoteBundle(context, remote, dao)
+        assertFalse(emptyLocalChanged)
+        assertFalse(emptyNeedsUpload)
+
+        // 2) Insert another local book with an un-timestamped pre-sync favorite
+        val localOther = BookEntity(
+            sha1 = "local-other",
+            title = "Локальная книга",
+            author = "Локальный автор",
+            filePath = "/books/local_other.fb2",
+            isFavorite = true,
+            isWantToRead = false
+        )
+        dao.insertBook(localOther)
+
+        val exported = LibraryFlagsSyncStore.exportSyncBundle(context, dao.getAllBooksSync())
+        assertEquals(2, exported.items.size)
+        assertTrue(exported.items.any { it.sha1 == "remote-missing" && it.isFavorite && it.isWantToRead })
+        assertTrue(LibraryFlagsSyncStore.getBookFlagUpdatedAt(context, "local-other") > 0L)
+
+        // 3) Later the missing book arrives locally -> applyCachedFlagsOnBookReady restores its flags
+        val downloadedBook = BookEntity(
+            sha1 = "remote-missing",
+            title = "Облачная книга",
+            author = "Автор Облака",
+            filePath = "/books/cloud_only.fb2",
+            isFavorite = false,
+            isWantToRead = false
+        )
+        dao.insertBook(downloadedBook)
+        val applied = LibraryFlagsSyncStore.applyCachedFlagsOnBookReady(context, downloadedBook, dao)
+        assertTrue(applied.isFavorite)
+        assertTrue(applied.isWantToRead)
+        val stored = dao.getBookBySha1("remote-missing")!!
+        assertTrue(stored.isFavorite)
+        assertTrue(stored.isWantToRead)
+    }
+
+    @Test
+    fun cloudProfileSyncHelper_pullsNewerLibraryFlagsEvenWhenManifestTimestampIsStale() = runBlocking {
+        val dao = AppDatabase.getDatabase(context).bookDao()
+        val book = BookEntity(
+            sha1 = "stale-flag-book",
+            title = "Книга со старым манифестом",
+            author = "Автор",
+            filePath = "/books/stale_flag.fb2",
+            isFavorite = false,
+            isWantToRead = false
+        )
+        dao.insertBook(book)
+        LibraryFlagsSyncStore.recordFlagChange(context, book.sha1, timestamp = 1_000L)
+        SyncOutboxManager.markLibraryFlagsSynced(context, syncedAtMs = 1_500L)
+
+        val backend = FakeSyncBackend(configured = true, networkAvailable = true)
+        val flagsAdapter = YandexDiskManager.moshi.adapter(SyncLibraryFlagsBundlePayload::class.java)
+        val remoteBundle = SyncLibraryFlagsBundlePayload(
+            version = 1,
+            lastUpdated = 5_000L,
+            items = listOf(
+                LibraryBookFlagSyncPayload(
+                    syncKey = SyncKeyHelper.getSyncKey("stale_flag.fb2", book.sha1),
+                    sha1 = book.sha1,
+                    title = book.title,
+                    author = book.author,
+                    isFavorite = true,
+                    isWantToRead = true,
+                    updatedAt = 5_000L
+                )
+            )
+        )
+        backend.remoteFiles["/NightReadSync/Profile/library_flags.json"] = flagsAdapter.toJson(remoteBundle)
+
+        val staleManifest = SyncManifestPayload(libraryFlagsUpdatedAt = 1_000L)
+        val result = CloudProfileSyncHelper.syncAllProfileData(
+            context = context,
+            backend = backend,
+            knownManifest = staleManifest
+        )
+
+        val updated = dao.getBookBySha1(book.sha1)!!
+        assertTrue(updated.isFavorite)
+        assertTrue(updated.isWantToRead)
+        assertTrue(result.libraryFlagsUpdatedAt >= 5_000L)
+    }
+
+    @Test
+    fun cloudProfileSyncHelper_pullsAllNewerProfileFilesEvenWhenManifestTimestampsAreStale() = runBlocking {
+        SyncSettingsManager.setSyncProfileAndTtsEnabled(context, true)
+        SyncSettingsManager.setSyncReadingStatsEnabled(context, true)
+
+        val dao = AppDatabase.getDatabase(context).bookDao()
+        val book = BookEntity(
+            sha1 = "stale-meta-book",
+            title = "Старое название",
+            author = "Автор",
+            filePath = "/books/stale_meta.fb2"
+        )
+        dao.insertBook(book)
+
+        // Seed local timestamps so knownManifest looks up-to-date for every profile file
+        val baseTs = 1_000L
+        SettingsManager.setFontSize(context, 18f)
+        context.getSharedPreferences("reader_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putLong("sync_profile_modified_at", baseTs)
+            .commit()
+        TtsPronunciationManager.saveRules(
+            context,
+            emptyList(),
+            notifySync = false
+        )
+        context.getSharedPreferences("tts_sync_meta", Context.MODE_PRIVATE)
+            .edit()
+            .putLong("tts_dict_last_modified", baseTs)
+            .commit()
+        context.getSharedPreferences("reading_stats_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putLong("stats_last_updated_at", baseTs)
+            .commit()
+        context.getSharedPreferences("book_metadata_sync_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putLong("meta_global_updated_at", baseTs)
+            .commit()
+        SyncOutboxManager.markProfileSynced(context, System.currentTimeMillis())
+        SyncOutboxManager.markTtsDictionarySynced(context, System.currentTimeMillis())
+        SyncOutboxManager.markReadingStatsSynced(context, System.currentTimeMillis())
+        SyncOutboxManager.markBookMetadataSynced(context, System.currentTimeMillis())
+        SyncOutboxManager.markLibraryFlagsSynced(context, System.currentTimeMillis())
+
+        val remoteTs = System.currentTimeMillis() + 120_000L
+        val backend = FakeSyncBackend(configured = true, networkAvailable = true)
+
+        val profileAdapter = YandexDiskManager.moshi.adapter(ProfileSettingsSyncPayload::class.java)
+        backend.remoteFiles["/NightReadSync/Profile/reader_settings.json"] = profileAdapter.toJson(
+            SettingsManager.exportProfileSyncPayload(context).copy(
+                updatedAt = remoteTs,
+                fontSize = 25f
+            )
+        )
+
+        val ttsAdapter = YandexDiskManager.moshi.adapter(SyncTtsDictionaryBundlePayload::class.java)
+        backend.remoteFiles["/NightReadSync/Profile/tts_dictionary.json"] = ttsAdapter.toJson(
+            SyncTtsDictionaryBundlePayload(
+                version = 1,
+                lastUpdated = remoteTs,
+                rules = listOf(
+                    TtsRuleSyncPayload(
+                        id = "rule-stale",
+                        pattern = "и т.д.",
+                        replacement = "и так далее",
+                        updatedAt = remoteTs
+                    )
+                )
+            )
+        )
+
+        val statsAdapter = YandexDiskManager.moshi.adapter(SyncReadingStatsPayload::class.java)
+        backend.remoteFiles["/NightReadSync/Profile/reading_stats.json"] = statsAdapter.toJson(
+            SyncReadingStatsPayload(
+                version = 1,
+                lastUpdated = remoteTs,
+                dailyGoalMinutes = 55,
+                dailyGoalUpdatedAt = remoteTs
+            )
+        )
+
+        val metaAdapter = YandexDiskManager.moshi.adapter(SyncBookMetadataBundlePayload::class.java)
+        backend.remoteFiles["/NightReadSync/Profile/book_metadata.json"] = metaAdapter.toJson(
+            SyncBookMetadataBundlePayload(
+                version = 1,
+                lastUpdated = remoteTs,
+                items = listOf(
+                    BookMetadataOverrideSyncPayload(
+                        syncKey = SyncKeyHelper.getSyncKey("stale_meta.fb2", book.sha1),
+                        sha1 = book.sha1,
+                        matchTitle = book.title,
+                        matchAuthor = book.author,
+                        title = "Новое название из облака",
+                        metaUpdatedAt = remoteTs
+                    )
+                )
+            )
+        )
+
+        val staleManifest = SyncManifestPayload(
+            profileUpdatedAt = baseTs,
+            ttsDictionaryUpdatedAt = baseTs,
+            readingStatsUpdatedAt = baseTs,
+            bookMetadataUpdatedAt = baseTs,
+            libraryFlagsUpdatedAt = baseTs
+        )
+        val result = CloudProfileSyncHelper.syncAllProfileData(
+            context = context,
+            backend = backend,
+            knownManifest = staleManifest
+        )
+
+        assertEquals(25f, SettingsManager.getFontSize(context), 0.01f)
+        assertTrue(TtsPronunciationManager.getRules(context).any { it.id == "rule-stale" })
+        assertEquals(55, ReadingStatsManager.exportSyncPayload(context).dailyGoalMinutes)
+        assertEquals("Новое название из облака", dao.getBookBySha1(book.sha1)!!.title)
+        assertTrue(result.profileUpdatedAt >= remoteTs)
+        assertTrue(result.ttsDictionaryUpdatedAt >= remoteTs)
+        assertTrue(result.readingStatsUpdatedAt >= remoteTs)
+        assertTrue(result.bookMetadataUpdatedAt >= remoteTs)
+    }
+
+    @Test
+    fun cloudProfileSyncHelper_syncDirtyProfileItemsDetailed_respectsClearDirtyFlags() = runBlocking {
+        val dao = AppDatabase.getDatabase(context).bookDao()
+        val book = BookEntity(
+            sha1 = "multi-provider-flag",
+            title = "Книга для двух провайдеров",
+            filePath = "/books/mp.fb2",
+            isFavorite = true
+        )
+        dao.insertBook(book)
+        LibraryFlagsSyncStore.recordFlagChange(context, book.sha1, timestamp = 2_000L)
+        assertTrue(SyncOutboxManager.isLibraryFlagsDirty(context))
+
+        val onlineBackend = FakeSyncBackend(configured = true, networkAvailable = true)
+        val onlineRes = CloudProfileSyncHelper.syncDirtyProfileItemsDetailed(
+            context = context,
+            backend = onlineBackend,
+            forceFlags = true,
+            clearDirtyFlags = false
+        )
+        assertTrue(onlineRes.flagsOk)
+        assertTrue(onlineRes.anySucceeded)
+        assertTrue(onlineBackend.remoteFiles.containsKey("/NightReadSync/Profile/library_flags.json"))
+        // Must remain dirty until caller confirms all configured providers succeeded
+        assertTrue(SyncOutboxManager.isLibraryFlagsDirty(context))
+
+        val offlineBackend = FakeSyncBackend(configured = true, networkAvailable = false)
+        val offlineRes = CloudProfileSyncHelper.syncDirtyProfileItemsDetailed(
+            context = context,
+            backend = offlineBackend,
+            forceFlags = true,
+            clearDirtyFlags = false
+        )
+        assertFalse(offlineRes.flagsOk)
+        assertFalse(offlineRes.anySucceeded)
+        assertTrue(SyncOutboxManager.isLibraryFlagsDirty(context))
     }
 
     @Test

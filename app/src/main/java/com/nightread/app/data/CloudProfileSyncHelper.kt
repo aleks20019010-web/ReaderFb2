@@ -17,6 +17,18 @@ data class ProfileSyncTimestamps(
     val bookMetadataUpdatedAt: Long = 0L
 )
 
+internal data class DirtyProfileSyncResult(
+    val profileOk: Boolean = true,
+    val flagsOk: Boolean = true,
+    val bookMetaOk: Boolean = true,
+    val ttsOk: Boolean = true,
+    val statsOk: Boolean = true,
+    val anySucceeded: Boolean = false
+) {
+    val allOk: Boolean
+        get() = profileOk && flagsOk && bookMetaOk && ttsOk && statsOk
+}
+
 /**
  * Syncs cross-device reader profile settings, library flags (Favorite / Want-to-Read),
  * book metadata/covers/shelves, TTS pronunciation dictionary, and monotonic reading statistics
@@ -402,11 +414,31 @@ object CloudProfileSyncHelper {
         forceFlags: Boolean = false,
         forceTts: Boolean = false,
         forceStats: Boolean = false,
-        forceBookMetadata: Boolean = false
-    ): Boolean = withContext(Dispatchers.IO) {
-        if (!backend.isConfigured(context) || !backend.hasNetworkConnection(context)) {
-            return@withContext false
-        }
+        forceBookMetadata: Boolean = false,
+        clearDirtyFlags: Boolean = true
+    ): Boolean = syncDirtyProfileItemsDetailed(
+        context = context,
+        backend = backend,
+        resolvedFolder = resolvedFolder,
+        forceProfile = forceProfile,
+        forceFlags = forceFlags,
+        forceTts = forceTts,
+        forceStats = forceStats,
+        forceBookMetadata = forceBookMetadata,
+        clearDirtyFlags = clearDirtyFlags
+    ).allOk
+
+    internal suspend fun syncDirtyProfileItemsDetailed(
+        context: Context,
+        backend: SyncBackend,
+        resolvedFolder: String? = null,
+        forceProfile: Boolean = false,
+        forceFlags: Boolean = false,
+        forceTts: Boolean = false,
+        forceStats: Boolean = false,
+        forceBookMetadata: Boolean = false,
+        clearDirtyFlags: Boolean = true
+    ): DirtyProfileSyncResult = withContext(Dispatchers.IO) {
         val syncProfileAndTts = SyncSettingsManager.isSyncProfileAndTtsEnabled(context)
         val syncStats = SyncSettingsManager.isSyncReadingStatsEnabled(context)
         val now = System.currentTimeMillis()
@@ -426,7 +458,18 @@ object CloudProfileSyncHelper {
         val needStats = syncStats && (forceStats || SyncOutboxManager.isReadingStatsDirty(context))
 
         if (!needProfile && !needFlags && !needBookMetadata && !needTts && !needStats) {
-            return@withContext true
+            return@withContext DirtyProfileSyncResult()
+        }
+
+        if (!backend.isConfigured(context) || !backend.hasNetworkConnection(context)) {
+            return@withContext DirtyProfileSyncResult(
+                profileOk = !needProfile,
+                flagsOk = !needFlags,
+                bookMetaOk = !needBookMetadata,
+                ttsOk = !needTts,
+                statsOk = !needStats,
+                anySucceeded = false
+            )
         }
 
         val folder = resolvedFolder ?: backend.resolveSyncFolder(context)
@@ -478,38 +521,71 @@ object CloudProfileSyncHelper {
             return false
         }
 
-        var allOk = true
+        var profileOk = true
+        var flagsOk = true
+        var bookMetaOk = true
+        var ttsOk = true
+        var statsOk = true
+        var anySucceeded = false
+
         if (needProfile) {
-            if (!runDirtyStep("syncReaderProfile") {
-                    syncReaderProfile(context, backend, profileFolder, 0L, forceUpload = needProfile) { ensureDirIfNeeded() }
-                }
-            ) allOk = false
+            profileOk = runDirtyStep("syncReaderProfile") {
+                syncReaderProfile(
+                    context, backend, profileFolder, 0L,
+                    forceUpload = needProfile,
+                    clearDirtyFlags = clearDirtyFlags
+                ) { ensureDirIfNeeded() }
+            }
+            if (profileOk) anySucceeded = true
         }
         if (needFlags) {
-            if (!runDirtyStep("syncLibraryFlags") {
-                    syncLibraryFlags(context, backend, profileFolder, 0L, forceUpload = needFlags) { ensureDirIfNeeded() }
-                }
-            ) allOk = false
+            flagsOk = runDirtyStep("syncLibraryFlags") {
+                syncLibraryFlags(
+                    context, backend, profileFolder, 0L,
+                    forceUpload = needFlags,
+                    clearDirtyFlags = clearDirtyFlags
+                ) { ensureDirIfNeeded() }
+            }
+            if (flagsOk) anySucceeded = true
         }
         if (needBookMetadata) {
-            if (!runDirtyStep("syncBookMetadata", timeoutMs = BOOK_META_STEP_TIMEOUT_MS) {
-                    syncBookMetadata(context, backend, profileFolder, 0L, forceUpload = needBookMetadata) { ensureDirIfNeeded() }
-                }
-            ) allOk = false
+            bookMetaOk = runDirtyStep("syncBookMetadata", timeoutMs = BOOK_META_STEP_TIMEOUT_MS) {
+                syncBookMetadata(
+                    context, backend, profileFolder, 0L,
+                    forceUpload = needBookMetadata,
+                    clearDirtyFlags = clearDirtyFlags
+                ) { ensureDirIfNeeded() }
+            }
+            if (bookMetaOk) anySucceeded = true
         }
         if (needTts) {
-            if (!runDirtyStep("syncTtsDictionary") {
-                    syncTtsDictionary(context, backend, profileFolder, 0L, forceUpload = needTts) { ensureDirIfNeeded() }
-                }
-            ) allOk = false
+            ttsOk = runDirtyStep("syncTtsDictionary") {
+                syncTtsDictionary(
+                    context, backend, profileFolder, 0L,
+                    forceUpload = needTts,
+                    clearDirtyFlags = clearDirtyFlags
+                ) { ensureDirIfNeeded() }
+            }
+            if (ttsOk) anySucceeded = true
         }
         if (needStats) {
-            if (!runDirtyStep("syncReadingStats") {
-                    syncReadingStats(context, backend, profileFolder, 0L, forceUpload = needStats) { ensureDirIfNeeded() }
-                }
-            ) allOk = false
+            statsOk = runDirtyStep("syncReadingStats") {
+                syncReadingStats(
+                    context, backend, profileFolder, 0L,
+                    forceUpload = needStats,
+                    clearDirtyFlags = clearDirtyFlags
+                ) { ensureDirIfNeeded() }
+            }
+            if (statsOk) anySucceeded = true
         }
-        allOk
+        DirtyProfileSyncResult(
+            profileOk = profileOk,
+            flagsOk = flagsOk,
+            bookMetaOk = bookMetaOk,
+            ttsOk = ttsOk,
+            statsOk = statsOk,
+            anySucceeded = anySucceeded
+        )
     }
 
     private suspend fun syncReaderProfile(
@@ -518,6 +594,7 @@ object CloudProfileSyncHelper {
         profileFolder: String,
         knownRemoteTs: Long,
         forceUpload: Boolean = false,
+        clearDirtyFlags: Boolean = true,
         onNetworkFailure: (() -> Unit)? = null,
         ensureDir: suspend () -> Unit
     ): Long {
@@ -525,10 +602,8 @@ object CloudProfileSyncHelper {
         val localTs = SettingsManager.getProfileModifiedAt(context)
         val isDirty = forceUpload || SyncOutboxManager.isProfileDirty(context)
 
-        if (!isDirty && knownRemoteTs > 0L && localTs >= knownRemoteTs) {
-            return localTs
-        }
-
+        // Always fetch reader_settings.json (small JSON): ProgressSyncWorker uploads it
+        // without refreshing sync_index.json, so knownRemoteTs can be stale.
         val adapter = YandexDiskManager.moshi.adapter(ProfileSettingsSyncPayload::class.java)
         val remotePath = backend.normalizePath("$profileFolder/reader_settings.json")
         return when (val res = backend.downloadTextDetailed(context, remotePath)) {
@@ -539,7 +614,7 @@ object CloudProfileSyncHelper {
                         ensureDir()
                         val payload = SettingsManager.exportProfileSyncPayload(context)
                         if (backend.uploadJson(context, remotePath, adapter.toJson(payload))) {
-                            SyncOutboxManager.markProfileSynced(context, syncStartedAt)
+                            if (clearDirtyFlags) SyncOutboxManager.markProfileSynced(context, syncStartedAt)
                             return payload.updatedAt
                         }
                         throw TransientProfileUploadException("Failed uploading reader_settings.json to ${backend.displayName}")
@@ -549,21 +624,21 @@ object CloudProfileSyncHelper {
                 when {
                     remote.updatedAt > localTs -> {
                         SettingsManager.applyRemoteProfileSyncPayload(context, remote)
-                        SyncOutboxManager.markProfileSynced(context, syncStartedAt)
+                        if (clearDirtyFlags) SyncOutboxManager.markProfileSynced(context, syncStartedAt)
                         remote.updatedAt
                     }
                     localTs > remote.updatedAt || isDirty -> {
                         ensureDir()
                         val payload = SettingsManager.exportProfileSyncPayload(context)
                         if (backend.uploadJson(context, remotePath, adapter.toJson(payload))) {
-                            SyncOutboxManager.markProfileSynced(context, syncStartedAt)
+                            if (clearDirtyFlags) SyncOutboxManager.markProfileSynced(context, syncStartedAt)
                             payload.updatedAt
                         } else {
                             throw TransientProfileUploadException("Failed uploading reader_settings.json to ${backend.displayName}")
                         }
                     }
                     else -> {
-                        SyncOutboxManager.markProfileSynced(context, syncStartedAt)
+                        if (clearDirtyFlags) SyncOutboxManager.markProfileSynced(context, syncStartedAt)
                         remote.updatedAt
                     }
                 }
@@ -572,7 +647,7 @@ object CloudProfileSyncHelper {
                 ensureDir()
                 val payload = SettingsManager.exportProfileSyncPayload(context)
                 if (backend.uploadJson(context, remotePath, adapter.toJson(payload))) {
-                    SyncOutboxManager.markProfileSynced(context, syncStartedAt)
+                    if (clearDirtyFlags) SyncOutboxManager.markProfileSynced(context, syncStartedAt)
                     payload.updatedAt
                 } else {
                     throw TransientProfileUploadException("Failed creating reader_settings.json on ${backend.displayName}")
@@ -592,6 +667,7 @@ object CloudProfileSyncHelper {
         profileFolder: String,
         knownRemoteTs: Long,
         forceUpload: Boolean = false,
+        clearDirtyFlags: Boolean = true,
         onNetworkFailure: (() -> Unit)? = null,
         ensureDir: suspend () -> Unit
     ): Long {
@@ -599,10 +675,8 @@ object CloudProfileSyncHelper {
         val localTs = LibraryFlagsSyncStore.getLastUpdatedAt(context)
         val isDirty = forceUpload || SyncOutboxManager.isLibraryFlagsDirty(context)
 
-        if (!isDirty && knownRemoteTs > 0L && localTs >= knownRemoteTs) {
-            return localTs
-        }
-
+        // Always fetch library_flags.json (small JSON file): ProgressSyncWorker uploads it
+        // without refreshing sync_index.json, so knownRemoteTs can be stale and hide remote updates.
         val bookDao = AppDatabase.getDatabase(context).bookDao()
         val adapter = YandexDiskManager.moshi.adapter(SyncLibraryFlagsBundlePayload::class.java)
         val remotePath = backend.normalizePath("$profileFolder/library_flags.json")
@@ -616,7 +690,7 @@ object CloudProfileSyncHelper {
                     if (bundle.items.isNotEmpty() || isDirty) {
                         ensureDir()
                         if (backend.uploadJson(context, remotePath, adapter.toJson(bundle))) {
-                            SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
+                            if (clearDirtyFlags) SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
                             return bundle.lastUpdated
                         }
                         throw TransientProfileUploadException("Failed uploading library_flags.json to ${backend.displayName}")
@@ -629,14 +703,14 @@ object CloudProfileSyncHelper {
                     val books = runCatching { bookDao.getAllBooksSync() }.getOrDefault(emptyList())
                     val bundle = LibraryFlagsSyncStore.exportSyncBundle(context, books)
                     if (backend.uploadJson(context, remotePath, adapter.toJson(bundle))) {
-                        SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
-                        maxOf(bundle.lastUpdated, remote.lastUpdated)
+                        if (clearDirtyFlags) SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
+                        maxOf(LibraryFlagsSyncStore.getLastUpdatedAt(context), bundle.lastUpdated, remote.lastUpdated)
                     } else {
                         throw TransientProfileUploadException("Failed uploading library_flags.json to ${backend.displayName}")
                     }
                 } else {
-                    SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
-                    maxOf(localTs, remote.lastUpdated)
+                    if (clearDirtyFlags) SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
+                    maxOf(LibraryFlagsSyncStore.getLastUpdatedAt(context), remote.lastUpdated)
                 }
             }
             is CloudTextResult.NotFound -> {
@@ -645,13 +719,13 @@ object CloudProfileSyncHelper {
                 if (bundle.items.isNotEmpty() || isDirty) {
                     ensureDir()
                     if (backend.uploadJson(context, remotePath, adapter.toJson(bundle))) {
-                        SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
+                        if (clearDirtyFlags) SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
                         bundle.lastUpdated
                     } else {
                         throw TransientProfileUploadException("Failed creating library_flags.json on ${backend.displayName}")
                     }
                 } else {
-                    SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
+                    if (clearDirtyFlags) SyncOutboxManager.markLibraryFlagsSynced(context, syncStartedAt)
                     localTs
                 }
             }
@@ -669,6 +743,7 @@ object CloudProfileSyncHelper {
         profileFolder: String,
         knownRemoteTs: Long,
         forceUpload: Boolean = false,
+        clearDirtyFlags: Boolean = true,
         onNetworkFailure: (() -> Unit)? = null,
         ensureDir: suspend () -> Unit
     ): Long {
@@ -676,10 +751,8 @@ object CloudProfileSyncHelper {
         val localTs = TtsPronunciationManager.getLastUpdatedAt(context)
         val isDirty = forceUpload || SyncOutboxManager.isTtsDictionaryDirty(context)
 
-        if (!isDirty && knownRemoteTs > 0L && localTs >= knownRemoteTs) {
-            return localTs
-        }
-
+        // Always fetch tts_dictionary.json (small JSON): ProgressSyncWorker uploads it
+        // without refreshing sync_index.json, so knownRemoteTs can be stale.
         val adapter = YandexDiskManager.moshi.adapter(SyncTtsDictionaryBundlePayload::class.java)
         val remotePath = backend.normalizePath("$profileFolder/tts_dictionary.json")
 
@@ -691,7 +764,7 @@ object CloudProfileSyncHelper {
                     if (bundle.rules.isNotEmpty() || isDirty) {
                         ensureDir()
                         if (backend.uploadJson(context, remotePath, adapter.toJson(bundle))) {
-                            SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
+                            if (clearDirtyFlags) SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
                             return bundle.lastUpdated
                         }
                         throw TransientProfileUploadException("Failed uploading tts_dictionary.json to ${backend.displayName}")
@@ -703,13 +776,13 @@ object CloudProfileSyncHelper {
                     ensureDir()
                     val bundle = TtsPronunciationManager.exportSyncBundle(context)
                     if (backend.uploadJson(context, remotePath, adapter.toJson(bundle))) {
-                        SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
-                        maxOf(bundle.lastUpdated, remote.lastUpdated)
+                        if (clearDirtyFlags) SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
+                        maxOf(TtsPronunciationManager.getLastUpdatedAt(context), bundle.lastUpdated, remote.lastUpdated)
                     } else {
                         throw TransientProfileUploadException("Failed uploading tts_dictionary.json to ${backend.displayName}")
                     }
                 } else {
-                    SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
+                    if (clearDirtyFlags) SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
                     maxOf(TtsPronunciationManager.getLastUpdatedAt(context), remote.lastUpdated)
                 }
             }
@@ -718,13 +791,13 @@ object CloudProfileSyncHelper {
                 if (bundle.rules.isNotEmpty() || isDirty) {
                     ensureDir()
                     if (backend.uploadJson(context, remotePath, adapter.toJson(bundle))) {
-                        SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
+                        if (clearDirtyFlags) SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
                         bundle.lastUpdated
                     } else {
                         throw TransientProfileUploadException("Failed creating tts_dictionary.json on ${backend.displayName}")
                     }
                 } else {
-                    SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
+                    if (clearDirtyFlags) SyncOutboxManager.markTtsDictionarySynced(context, syncStartedAt)
                     localTs
                 }
             }
@@ -742,6 +815,7 @@ object CloudProfileSyncHelper {
         profileFolder: String,
         knownRemoteTs: Long,
         forceUpload: Boolean = false,
+        clearDirtyFlags: Boolean = true,
         onNetworkFailure: (() -> Unit)? = null,
         ensureDir: suspend () -> Unit
     ): Long {
@@ -749,10 +823,8 @@ object CloudProfileSyncHelper {
         val localTs = ReadingStatsManager.getLastUpdatedAt(context)
         val isDirty = forceUpload || SyncOutboxManager.isReadingStatsDirty(context)
 
-        if (!isDirty && knownRemoteTs > 0L && localTs >= knownRemoteTs) {
-            return localTs
-        }
-
+        // Always fetch reading_stats.json (small JSON): ProgressSyncWorker uploads it
+        // without refreshing sync_index.json, so knownRemoteTs can be stale.
         val adapter = YandexDiskManager.moshi.adapter(SyncReadingStatsPayload::class.java)
         val remotePath = backend.normalizePath("$profileFolder/reading_stats.json")
 
@@ -764,7 +836,7 @@ object CloudProfileSyncHelper {
                     if (payload.daySeconds.isNotEmpty() || payload.activeDays.isNotEmpty() || isDirty) {
                         ensureDir()
                         if (backend.uploadJson(context, remotePath, adapter.toJson(payload))) {
-                            SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
+                            if (clearDirtyFlags) SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
                             return payload.lastUpdated
                         }
                         throw TransientProfileUploadException("Failed uploading reading_stats.json to ${backend.displayName}")
@@ -776,13 +848,13 @@ object CloudProfileSyncHelper {
                     ensureDir()
                     val payload = ReadingStatsManager.exportSyncPayload(context)
                     if (backend.uploadJson(context, remotePath, adapter.toJson(payload))) {
-                        SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
-                        maxOf(payload.lastUpdated, remote.lastUpdated)
+                        if (clearDirtyFlags) SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
+                        maxOf(ReadingStatsManager.getLastUpdatedAt(context), payload.lastUpdated, remote.lastUpdated)
                     } else {
                         throw TransientProfileUploadException("Failed uploading reading_stats.json to ${backend.displayName}")
                     }
                 } else {
-                    SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
+                    if (clearDirtyFlags) SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
                     maxOf(ReadingStatsManager.getLastUpdatedAt(context), remote.lastUpdated)
                 }
             }
@@ -791,13 +863,13 @@ object CloudProfileSyncHelper {
                 if (payload.daySeconds.isNotEmpty() || payload.activeDays.isNotEmpty() || payload.lastUpdated > 0L || isDirty) {
                     ensureDir()
                     if (backend.uploadJson(context, remotePath, adapter.toJson(payload))) {
-                        SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
+                        if (clearDirtyFlags) SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
                         payload.lastUpdated
                     } else {
                         throw TransientProfileUploadException("Failed creating reading_stats.json on ${backend.displayName}")
                     }
                 } else {
-                    SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
+                    if (clearDirtyFlags) SyncOutboxManager.markReadingStatsSynced(context, syncStartedAt)
                     localTs
                 }
             }
@@ -815,6 +887,7 @@ object CloudProfileSyncHelper {
         profileFolder: String,
         knownRemoteTs: Long,
         forceUpload: Boolean = false,
+        clearDirtyFlags: Boolean = true,
         onNetworkFailure: (() -> Unit)? = null,
         ensureDir: suspend () -> Unit
     ): Long {
@@ -823,15 +896,8 @@ object CloudProfileSyncHelper {
         val isDirty = forceUpload || SyncOutboxManager.isBookMetadataDirty(context)
         val bookDao = AppDatabase.getDatabase(context).bookDao()
 
-        if (!isDirty && knownRemoteTs > 0L && localTs >= knownRemoteTs) {
-            val quickBooks = runCatching { bookDao.getAllBooksSync() }.getOrDefault(emptyList())
-            val hasPendingCoverUp = BookMetadataSyncStore.collectCoversToUpload(context, quickBooks, backend.displayName).isNotEmpty()
-            val hasMissingCoverDown = BookMetadataSyncStore.hasPendingLocalCustomCoverDownload(context, quickBooks)
-            if (!hasPendingCoverUp && !hasMissingCoverDown) {
-                return localTs
-            }
-        }
-
+        // Always fetch book_metadata.json (small JSON): ProgressSyncWorker uploads it
+        // without refreshing sync_index.json, so knownRemoteTs can be stale.
         val adapter = YandexDiskManager.moshi.adapter(SyncBookMetadataBundlePayload::class.java)
         val remotePath = backend.normalizePath("$profileFolder/book_metadata.json")
 
@@ -845,7 +911,7 @@ object CloudProfileSyncHelper {
                         ensureDir()
                         val coversOk = uploadPendingCustomCovers(context, backend, profileFolder, books, ensureDir)
                         if (backend.uploadJson(context, remotePath, adapter.toJson(bundle)) && coversOk) {
-                            SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
+                            if (clearDirtyFlags) SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
                             return bundle.lastUpdated
                         }
                         throw TransientProfileUploadException("Failed uploading book_metadata.json to ${backend.displayName}")
@@ -871,13 +937,13 @@ object CloudProfileSyncHelper {
                     val coversOk = uploadPendingCustomCovers(context, backend, profileFolder, books, ensureDir)
                     val bundle = BookMetadataSyncStore.exportSyncBundle(context, books)
                     if (backend.uploadJson(context, remotePath, adapter.toJson(bundle)) && coversOk) {
-                        SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
-                        maxOf(bundle.lastUpdated, remote.lastUpdated)
+                        if (clearDirtyFlags) SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
+                        maxOf(BookMetadataSyncStore.getLastUpdatedAt(context), bundle.lastUpdated, remote.lastUpdated)
                     } else {
                         throw TransientProfileUploadException("Failed uploading book_metadata.json to ${backend.displayName}")
                     }
                 } else {
-                    SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
+                    if (clearDirtyFlags) SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
                     maxOf(BookMetadataSyncStore.getLastUpdatedAt(context), remote.lastUpdated)
                 }
             }
@@ -888,13 +954,13 @@ object CloudProfileSyncHelper {
                     ensureDir()
                     val coversOk = uploadPendingCustomCovers(context, backend, profileFolder, books, ensureDir)
                     if (backend.uploadJson(context, remotePath, adapter.toJson(bundle)) && coversOk) {
-                        SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
+                        if (clearDirtyFlags) SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
                         bundle.lastUpdated
                     } else {
                         throw TransientProfileUploadException("Failed creating book_metadata.json on ${backend.displayName}")
                     }
                 } else {
-                    SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
+                    if (clearDirtyFlags) SyncOutboxManager.markBookMetadataSynced(context, syncStartedAt)
                     localTs
                 }
             }
