@@ -105,4 +105,15 @@
 }
 -keep class kotlin.Metadata { *; }
 
-
+# =========================================================================
+# WEBVIEW JS BRIDGE, WIDGETS & UI LIBRARIES
+# =========================================================================
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.nightread.app.data.**Payload { *; }
+-keep class * extends android.appwidget.AppWidgetProvider { *; }
+-dontwarn coil.**
+-keep class coil.** { *; }
+-dontwarn com.facebook.shimmer.**
+-keep class com.facebook.shimmer.** { *; }

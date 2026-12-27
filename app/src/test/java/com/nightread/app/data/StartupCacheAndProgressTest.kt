@@ -472,6 +472,7 @@ class StartupCacheAndProgressTest {
         ReaderDocumentCache.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
         assertEquals(raw, ReaderDocumentCache.getRawContent(key))
 
+        @Suppress("DEPRECATION")
         ReaderDocumentCache.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         assertNull(ReaderDocumentCache.getRawContent(key))
     }
