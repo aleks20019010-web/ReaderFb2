@@ -131,23 +131,7 @@ object YandexDiskManager {
                 Log.w(TAG, "Primary DNS lookup failed for $hostname: ${firstErr.message}")
             }
 
-            // 2. Brief retry after Doze/VPN radio wakeup
-            try {
-                Thread.sleep(400L)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
-            try {
-                val retried = okhttp3.Dns.SYSTEM.lookup(hostname)
-                if (retried.isNotEmpty()) {
-                    dnsCache[hostname] = CachedDnsEntry(retried, now)
-                    return retried
-                }
-            } catch (retryErr: java.net.UnknownHostException) {
-                Log.w(TAG, "Retry DNS lookup failed for $hostname: ${retryErr.message}")
-            }
-
-            // 3. Explicit lookup via ConnectivityManager active network (helps on VPN/Android 12+ standby)
+            // 2. Explicit lookup via ConnectivityManager active network immediately (helps on VPN/Android 12+ standby)
             val ctx = appContextRef
             if (ctx != null) {
                 try {
@@ -166,11 +150,27 @@ object YandexDiskManager {
                 }
             }
 
-            // 4. Last-known good cached address (up to 60 min) to survive temporary DNS stalls
+            // 3. Last-known good cached address (up to 60 min) to survive temporary DNS stalls without blocking
             val cached = dnsCache[hostname]
             if (cached != null && cached.addresses.isNotEmpty() && (now - cached.resolvedAtMs) <= DNS_CACHE_TTL_MS) {
                 Log.w(TAG, "Using cached DNS entry for $hostname (age=${(now - cached.resolvedAtMs) / 1000}s)")
                 return cached.addresses
+            }
+
+            // 4. Single brief retry when no cache entry is available (e.g., cold radio wakeup)
+            try {
+                Thread.sleep(200L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            try {
+                val retried = okhttp3.Dns.SYSTEM.lookup(hostname)
+                if (retried.isNotEmpty()) {
+                    dnsCache[hostname] = CachedDnsEntry(retried, System.currentTimeMillis())
+                    return retried
+                }
+            } catch (retryErr: java.net.UnknownHostException) {
+                Log.w(TAG, "Retry DNS lookup failed for $hostname: ${retryErr.message}")
             }
 
             throw java.net.UnknownHostException("Unable to resolve host \"$hostname\"")
@@ -1042,8 +1042,8 @@ object YandexDiskManager {
             if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             Log.d(TAG, "deleteFile: Deleting resource '$cleanPath'")
             val response = api.deleteResource(authHeader, cleanPath, permanently = true)
-            if (response.isSuccessful) {
-                Log.d(TAG, "deleteFile successful: $cleanPath")
+            if (response.isSuccessful || response.code() == 404) {
+                Log.d(TAG, "deleteFile successful: $cleanPath (code=${response.code()})")
                 true
             } else {
                 Log.e(TAG, "deleteFile failed with code: ${response.code()} for path: $cleanPath")

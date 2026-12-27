@@ -157,11 +157,46 @@ class BookBookmarkAdapter(
             }
             tvSnippet.background = snippetBg
 
-            // Tint icons
+            // Tint icons & adapt circular button surface to reading theme
+            val isContrast = themeKey == "contrast"
+            val isLightLike = themeKey == "light" || themeKey == "beige" || themeKey == "sepia" || themeKey == "sepia_contrast"
+            if (isLightLike) {
+                val lightBtnBg = {
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#14000000"))
+                    }
+                }
+                btnShare.background = lightBtnBg()
+                btnEdit.background = lightBtnBg()
+                btnDelete.background = lightBtnBg()
+            } else {
+                btnShare.setBackgroundResource(R.drawable.bg_glass_circle_action)
+                btnEdit.setBackgroundResource(R.drawable.bg_glass_circle_action)
+                btnDelete.setBackgroundResource(R.drawable.bg_glass_circle_action)
+            }
             ivIcon.imageTintList = ColorStateList.valueOf(accentColor)
-            btnShare.imageTintList = ColorStateList.valueOf(if (themeKey == "contrast") Color.parseColor("#FFFFFF") else Color.parseColor("#3498DB"))
-            btnEdit.imageTintList = ColorStateList.valueOf(if (themeKey == "contrast") Color.parseColor("#FFFFFF") else Color.parseColor("#F1C40F"))
-            btnDelete.imageTintList = ColorStateList.valueOf(if (themeKey == "contrast") Color.parseColor("#FFFFFF") else Color.parseColor("#E74C3C"))
+            btnShare.imageTintList = ColorStateList.valueOf(
+                when {
+                    isContrast -> Color.WHITE
+                    isLightLike -> textSecondaryColor
+                    else -> Color.parseColor("#E2E8F0")
+                }
+            )
+            btnEdit.imageTintList = ColorStateList.valueOf(
+                when {
+                    isContrast -> Color.WHITE
+                    isLightLike -> Color.parseColor("#B5893D")
+                    else -> Color.parseColor("#E5C07B")
+                }
+            )
+            btnDelete.imageTintList = ColorStateList.valueOf(
+                when {
+                    isContrast -> Color.WHITE
+                    isLightLike -> Color.parseColor("#C65353")
+                    else -> Color.parseColor("#E57373")
+                }
+            )
 
             itemView.setOnClickListener {
                 onBookmarkClicked(bookmark)

@@ -74,7 +74,6 @@ class QuotesFragment : Fragment() {
         savedInstanceState: Bundle?
     ): View? {
         val view = inflater.inflate(R.layout.fragment_quotes, container, false)
-        GalaxyBgHelper.applyBackground(view)
 
         view.findViewById<ImageButton>(R.id.header_btn_left)?.setOnClickListener {
             (activity as? MainActivity)?.openDrawer()
@@ -85,14 +84,15 @@ class QuotesFragment : Fragment() {
             visibility = View.VISIBLE
             removeAllViews()
             val dp = resources.displayMetrics.density
-            val size = (40 * dp).toInt()
+            val size = (32 * dp).toInt()
+            val pad = (7 * dp).toInt()
             val btnGlobalSearch = ImageButton(requireContext()).apply {
                 layoutParams = LinearLayout.LayoutParams(size, size)
+                setPadding(pad, pad, pad, pad)
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
                 setImageResource(R.drawable.ic_action_search)
                 imageTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#E5C07B"))
-                val outValue = android.util.TypedValue()
-                context.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, outValue, true)
-                setBackgroundResource(outValue.resourceId)
+                setBackgroundResource(R.drawable.bg_glass_circle_action)
                 contentDescription = "Глобальный поиск"
                 setOnClickListener {
                     GlobalSearchBottomSheet.show(childFragmentManager, searchQuery)

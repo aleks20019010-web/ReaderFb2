@@ -261,6 +261,13 @@ object BookDeletionManager {
             }
         }
 
+        // Удаляем книги из настроенных облачных хранилищ (Яндекс Диск / WebDAV), если устройство в сети
+        try {
+            deleteFromConfiguredCloudBackends(appContext, uniqueBooks, db.cloudFileDao())
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed deleting books from cloud backends", e)
+        }
+
         Log.d(
             TAG,
             "Deleted ${uniqueBooks.size} books from library (deleteFromDevice=$deleteFromDevice: deletedFiles=$deletedFiles, missingFiles=$missingFiles, failedFiles=$failedFiles)"
@@ -272,6 +279,92 @@ object BookDeletionManager {
             missingFiles = missingFiles,
             failedFiles = failedFiles
         )
+    }
+
+    private suspend fun deleteFromConfiguredCloudBackends(
+        context: Context,
+        books: List<BookEntity>,
+        cloudFileDao: CloudFileDao
+    ) {
+        val backends = try {
+            SyncBackendFactory.getConfiguredBackends(context)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed retrieving configured backends for cloud deletion", e)
+            emptyList()
+        }
+        if (backends.isEmpty()) return
+
+        for (backend in backends) {
+            if (!backend.hasNetworkConnection(context)) {
+                Log.d(TAG, "Skipping immediate cloud deletion on ${backend.displayName}: no network")
+                continue
+            }
+            try {
+                val syncFolder = runCatching { backend.resolveSyncFolder(context) }.getOrNull()
+                if (syncFolder.isNullOrBlank()) continue
+                val progressFolder = backend.normalizePath("$syncFolder/Progress")
+                val metaFolder = backend.normalizePath("$syncFolder/Meta")
+
+                for (book in books) {
+                    val sha1 = book.sha1
+                    val rawPath = book.filePath
+                    val originalName = rawPath?.let { File(it).name } ?: "${book.title}.fb2"
+                    val syncKey = SyncKeyHelper.getSyncKey(originalName, sha1)
+
+                    val remotePathsToDelete = LinkedHashSet<String>()
+                    // Cached paths for this sha1
+                    try {
+                        val cached = cloudFileDao.getBySha1(sha1)
+                        for (c in cached) {
+                            if (c.path.isNotBlank()) remotePathsToDelete.add(c.path)
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Error looking up cloud cache for $sha1", e)
+                    }
+
+                    // Standard paths in sync folder
+                    remotePathsToDelete.add(backend.normalizePath("$syncFolder/$originalName"))
+                    if (originalName.endsWith(".fb2", ignoreCase = true)) {
+                        remotePathsToDelete.add(backend.normalizePath("$syncFolder/$originalName.zip"))
+                    } else if (originalName.endsWith(".fb2.zip", ignoreCase = true)) {
+                        remotePathsToDelete.add(backend.normalizePath("$syncFolder/${originalName.removeSuffix(".zip")}"))
+                    }
+                    if (book.title.isNotBlank()) {
+                        remotePathsToDelete.add(backend.normalizePath("$syncFolder/${book.title}.fb2"))
+                        remotePathsToDelete.add(backend.normalizePath("$syncFolder/${book.title}.fb2.zip"))
+                        remotePathsToDelete.add(backend.normalizePath("$syncFolder/${book.title}.epub"))
+                    }
+
+                    for (rPath in remotePathsToDelete) {
+                        try {
+                            backend.deleteFile(context, rPath)
+                            cloudFileDao.deleteByPath(rPath)
+                            cloudFileDao.deleteByPath(backend.cachePathKey(rPath))
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Failed deleting $rPath on ${backend.displayName}", e)
+                        }
+                    }
+
+                    // Remote Progress files
+                    if (syncKey.isNotBlank()) {
+                        runCatching { backend.deleteFile(context, backend.normalizePath("$progressFolder/$syncKey.json")) }
+                    }
+                    if (sha1.isNotBlank()) {
+                        runCatching { backend.deleteFile(context, backend.normalizePath("$progressFolder/$sha1.json")) }
+                    }
+
+                    // Remote Meta files (notes / bookmarks)
+                    if (syncKey.isNotBlank()) {
+                        runCatching { backend.deleteFile(context, backend.normalizePath("$metaFolder/$syncKey.json")) }
+                    }
+                    if (sha1.isNotBlank()) {
+                        runCatching { backend.deleteFile(context, backend.normalizePath("$metaFolder/$sha1.json")) }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Error performing cloud deletion on ${backend.displayName}", e)
+            }
+        }
     }
 
     private fun deleteQuietly(file: File) {

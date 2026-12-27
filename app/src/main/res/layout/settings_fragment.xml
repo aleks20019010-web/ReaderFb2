@@ -4,8 +4,6 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent">
 
-    <include layout="@layout/layout_galaxy_bg" />
-
     <LinearLayout
         android:id="@+id/rootSettings"
         android:layout_width="match_parent"
@@ -20,13 +18,16 @@
     <ScrollView
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:clipToPadding="false"
         android:fillViewport="true">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:paddingHorizontal="12dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="28dp">
 
 
 
@@ -412,9 +413,9 @@
                 app:iconGravity="textStart"
                 android:textColor="@color/text_primary"
                 app:backgroundTint="@color/glass_bg_90"
-                app:strokeColor="@color/accent"
+                app:strokeColor="@color/glass_stroke"
                 app:rippleColor="@color/accent_light"
-                app:cornerRadius="12dp"
+                app:cornerRadius="14dp"
                 app:iconTint="@color/text_primary" />
 
             <TextView
@@ -440,9 +441,9 @@
                 app:iconGravity="textStart"
                 android:textColor="@color/text_primary"
                 app:backgroundTint="@color/glass_bg_90"
-                app:strokeColor="@color/accent"
+                app:strokeColor="@color/glass_stroke"
                 app:rippleColor="@color/accent_light"
-                app:cornerRadius="12dp"
+                app:cornerRadius="14dp"
                 app:iconTint="@color/text_primary" />
 
             <TextView
@@ -466,9 +467,9 @@
                 android:textStyle="bold"
                 android:text="@string/settings_delete_duplicates"
                 app:backgroundTint="@color/glass_bg_90"
-                app:strokeColor="@color/accent"
+                app:strokeColor="@color/glass_stroke"
                 app:rippleColor="@color/accent_light"
-                app:cornerRadius="12dp"
+                app:cornerRadius="14dp"
                 app:icon="@android:drawable/ic_menu_search"
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
@@ -506,9 +507,9 @@
                 android:textStyle="bold"
                 android:text="Создать резервную копию (JSON)"
                 app:backgroundTint="@color/glass_bg_90"
-                app:strokeColor="@color/accent"
+                app:strokeColor="@color/glass_stroke"
                 app:rippleColor="@color/accent_light"
-                app:cornerRadius="12dp"
+                app:cornerRadius="14dp"
                 app:icon="@android:drawable/ic_menu_save"
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
@@ -534,9 +535,9 @@
                 android:textStyle="bold"
                 android:text="Восстановить из копии"
                 app:backgroundTint="@color/glass_bg_90"
-                app:strokeColor="@color/accent"
+                app:strokeColor="@color/glass_stroke"
                 app:rippleColor="@color/accent_light"
-                app:cornerRadius="12dp"
+                app:cornerRadius="14dp"
                 app:icon="@android:drawable/ic_menu_upload"
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
@@ -562,9 +563,9 @@
                 android:textStyle="bold"
                 android:text="@string/settings_reset_cache"
                 app:backgroundTint="@color/glass_bg_90"
-                app:strokeColor="@color/accent"
+                app:strokeColor="@color/glass_stroke"
                 app:rippleColor="@color/accent_light"
-                app:cornerRadius="12dp"
+                app:cornerRadius="14dp"
                 app:icon="@android:drawable/stat_notify_sync"
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
@@ -590,9 +591,9 @@
                 android:textStyle="bold"
                 android:text="@string/settings_clear_library"
                 app:backgroundTint="@color/glass_bg_90"
-                app:strokeColor="@color/status_error"
+                app:strokeColor="#99D94A4A"
                 app:rippleColor="@color/accent_light"
-                app:cornerRadius="12dp"
+                app:cornerRadius="14dp"
                 app:icon="@android:drawable/ic_menu_delete"
                 app:iconGravity="textStart"
                 app:iconTint="@color/status_error" />
@@ -618,9 +619,9 @@
                 android:textStyle="bold"
                 android:text="@string/settings_bug_report_btn"
                 app:backgroundTint="@color/glass_bg_90"
-                app:strokeColor="@color/accent"
+                app:strokeColor="@color/glass_stroke"
                 app:rippleColor="@color/accent_light"
-                app:cornerRadius="12dp"
+                app:cornerRadius="14dp"
                 app:icon="@android:drawable/ic_dialog_email"
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />

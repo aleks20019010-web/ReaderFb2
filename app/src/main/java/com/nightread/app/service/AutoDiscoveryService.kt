@@ -104,11 +104,11 @@ class AutoDiscoveryService : Service() {
 
                 val added = scanner.importSingleFile(file)
                 if (added) {
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        try {
-                            android.widget.Toast.makeText(this@AutoDiscoveryService, "Добавлена новая книга: ${file.nameWithoutExtension}", android.widget.Toast.LENGTH_SHORT).show()
-                        } catch (_: Throwable) {}
-                    }
+                    com.nightread.app.ui.CustomToast.show(
+                        this@AutoDiscoveryService,
+                        "Добавлена новая книга: ${file.nameWithoutExtension}",
+                        android.widget.Toast.LENGTH_SHORT
+                    )
                 }
             } catch (e: Throwable) {
                 Log.e("AutoDiscoveryService", "Error scanning new file", e)

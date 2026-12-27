@@ -5,23 +5,16 @@
 
     <include layout="@layout/layout_galaxy_bg" />
 
-    <LinearLayout
+    <FrameLayout
         android:id="@+id/rootAuthorBooks"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:orientation="vertical"
         android:background="@android:color/transparent">
 
-        <include
-            android:id="@+id/glassHeader"
-            layout="@layout/layout_glass_header" />
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvBooks"
+        <androidx.compose.ui.platform.ComposeView
+            android:id="@+id/composeAuthorBooksView"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:padding="8dp"
-            android:clipToPadding="false" />
+            android:layout_height="match_parent" />
 
-    </LinearLayout>
+    </FrameLayout>
 </FrameLayout>

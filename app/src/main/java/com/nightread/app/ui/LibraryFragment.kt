@@ -709,7 +709,7 @@ private enum class BatchShelfTriState {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BatchShelvesGlassDialog(
+internal fun BatchShelvesGlassDialog(
     selectedBooks: List<BookEntity>,
     existingShelves: List<String>,
     onDismiss: () -> Unit,
@@ -889,7 +889,7 @@ private fun BatchShelvesGlassDialog(
 }
 
 @Composable
-private fun BatchReadingStatusGlassDialog(
+internal fun BatchReadingStatusGlassDialog(
     selectedBooks: List<BookEntity>,
     onDismiss: () -> Unit,
     onApplyStatus: (BookReadingStatus.ReadingCategory) -> Unit

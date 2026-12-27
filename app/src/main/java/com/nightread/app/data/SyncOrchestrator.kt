@@ -20,6 +20,13 @@ data class SyncRunStats(
     val downloadedCount: Int = 0
 )
 
+private data class CloudDeletionItem(
+    val path: String,
+    val cacheKey: String,
+    val sha1: String?,
+    val fileName: String
+)
+
 /**
  * Оркестратор двусторонней синхронизации с облачным/удалённым провайдером (Яндекс Диск или KaraDAV).
  * Отвечает за координацию шагов: прогресс чтения, список файлов, сопоставление SHA-1, скачивание и загрузку книг.
@@ -173,6 +180,7 @@ class SyncOrchestrator(
             if (hasManifest && cloudManifest != null) {
                 Log.d(TAG, "[$providerLabel] Fast sync: Loaded cloud sync manifest with ${cloudManifest.items.size} items.")
                 for (cloudProgress in cloudManifest.items) {
+                    if (cloudProgress.sha1 in deletedSha1s) continue
                     val existing = cloudProgressMap[cloudProgress.sha1]
                     if (existing == null || cloudProgress.lastReadTime > existing.lastReadTime) {
                         cloudProgressMap[cloudProgress.sha1] = cloudProgress
@@ -230,8 +238,13 @@ class SyncOrchestrator(
             val manifestCutoff = if (hasManifest && cloudManifest != null) cloudManifest.lastUpdated - 60_000L else 0L
             val itemsToFetch = progressItems.filter { item ->
                 if (!item.name.endsWith(".json", ignoreCase = true)) return@filter false
-                if (!hasManifest) return@filter true
                 val keyFromName = item.name.removeSuffix(".json")
+                val shaFromKey = if (keyFromName.contains("_")) keyFromName.substringAfterLast("_") else keyFromName
+                if (shaFromKey in deletedSha1s || keyFromName in deletedSha1s) {
+                    runCatching { backend.deleteFile(context, item.path) }
+                    return@filter false
+                }
+                if (!hasManifest) return@filter true
                 val modifiedMs = parseTimestamp(item.modified)
                 !cloudProgressMap.containsKey(keyFromName) || modifiedMs == 0L || modifiedMs > manifestCutoff
             }
@@ -317,8 +330,12 @@ class SyncOrchestrator(
                                                     null
                                                 }
                                                 if (cloudProgress != null) {
-                                                    cloudProgressMap.merge(cloudProgress.sha1, cloudProgress) { old, incoming ->
-                                                        if (incoming.lastReadTime >= old.lastReadTime) incoming else old
+                                                    if (cloudProgress.sha1 in deletedSha1s) {
+                                                        runCatching { backend.deleteFile(context, item.path) }
+                                                    } else {
+                                                        cloudProgressMap.merge(cloudProgress.sha1, cloudProgress) { old, incoming ->
+                                                            if (incoming.lastReadTime >= old.lastReadTime) incoming else old
+                                                        }
                                                     }
                                                 }
                                                 break
@@ -720,6 +737,7 @@ class SyncOrchestrator(
                 }
             }
             val toDownloadPaths = mutableListOf<String>()
+            val toDeleteCloudBooks = mutableListOf<CloudDeletionItem>()
             val cloudKeysSet = mutableSetOf<String>()
             val matchedLocalSha1s = mutableSetOf<String>()
             val cloudNamesLower = mutableSetOf<String>()
@@ -791,11 +809,41 @@ class SyncOrchestrator(
                             deletedFileNames.any { isFb2OrFb3ZipCompatible(cloudName, it) }
                         )
                     if (deletedBySha1 || deletedByName) {
-                        Log.d(TAG, "[$providerLabel] Skipping deleted book from cloud download: $cloudName")
+                        Log.d(TAG, "[$providerLabel] Skipping deleted book from cloud download and marking for deletion: $cloudName")
+                        toDeleteCloudBooks.add(
+                            CloudDeletionItem(
+                                path = normalizedPath,
+                                cacheKey = cacheKey,
+                                sha1 = cloudSha1,
+                                fileName = cloudName
+                            )
+                        )
                     } else {
                         toDownloadPaths.add(normalizedPath)
                     }
                 }
+            }
+
+            // Also check if any deletedSha1 has cached paths present in this cloud folder
+            try {
+                val cachedDeleted = cacheManager.getBySha1s(deletedSha1s.toList())
+                for (cached in cachedDeleted) {
+                    val normCached = backend.normalizePath(cached.path)
+                    if (cloudFileByPath.containsKey(normCached) && toDeleteCloudBooks.none { it.path == normCached }) {
+                        val fileItem = cloudFileByPath[normCached]
+                        toDeleteCloudBooks.add(
+                            CloudDeletionItem(
+                                path = normCached,
+                                cacheKey = backend.cachePathKey(normCached),
+                                sha1 = cached.sha1,
+                                fileName = fileItem?.name ?: File(normCached).name
+                            )
+                        )
+                        Log.d(TAG, "[$providerLabel] Matched deleted book by cache: ${cached.path} (${cached.sha1})")
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "[$providerLabel] Error checking cached deleted books", e)
             }
 
             val toUploadBooks = localBooksList.filter { book ->
@@ -822,7 +870,48 @@ class SyncOrchestrator(
                 downloaded = priorDownloaded
             )
 
-            Log.d(TAG, "[$providerLabel] To upload: ${toUploadBooks.size}, To download: ${toDownloadPaths.size}")
+            Log.d(TAG, "[$providerLabel] To upload: ${toUploadBooks.size}, To download: ${toDownloadPaths.size}, To delete from cloud: ${toDeleteCloudBooks.size}")
+
+            // Удаление удалённых книг из облака (Yandex Диск / WebDAV)
+            if (toDeleteCloudBooks.isNotEmpty()) {
+                checkCancellation()
+                progressTracker.startStage("Удаление из облака", toDeleteCloudBooks.size, "Удаление удалённых книг ($providerLabel)...")
+                val deleteSemaphore = Semaphore(4)
+                coroutineScope {
+                    val delJobs = toDeleteCloudBooks.map { item ->
+                        async {
+                            deleteSemaphore.withPermit {
+                                checkCancellation()
+                                try {
+                                    val deleted = backend.deleteFile(context, item.path)
+                                    Log.d(TAG, "[$providerLabel] Deleted remote book ${item.fileName} (success=$deleted)")
+                                    cacheManager.deleteByPath(item.cacheKey)
+                                    cacheManager.deleteByPath(item.path)
+
+                                    val itemSha1 = item.sha1
+                                    val syncKey = if (!itemSha1.isNullOrEmpty()) {
+                                        SyncKeyHelper.getSyncKey(item.fileName, itemSha1)
+                                    } else null
+
+                                    if (!syncKey.isNullOrEmpty()) {
+                                        backend.deleteFile(context, backend.normalizePath("$progressFolder/$syncKey.json"))
+                                        backend.deleteFile(context, backend.normalizePath("$syncFolder/Meta/$syncKey.json"))
+                                    }
+                                    if (!itemSha1.isNullOrEmpty()) {
+                                        backend.deleteFile(context, backend.normalizePath("$progressFolder/$itemSha1.json"))
+                                        backend.deleteFile(context, backend.normalizePath("$syncFolder/Meta/$itemSha1.json"))
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "[$providerLabel] Failed deleting remote book ${item.fileName}", e)
+                                }
+                            }
+                        }
+                    }
+                    delJobs.awaitAll()
+                }
+            }
 
             // Stage 4: Загрузка на сервер/диск (Upload)
             val uploadProcessedCount = java.util.concurrent.atomic.AtomicInteger(0)
@@ -954,14 +1043,21 @@ class SyncOrchestrator(
 
                                         val finalSha1 = parsed.sha1
                                         if (finalSha1 in deletedSha1s) {
-                                            Log.d(TAG, "[$providerLabel] Skipping downloaded book (deleted by user): $originalName ($finalSha1)")
+                                            Log.d(TAG, "[$providerLabel] Deleting downloaded book from cloud (deleted by user): $originalName ($finalSha1)")
                                             parsed.coverPath?.let { cp ->
                                                 runCatching { File(cp).delete() }
                                             }
                                             try {
-                                                val cloudModified = cloudFileByPath[remotePath]?.modified ?: ""
-                                                cacheManager.save(finalSha1, cacheKey, cloudModified, tempFile.length())
-                                            } catch (_: Exception) {
+                                                backend.deleteFile(context, remotePath)
+                                                cacheManager.deleteByPath(cacheKey)
+                                                cacheManager.deleteByPath(remotePath)
+                                                val syncKey = SyncKeyHelper.getSyncKey(originalName, finalSha1)
+                                                backend.deleteFile(context, backend.normalizePath("$progressFolder/$syncKey.json"))
+                                                backend.deleteFile(context, backend.normalizePath("$progressFolder/$finalSha1.json"))
+                                                backend.deleteFile(context, backend.normalizePath("$syncFolder/Meta/$syncKey.json"))
+                                                backend.deleteFile(context, backend.normalizePath("$syncFolder/Meta/$finalSha1.json"))
+                                            } catch (e: Exception) {
+                                                Log.w(TAG, "[$providerLabel] Error deleting remote book for $originalName after parse", e)
                                             }
                                             return@withPermit
                                         }
@@ -1269,6 +1365,7 @@ class SyncOrchestrator(
             // Push manifest sync_index.json
             try {
                 val mergedMap = LinkedHashMap<String, BookProgressPayload>(cloudProgressMap)
+                mergedMap.entries.removeAll { it.value.sha1 in deletedSha1s }
                 val manifestIndex = BookReadingStatus.CloudProgressIndex(mergedMap)
                 for (book in updatedLocalBooks) {
                     checkCancellation()

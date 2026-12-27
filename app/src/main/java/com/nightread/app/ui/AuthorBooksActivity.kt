@@ -2,26 +2,20 @@ package com.nightread.app.ui
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.Toolbar
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.ComposeView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import com.nightread.app.R
 import com.nightread.app.data.AppDatabase
-import com.nightread.app.data.BookEntity
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.nightread.app.data.BookPreloader
 
 class AuthorBooksActivity : BaseActivity() {
-
-    private lateinit var rvBooks: RecyclerView
-    private lateinit var adapter: BookAdapter
-    private lateinit var selectionHelper: BookSelectionHelper
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,60 +23,44 @@ class AuthorBooksActivity : BaseActivity() {
 
         findViewById<StarryNightView>(R.id.starryOverlay)?.transparentBackground = true
 
-        // Support Edge-to-Edge immersion and safe areas (Status Bar + Notch + 12dp spacing)
         val rootLayout = findViewById<android.view.View>(R.id.rootAuthorBooks)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { view, windowInsets ->
             val insets = windowInsets.getInsets(
                 WindowInsetsCompat.Type.statusBars() or
-                WindowInsetsCompat.Type.displayCutout()
+                    WindowInsetsCompat.Type.displayCutout()
             )
-            val topPadding = insets.top + (12 * resources.displayMetrics.density).toInt()
             val bottomPadding = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-            view.setPadding(0, topPadding, 0, bottomPadding)
+            view.setPadding(0, insets.top, 0, bottomPadding)
             windowInsets
         }
 
         val authorName = intent.getStringExtra("AUTHOR_NAME") ?: "Неизвестен"
 
-        val glassHeader = findViewById<android.view.View>(R.id.glassHeader)
-        rvBooks = findViewById(R.id.rvBooks)
-        rvBooks.layoutManager = androidx.recyclerview.widget.GridLayoutManager(this, 3)
+        val composeView = findViewById<ComposeView>(R.id.composeAuthorBooksView)
+        composeView?.setContent {
+            com.nightread.app.ui.theme.MyApplicationTheme {
+                val booksFlow = remember(authorName) {
+                    AppDatabase.getDatabase(applicationContext).bookDao().getBooksByAuthor(authorName)
+                }
+                val books by booksFlow.collectAsState(initial = emptyList())
 
-        adapter = BookAdapter(emptyList(), { book, coverView ->
-            val intent = Intent(this, BookDetailActivity::class.java).apply {
-                putExtra("BOOK_SHA1", book.sha1)
-            }
-            val options = androidx.core.app.ActivityOptionsCompat.makeSceneTransitionAnimation(
-                this,
-                coverView,
-                "cover_${book.sha1}"
-            )
-            startActivity(intent, options.toBundle())
-        })
-        rvBooks.adapter = adapter
-
-        selectionHelper = BookSelectionHelper(
-            context = this,
-            activity = this,
-            glassHeader = glassHeader,
-            adapter = adapter,
-            lifecycleOwner = this,
-            backPressedDispatcher = onBackPressedDispatcher,
-            normalTitle = authorName,
-            normalLeftIconRes = R.drawable.ic_arrow_back,
-            onNormalLeftClick = { onBackPressedDispatcher.onBackPressed() }
-        )
-
-        loadBooks(authorName)
-    }
-
-    private fun loadBooks(author: String) {
-        lifecycleScope.launch {
-            val db = AppDatabase.getDatabase(this@AuthorBooksActivity)
-            db.bookDao().getBooksByAuthor(author).collect { books ->
-                adapter.updateData(books)
-                selectionHelper.refreshHeaderUi()
+                BookShelfComposeScreen(
+                    title = authorName,
+                    books = books,
+                    isBackArrow = true,
+                    emptyTitle = "У этого автора нет книг",
+                    emptyIcon = Icons.Default.Person,
+                    onLeftActionClicked = { onBackPressedDispatcher.onBackPressed() },
+                    onBookClicked = { book ->
+                        BookPreloader.preload(this@AuthorBooksActivity, book.sha1, book.filePath)
+                        startActivity(
+                            Intent(this@AuthorBooksActivity, BookDetailActivity::class.java).apply {
+                                putExtra("BOOK_SHA1", book.sha1)
+                            }
+                        )
+                    }
+                )
             }
         }
     }

@@ -5,8 +5,6 @@
     android:layout_height="match_parent"
     android:background="@android:color/transparent">
 
-    <include layout="@layout/layout_galaxy_bg" />
-
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -19,13 +17,16 @@
         <ScrollView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:clipToPadding="false"
             android:fillViewport="true">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:paddingHorizontal="12dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="28dp">
 
                 <!-- Overall Library Progress Card -->
                 <LinearLayout
@@ -157,7 +158,7 @@
                         android:max="100"
                         android:progress="0"
                         android:progressTint="#E5C07B"
-                        android:progressBackgroundTint="#33FFFFFF" />
+                        android:progressBackgroundTint="#33B0BEC5" />
 
                     <TextView
                         android:id="@+id/tvStatNotesCount"
@@ -223,7 +224,7 @@
                         android:max="100"
                         android:progress="0"
                         android:progressTint="#81C784"
-                        android:progressBackgroundTint="#33FFFFFF" />
+                        android:progressBackgroundTint="#33B0BEC5" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -361,7 +362,7 @@
                         android:max="100"
                         android:progress="0"
                         android:progressTint="#E5C07B"
-                        android:progressBackgroundTint="#33FFFFFF" />
+                        android:progressBackgroundTint="#33B0BEC5" />
 
                     <TextView
                         android:id="@+id/tvStatYearlyGoalSub"

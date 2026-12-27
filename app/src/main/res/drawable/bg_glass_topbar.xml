@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Horizontal frosted glass gradient matching LibraryComposeUI GlassmorphicTopBar -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="0"
+                android:startColor="#CC222B40"
+                android:centerColor="#B31A2234"
+                android:endColor="#CC25304A" />
+            <corners android:radius="20dp" />
+        </shape>
+    </item>
+    <!-- Subtle silver glass border -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@android:color/transparent" />
+            <stroke
+                android:width="1dp"
+                android:color="#80B0BEC5" />
+            <corners android:radius="20dp" />
+        </shape>
+    </item>
+</layer-list>

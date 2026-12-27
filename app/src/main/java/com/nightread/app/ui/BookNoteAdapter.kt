@@ -146,14 +146,42 @@ class BookNoteAdapter(
             }
 
             val isContrast = themeKey == "contrast"
+            val isLightLike = themeKey == "light" || themeKey == "beige" || themeKey == "sepia" || themeKey == "sepia_contrast"
+            if (isLightLike) {
+                val lightBtnBg = {
+                    GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(Color.parseColor("#14000000"))
+                    }
+                }
+                btnShareNote.background = lightBtnBg()
+                btnEditNote.background = lightBtnBg()
+                btnDeleteNote.background = lightBtnBg()
+            } else {
+                btnShareNote.setBackgroundResource(R.drawable.bg_glass_circle_action)
+                btnEditNote.setBackgroundResource(R.drawable.bg_glass_circle_action)
+                btnDeleteNote.setBackgroundResource(R.drawable.bg_glass_circle_action)
+            }
             btnShareNote.imageTintList = ColorStateList.valueOf(
-                if (isContrast) Color.WHITE else Color.parseColor("#3498DB")
+                when {
+                    isContrast -> Color.WHITE
+                    isLightLike -> textSecondaryColor
+                    else -> Color.parseColor("#E2E8F0")
+                }
             )
             btnEditNote.imageTintList = ColorStateList.valueOf(
-                if (isContrast) Color.WHITE else Color.parseColor("#E5C07B")
+                when {
+                    isContrast -> Color.WHITE
+                    isLightLike -> Color.parseColor("#B5893D")
+                    else -> Color.parseColor("#E5C07B")
+                }
             )
             btnDeleteNote.imageTintList = ColorStateList.valueOf(
-                if (isContrast) Color.WHITE else Color.parseColor("#E74C3C")
+                when {
+                    isContrast -> Color.WHITE
+                    isLightLike -> Color.parseColor("#C65353")
+                    else -> Color.parseColor("#E57373")
+                }
             )
 
             itemView.setOnClickListener { onNoteClicked(note) }

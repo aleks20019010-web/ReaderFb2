@@ -182,7 +182,7 @@ private fun RecommendedBooksScreen(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -206,7 +206,7 @@ private fun RecommendedBooksScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
 
                     Column {
                         Text(
@@ -232,7 +232,7 @@ private fun RecommendedBooksScreen(
                 if (books.isNotEmpty()) {
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(32.dp)
                             .clip(CircleShape)
                             .background(Color(0xFF222C44).copy(alpha = 0.5f))
                             .clickable(onClick = onToggleViewMode),

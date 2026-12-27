@@ -824,7 +824,7 @@ class BookReaderActivity : FragmentActivity() {
                 if (!suppressLastBookRecord) {
                     com.nightread.app.data.SyncSettingsManager.recordLastReadBook(this, openedBookSha1)
                     SettingsManager.setLastReadBookSha1(this, openedBookSha1)
-                    com.nightread.app.data.SafeProgressManager.getInstance(this).saveLastOpenedBookIdSync(openedBookSha1)
+                    com.nightread.app.data.SafeProgressManager.getInstance(this).saveLastOpenedBookId(openedBookSha1)
                     com.nightread.app.util.LauncherShortcutHelper.refresh(applicationContext)
                 }
                 com.nightread.app.service.ProgressSyncWorker.scheduleProgressSync(

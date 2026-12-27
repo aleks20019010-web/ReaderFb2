@@ -543,12 +543,20 @@ private fun OpdsCatalogScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         item {
-                            Text(
-                                text = stringResource(R.string.opds_catalogs_subtitle),
-                                color = Color.White.copy(alpha = 0.72f),
-                                fontSize = 12.5.sp,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF0F1523).copy(alpha = 0.42f))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.opds_catalogs_subtitle),
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 17.sp
+                                )
+                            }
                         }
 
                         items(catalogs, key = { it.id }) { catalog ->
@@ -635,9 +643,9 @@ private fun OpdsCatalogScreen(
                         item {
                             Spacer(modifier = Modifier.height(4.dp))
                             Surface(
-                                color = Color.White.copy(alpha = 0.06f),
+                                color = glassSurface,
                                 shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, goldAccent.copy(alpha = 0.35f)),
+                                border = BorderStroke(1.dp, goldAccent.copy(alpha = 0.48f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))

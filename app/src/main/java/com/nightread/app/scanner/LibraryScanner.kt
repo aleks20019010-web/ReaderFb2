@@ -216,11 +216,11 @@ class LibraryScanner(
                 if (!silent) {
                     try {
                         withContext(Dispatchers.Main) {
-                            android.widget.Toast.makeText(
+                            com.nightread.app.ui.CustomToast.show(
                                 context,
                                 "Недостаточно памяти для сканирования",
                                 android.widget.Toast.LENGTH_LONG
-                            ).show()
+                            )
                         }
                     } catch (toastError: Exception) {
                         Log.e(TAG, "Cannot show toast", toastError)
@@ -238,11 +238,11 @@ class LibraryScanner(
                 if (!silent) {
                     try {
                         withContext(Dispatchers.Main) {
-                            android.widget.Toast.makeText(
+                            com.nightread.app.ui.CustomToast.show(
                                 context,
                                 "Ошибка сканирования: ${e.message}",
                                 android.widget.Toast.LENGTH_LONG
-                            ).show()
+                            )
                         }
                     } catch (toastError: Exception) {
                         Log.e(TAG, "Cannot show toast", toastError)

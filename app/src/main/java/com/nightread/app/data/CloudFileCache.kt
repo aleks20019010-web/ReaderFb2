@@ -28,6 +28,12 @@ interface CloudFileDao {
     @Query("SELECT * FROM cloud_file_cache WHERE path = :path LIMIT 1")
     suspend fun getByPath(path: String): CloudFileEntity?
 
+    @Query("SELECT * FROM cloud_file_cache WHERE sha1 = :sha1")
+    suspend fun getBySha1(sha1: String): List<CloudFileEntity>
+
+    @Query("SELECT * FROM cloud_file_cache WHERE sha1 IN (:sha1s)")
+    suspend fun getBySha1s(sha1s: List<String>): List<CloudFileEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: CloudFileEntity)
 
@@ -70,6 +76,15 @@ class CloudFileCache(private val dao: CloudFileDao) {
 
     suspend fun getByPath(path: String): CloudFileEntity? {
         return dao.getByPath(path)
+    }
+
+    suspend fun getBySha1(sha1: String): List<CloudFileEntity> {
+        return dao.getBySha1(sha1)
+    }
+
+    suspend fun getBySha1s(sha1s: List<String>): List<CloudFileEntity> {
+        if (sha1s.isEmpty()) return emptyList()
+        return dao.getBySha1s(sha1s)
     }
 
     suspend fun deleteByPath(path: String) {

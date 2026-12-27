@@ -68,7 +68,6 @@ class ReadingStatsFragment : Fragment() {
         savedInstanceState: Bundle?
     ): View? {
         val view = inflater.inflate(R.layout.fragment_stats, container, false)
-        GalaxyBgHelper.applyBackground(view)
 
         view.findViewById<ImageButton>(R.id.header_btn_left)?.setOnClickListener {
             (activity as? MainActivity)?.openDrawer()

@@ -61,29 +61,37 @@
 
             <ImageButton
                 android:id="@+id/btnShareNote"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@android:drawable/ic_menu_share"
-                app:tint="@color/color_bookmark_blue"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_glass_circle_action"
+                android:padding="7dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_action_share"
+                app:tint="@color/icon_tint"
                 android:contentDescription="Поделиться заметкой" />
 
             <ImageButton
                 android:id="@+id/btnEditNote"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@android:drawable/ic_menu_edit"
-                app:tint="@color/color_bookmark_yellow"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_glass_circle_action"
+                android:padding="7dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_action_edit"
+                app:tint="#E5C07B"
                 android:contentDescription="Редактировать заметку" />
 
             <ImageButton
                 android:id="@+id/btnDeleteNote"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@android:drawable/ic_menu_delete"
-                app:tint="@color/color_bookmark_red"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_glass_circle_action"
+                android:padding="7dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_action_delete"
+                app:tint="#E57373"
                 android:contentDescription="Удалить заметку" />
         </LinearLayout>
     </RelativeLayout>

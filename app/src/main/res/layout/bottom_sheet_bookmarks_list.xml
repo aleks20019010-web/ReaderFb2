@@ -23,7 +23,7 @@
             android:layout_height="4dp"
             android:layout_gravity="center_horizontal"
             android:layout_marginBottom="12dp"
-            android:background="@color/glass_stroke" />
+            android:background="@drawable/bg_sheet_handle" />
 
         <!-- Header Row -->
         <RelativeLayout
@@ -44,13 +44,15 @@
 
             <ImageButton
                 android:id="@+id/btnClose"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
                 android:layout_alignParentEnd="true"
                 android:layout_centerVertical="true"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:background="@drawable/bg_glass_circle_action"
                 android:contentDescription="Закрыть"
-                android:src="@android:drawable/ic_menu_close_clear_cancel"
+                android:padding="7dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_action_close"
                 app:tint="@color/icon_tint" />
         </RelativeLayout>
 

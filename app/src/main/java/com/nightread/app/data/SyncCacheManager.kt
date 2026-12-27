@@ -20,6 +20,15 @@ class SyncCacheManager(private val dao: CloudFileDao) {
         return dao.getByPath(path)
     }
 
+    suspend fun getBySha1(sha1: String): List<CloudFileEntity> {
+        return dao.getBySha1(sha1)
+    }
+
+    suspend fun getBySha1s(sha1s: List<String>): List<CloudFileEntity> {
+        if (sha1s.isEmpty()) return emptyList()
+        return dao.getBySha1s(sha1s)
+    }
+
     suspend fun deleteByPath(path: String) {
         dao.deleteByPath(path)
     }

@@ -5,22 +5,24 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageButton
-import android.widget.TextView
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.ComposeView
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import com.nightread.app.MainActivity
 import com.nightread.app.R
 import com.nightread.app.data.AppDatabase
+import com.nightread.app.data.BookEntity
+import com.nightread.app.data.BookPreloader
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class NewBooksFragment : Fragment() {
 
-    private lateinit var rvNewBooks: RecyclerView
-    private lateinit var adapter: BookAdapter
-    private lateinit var selectionHelper: BookSelectionHelper
+    private val booksState = mutableStateOf<List<BookEntity>>(emptyList())
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -33,40 +35,30 @@ class NewBooksFragment : Fragment() {
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
-        GalaxyBgHelper.applyBackground(view)
-
-        val glassHeader = view.findViewById<View>(R.id.glassHeader)
-        rvNewBooks = view.findViewById(R.id.rvNewBooks)
-        rvNewBooks.layoutManager = GridLayoutManager(requireContext(), 3)
-
-        adapter = BookAdapter(
-            books = emptyList(),
-            onOpenBook = { book, coverView ->
-                val intent = Intent(requireContext(), BookDetailActivity::class.java).apply {
-                    putExtra("BOOK_SHA1", book.sha1)
-                }
-                val options = androidx.core.app.ActivityOptionsCompat.makeSceneTransitionAnimation(
-                    requireActivity(),
-                    coverView,
-                    "cover_${book.sha1}"
+        val composeView = view.findViewById<ComposeView>(R.id.composeNewBooksView)
+        composeView?.setContent {
+            com.nightread.app.ui.theme.MyApplicationTheme {
+                BookShelfComposeScreen(
+                    title = getString(R.string.title_new_books),
+                    books = booksState.value,
+                    isBackArrow = false,
+                    emptyTitle = "Новых книг пока нет",
+                    emptySubtitle = "Недавно добавленные книги появятся здесь автоматически.",
+                    emptyIcon = Icons.Default.NewReleases,
+                    onLeftActionClicked = { (activity as? MainActivity)?.openDrawer() },
+                    onBookClicked = { book ->
+                        val ctx = context ?: return@BookShelfComposeScreen
+                        BookPreloader.preload(ctx, book.sha1, book.filePath)
+                        startActivity(
+                            Intent(ctx, BookDetailActivity::class.java).apply {
+                                putExtra("BOOK_SHA1", book.sha1)
+                            }
+                        )
+                    },
+                    onBooksDeleted = { loadNewBooks() }
                 )
-                startActivity(intent, options.toBundle())
             }
-        )
-        rvNewBooks.adapter = adapter
-
-        selectionHelper = BookSelectionHelper(
-            context = requireContext(),
-            activity = activity,
-            glassHeader = glassHeader,
-            adapter = adapter,
-            lifecycleOwner = viewLifecycleOwner,
-            backPressedDispatcher = requireActivity().onBackPressedDispatcher,
-            normalTitle = getString(R.string.title_new_books),
-            normalLeftIconRes = R.drawable.ic_action_menu,
-            onNormalLeftClick = { (activity as? MainActivity)?.openDrawer() },
-            onBooksDeleted = { loadNewBooks() }
-        )
+        }
 
         loadNewBooks()
     }
@@ -77,13 +69,12 @@ class NewBooksFragment : Fragment() {
     }
 
     private fun loadNewBooks() {
+        val ctx = context?.applicationContext ?: return
         viewLifecycleOwner.lifecycleScope.launch {
-            val db = AppDatabase.getDatabase(requireContext())
-            val newBooks = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                db.bookDao().getRecentlyAddedBooks()
+            val newBooks = withContext(Dispatchers.IO) {
+                AppDatabase.getDatabase(ctx).bookDao().getRecentlyAddedBooks()
             }
-            adapter.updateData(newBooks)
-            selectionHelper.refreshHeaderUi()
+            booksState.value = newBooks
         }
     }
 }

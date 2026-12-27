@@ -6,8 +6,6 @@
     android:layout_height="match_parent"
     android:background="@android:color/transparent">
 
-    <include layout="@layout/layout_galaxy_bg" />
-
     <com.nightread.app.ui.TextureBackgroundView
         android:id="@+id/syncTextureBackground"
         android:layout_width="match_parent"
@@ -26,29 +24,32 @@
         <ScrollView
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:clipToPadding="false"
             android:fillViewport="true">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:paddingHorizontal="12dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="28dp">
 
                 <!-- Provider Switcher Card -->
                 <com.google.android.material.card.MaterialCardView
                     android:id="@+id/cardProviderSelector"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="16dp"
-                    app:cardBackgroundColor="@color/glass_bg_90"
+                    android:layout_marginBottom="14dp"
+                    app:cardBackgroundColor="@android:color/transparent"
                     app:cardCornerRadius="16dp"
-                    app:cardElevation="2dp"
-                    app:strokeColor="@color/glass_stroke"
-                    app:strokeWidth="1dp">
+                    app:cardElevation="0dp"
+                    app:strokeWidth="0dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:background="@drawable/bg_glass_panel_90"
                         android:orientation="vertical"
                         android:padding="6dp">
 
@@ -89,16 +90,16 @@
                     android:id="@+id/cardConnection"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="16dp"
-                    app:cardBackgroundColor="@color/glass_bg_90"
+                    android:layout_marginBottom="14dp"
+                    app:cardBackgroundColor="@android:color/transparent"
                     app:cardCornerRadius="16dp"
-                    app:cardElevation="2dp"
-                    app:strokeColor="@color/glass_stroke"
-                    app:strokeWidth="1dp">
+                    app:cardElevation="0dp"
+                    app:strokeWidth="0dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:background="@drawable/bg_glass_panel_90"
                         android:orientation="vertical"
                         android:padding="16dp">
 
@@ -106,8 +107,8 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="@string/sync_yandex_disk"
-                            android:textColor="@color/accent"
-                            android:textSize="18sp"
+                            android:textColor="@color/text_primary"
+                            android:textSize="16sp"
                             android:textStyle="bold"
                             android:layout_marginBottom="12dp" />
 
@@ -203,17 +204,17 @@
                     android:id="@+id/cardKaraDavConnection"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="16dp"
+                    android:layout_marginBottom="14dp"
                     android:visibility="gone"
-                    app:cardBackgroundColor="@color/glass_bg_90"
+                    app:cardBackgroundColor="@android:color/transparent"
                     app:cardCornerRadius="16dp"
-                    app:cardElevation="2dp"
-                    app:strokeColor="@color/glass_stroke"
-                    app:strokeWidth="1dp">
+                    app:cardElevation="0dp"
+                    app:strokeWidth="0dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:background="@drawable/bg_glass_panel_90"
                         android:orientation="vertical"
                         android:padding="16dp">
 
@@ -221,8 +222,8 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="@string/sync_karadav_title"
-                            android:textColor="@color/accent"
-                            android:textSize="18sp"
+                            android:textColor="@color/text_primary"
+                            android:textSize="16sp"
                             android:textStyle="bold"
                             android:layout_marginBottom="12dp" />
 
@@ -317,17 +318,17 @@
                     android:id="@+id/cardSync"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="16dp"
+                    android:layout_marginBottom="14dp"
                     android:visibility="gone"
-                    app:cardBackgroundColor="@color/glass_bg_90"
+                    app:cardBackgroundColor="@android:color/transparent"
                     app:cardCornerRadius="16dp"
-                    app:cardElevation="2dp"
-                    app:strokeColor="@color/glass_stroke"
-                    app:strokeWidth="1dp">
+                    app:cardElevation="0dp"
+                    app:strokeWidth="0dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:background="@drawable/bg_glass_panel_90"
                         android:orientation="vertical"
                         android:padding="16dp">
 
@@ -335,8 +336,8 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="@string/sync_params_title"
-                            android:textColor="@color/accent"
-                            android:textSize="18sp"
+                            android:textColor="@color/text_primary"
+                            android:textSize="16sp"
                             android:textStyle="bold"
                             android:layout_marginBottom="12dp" />
 
@@ -757,7 +758,7 @@
                                 android:backgroundTint="@color/status_error"
                                 android:textColor="@color/btn_text"
                                 android:layout_marginTop="8dp"
-                                app:cornerRadius="8dp" />
+                                app:cornerRadius="12dp" />
                         </LinearLayout>
 
                         <TextView

@@ -77,31 +77,39 @@
             <!-- Share Button -->
             <ImageButton
                 android:id="@+id/btnShare"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@android:drawable/ic_menu_share"
-                app:tint="@color/color_bookmark_blue"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="@drawable/bg_glass_circle_action"
+                android:padding="7dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_action_share"
+                app:tint="@color/icon_tint"
                 android:contentDescription="Поделиться" />
 
             <!-- Edit Button -->
             <ImageButton
                 android:id="@+id/btnEdit"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@android:drawable/ic_menu_edit"
-                app:tint="@color/color_bookmark_yellow"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_glass_circle_action"
+                android:padding="7dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_action_edit"
+                app:tint="#E5C07B"
                 android:contentDescription="Редактировать" />
 
             <!-- Delete Button -->
             <ImageButton
                 android:id="@+id/btnDelete"
-                android:layout_width="36dp"
-                android:layout_height="36dp"
-                android:background="?android:attr/selectableItemBackgroundBorderless"
-                android:src="@android:drawable/ic_menu_delete"
-                app:tint="@color/color_bookmark_red"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_glass_circle_action"
+                android:padding="7dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_action_delete"
+                app:tint="#E57373"
                 android:contentDescription="Удалить" />
         </LinearLayout>
     </RelativeLayout>

@@ -76,8 +76,8 @@ class SettingsFragment : Fragment() {
                 withContext(Dispatchers.Main) {
                     if (success) {
                         CustomToast.show(ctx, getString(R.string.settings_toast_background_updated))
-                        view?.findViewById<View>(R.id.rootSettings)?.let { root ->
-                            GalaxyBgHelper.applyBackground(root)
+                        activity?.findViewById<View>(R.id.starry_bg)?.let { bg ->
+                            GalaxyBgHelper.applyBackground(bg)
                         }
                     } else {
                         CustomToast.show(ctx, getString(R.string.settings_toast_background_error))
@@ -99,7 +99,6 @@ class SettingsFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
 
         val ctx = requireContext()
-        view.findViewById<StarryNightView>(R.id.starryOverlay)?.transparentBackground = true
 
         // Glass Header
         val glassHeader = view.findViewById<View>(R.id.glassHeader)

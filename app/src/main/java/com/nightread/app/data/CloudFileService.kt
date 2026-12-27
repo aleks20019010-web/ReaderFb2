@@ -148,7 +148,10 @@ class CloudFileService(private val context: Context) {
             currentCoroutineContext().ensureActive()
             if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
             val response = api.deleteResource(authHeader, cleanPath)
-            if (!response.isSuccessful) {
+            if (response.code() == 404) {
+                Log.d(TAG, "Delete resource $cleanPath: already removed (HTTP 404)")
+                true
+            } else if (!response.isSuccessful) {
                 if (response.code() == 401) {
                     YandexDiskManager.clearToken(context)
                 }
@@ -160,6 +163,10 @@ class CloudFileService(private val context: Context) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: HttpException) {
+            if (e.code() == 404) {
+                Log.d(TAG, "Delete resource $cleanPath: already removed (HTTP 404)")
+                return true
+            }
             if (e.code() == 401) {
                 YandexDiskManager.clearToken(context)
             }
