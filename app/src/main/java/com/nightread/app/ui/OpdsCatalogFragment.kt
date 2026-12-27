@@ -12,6 +12,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -28,18 +32,26 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
@@ -47,6 +59,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,6 +69,7 @@ import coil.request.ImageRequest
 import com.nightread.app.MainActivity
 import com.nightread.app.R
 import com.nightread.app.data.BookEntity
+import com.nightread.app.data.SettingsManager
 import com.nightread.app.data.opds.OpdsAcquisition
 import com.nightread.app.data.opds.OpdsCatalog
 import com.nightread.app.data.opds.OpdsCatalogStore
@@ -63,6 +77,7 @@ import com.nightread.app.data.opds.OpdsEntry
 import com.nightread.app.data.opds.OpdsFeed
 import com.nightread.app.data.opds.OpdsRepository
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 class OpdsCatalogFragment : Fragment() {
 
@@ -108,6 +123,7 @@ private fun OpdsCatalogScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val colorScheme = MaterialTheme.colorScheme
 
     val goldAccent = Color(0xFFE5C07B)
     val glassSurface = Color(0xFF141B2D).copy(alpha = 0.72f)
@@ -120,6 +136,7 @@ private fun OpdsCatalogScreen(
     var isLoadingMore by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    var isGridView by remember { mutableStateOf(SettingsManager.isLibraryGridView(context)) }
     var isSearchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -182,43 +199,60 @@ private fun OpdsCatalogScreen(
         navigateUp()
     }
 
+    // MainActivity уже применяет insets.top / insets.bottom на fragment_container
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .navigationBarsPadding()
+        modifier = Modifier.fillMaxSize()
     ) {
-        // Glassmorphic Header
+        // Glassmorphic Header (в стиле LibraryComposeUI)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(18.dp))
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+                .height(64.dp)
+                .shadow(16.dp, RoundedCornerShape(20.dp), spotColor = colorScheme.outlineVariant)
+                .clip(RoundedCornerShape(20.dp))
                 .background(
-                    Brush.verticalGradient(
+                    brush = Brush.horizontalGradient(
                         colors = listOf(
-                            Color(0xFF1F2A44).copy(alpha = 0.80f),
-                            Color(0xFF121828).copy(alpha = 0.74f)
+                            Color(0xFF222B40).copy(alpha = 0.8f),
+                            Color(0xFF1A2234).copy(alpha = 0.7f),
+                            Color(0xFF25304A).copy(alpha = 0.8f)
                         )
                     )
                 )
-                .border(1.dp, glassBorder, RoundedCornerShape(18.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .drawBehind {
+                    drawRoundRect(
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                colorScheme.tertiary.copy(alpha = 0.7f),
+                                colorScheme.outline.copy(alpha = 0.2f),
+                                colorScheme.tertiary.copy(alpha = 0.5f)
+                            )
+                        ),
+                        cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
+                        size = Size(size.width - 2f, size.height - 2f),
+                        topLeft = Offset(1f, 1f),
+                        style = Stroke(width = 1.5f)
+                    )
+                }
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = {
-                        if (!navigateUp()) {
-                            onMenuClicked()
-                        }
-                    },
+                Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
+                        .background(Color(0xFF2A3754).copy(alpha = 0.6f))
+                        .clickable {
+                            if (!navigateUp()) {
+                                onMenuClicked()
+                            }
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (activeCatalog != null) {
@@ -227,8 +261,8 @@ private fun OpdsCatalogScreen(
                             Icons.Default.Menu
                         },
                         contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        tint = colorScheme.tertiary,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
@@ -239,8 +273,8 @@ private fun OpdsCatalogScreen(
                         text = currentCrumb?.title
                             ?: activeCatalog?.name
                             ?: stringResource(R.string.opds_title),
-                        color = Color.White,
-                        fontSize = 17.sp,
+                        color = colorScheme.onSurface,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -257,16 +291,17 @@ private fun OpdsCatalogScreen(
                 }
 
                 if (activeCatalog == null) {
-                    IconButton(
-                        onClick = {
-                            editingCatalog = null
-                            showEditCatalogDialog = true
-                        },
+                    Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(34.dp)
                             .clip(CircleShape)
                             .background(goldAccent.copy(alpha = 0.18f))
                             .border(1.dp, goldAccent.copy(alpha = 0.45f), CircleShape)
+                            .clickable {
+                                editingCatalog = null
+                                showEditCatalogDialog = true
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
@@ -276,43 +311,68 @@ private fun OpdsCatalogScreen(
                         )
                     }
                 } else {
-                    if (currentFeed?.searchTemplateUrl != null) {
-                        IconButton(
-                            onClick = { isSearchOpen = !isSearchOpen },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (isSearchOpen) goldAccent.copy(alpha = 0.22f)
-                                    else Color.White.copy(alpha = 0.08f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (currentFeed?.searchTemplateUrl != null) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSearchOpen) goldAccent.copy(alpha = 0.22f)
+                                        else Color(0xFF222C44).copy(alpha = 0.5f)
+                                    )
+                                    .clickable { isSearchOpen = !isSearchOpen },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isSearchOpen) Icons.Default.Close else Icons.Default.Search,
+                                    contentDescription = stringResource(R.string.opds_search_hint),
+                                    tint = if (isSearchOpen) goldAccent else colorScheme.tertiary.copy(alpha = 0.9f),
+                                    modifier = Modifier.size(17.dp)
                                 )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF222C44).copy(alpha = 0.5f))
+                                .clickable {
+                                    isGridView = !isGridView
+                                    SettingsManager.setLibraryGridView(context, isGridView)
+                                    CustomToast.show(context, if (isGridView) "Вид: Сетка" else "Вид: Список")
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = if (isSearchOpen) Icons.Default.Close else Icons.Default.Search,
-                                contentDescription = stringResource(R.string.opds_search_hint),
-                                tint = if (isSearchOpen) goldAccent else Color.White,
-                                modifier = Modifier.size(18.dp)
+                                imageVector = if (isGridView) Icons.Default.ViewAgenda else Icons.Default.GridView,
+                                contentDescription = "Смена вида",
+                                tint = colorScheme.tertiary.copy(alpha = 0.9f),
+                                modifier = Modifier.size(17.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                    }
-                    IconButton(
-                        onClick = {
-                            val cat = activeCatalog ?: return@IconButton
-                            val url = currentFeed?.feedUrl ?: cat.url
-                            loadCatalogUrl(cat, url, pushCrumbTitle = currentCrumb?.title, replaceTop = true)
-                        },
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF222C44).copy(alpha = 0.5f))
+                                .clickable {
+                                    val cat = activeCatalog ?: return@clickable
+                                    val url = currentFeed?.feedUrl ?: cat.url
+                                    loadCatalogUrl(cat, url, pushCrumbTitle = currentCrumb?.title, replaceTop = true)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = null,
+                                tint = colorScheme.tertiary.copy(alpha = 0.9f),
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -410,9 +470,7 @@ private fun OpdsCatalogScreen(
 
         // Content Body
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp)
+            modifier = Modifier.fillMaxSize()
         ) {
             when {
                 isLoading -> {
@@ -478,6 +536,9 @@ private fun OpdsCatalogScreen(
 
                 activeCatalog == null -> {
                     LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
                         contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -620,92 +681,139 @@ private fun OpdsCatalogScreen(
                         )
                     } else {
                         val cat = activeCatalog!!
-                        LazyColumn(
-                            contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(entries, key = { it.id }) { entry ->
-                                if (entry.isBookEntry) {
-                                    OpdsBookEntryCard(
-                                        entry = entry,
-                                        glassSurface = glassSurface,
-                                        glassBorder = glassBorder,
-                                        goldAccent = goldAccent,
-                                        onClick = {
-                                            selectedEntry = entry
-                                            downloadedBook = null
-                                            downloadStatusMessage = null
-                                            downloadProgress = 0
-                                            isDownloading = false
-                                        }
-                                    )
-                                } else {
-                                    OpdsNavigationEntryCard(
-                                        entry = entry,
-                                        glassSurface = glassSurface,
-                                        glassBorder = glassBorder,
-                                        goldAccent = goldAccent,
-                                        onClick = {
-                                            val href = entry.navigationHref
-                                            if (!href.isNullOrBlank()) {
-                                                loadCatalogUrl(cat, href, pushCrumbTitle = entry.title)
-                                            }
-                                        }
-                                    )
+                        val nextPageUrl = currentFeed.nextPageUrl
+                        val loadMoreAction: () -> Unit = {
+                            if (!nextPageUrl.isNullOrBlank()) {
+                                scope.launch {
+                                    isLoadingMore = true
+                                    try {
+                                        val nextFeed = OpdsRepository.fetchFeed(cat, nextPageUrl)
+                                        val merged = currentFeed.copy(
+                                            nextPageUrl = nextFeed.nextPageUrl,
+                                            entries = (currentFeed.entries + nextFeed.entries)
+                                                .distinctBy { it.id }
+                                        )
+                                        feedStack = feedStack.dropLast(1) + OpdsFeedCrumb(
+                                            title = currentCrumb?.title.orEmpty(),
+                                            feed = merged
+                                        )
+                                    } catch (t: Throwable) {
+                                        CustomToast.show(
+                                            context,
+                                            t.localizedMessage ?: context.getString(R.string.opds_load_error)
+                                        )
+                                    } finally {
+                                        isLoadingMore = false
+                                    }
                                 }
                             }
+                        }
 
-                            val nextPageUrl = currentFeed.nextPageUrl
-                            if (!nextPageUrl.isNullOrBlank()) {
-                                item {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 8.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (isLoadingMore) {
-                                            CircularProgressIndicator(
-                                                color = goldAccent,
-                                                modifier = Modifier.size(28.dp),
-                                                strokeWidth = 2.5.dp
-                                            )
-                                        } else {
-                                            OutlinedButton(
-                                                onClick = {
-                                                    val nextUrl = nextPageUrl
-                                                    scope.launch {
-                                                        isLoadingMore = true
-                                                        try {
-                                                            val nextFeed = OpdsRepository.fetchFeed(cat, nextUrl)
-                                                            val merged = currentFeed.copy(
-                                                                nextPageUrl = nextFeed.nextPageUrl,
-                                                                entries = (currentFeed.entries + nextFeed.entries)
-                                                                    .distinctBy { it.id }
-                                                            )
-                                                            feedStack = feedStack.dropLast(1) + OpdsFeedCrumb(
-                                                                title = currentCrumb?.title.orEmpty(),
-                                                                feed = merged
-                                                            )
-                                                        } catch (t: Throwable) {
-                                                            CustomToast.show(
-                                                                context,
-                                                                t.localizedMessage ?: context.getString(R.string.opds_load_error)
-                                                            )
-                                                        } finally {
-                                                            isLoadingMore = false
-                                                        }
-                                                    }
-                                                },
-                                                border = BorderStroke(1.dp, goldAccent.copy(alpha = 0.5f)),
-                                                shape = RoundedCornerShape(12.dp)
-                                            ) {
-                                                Text(
-                                                    text = stringResource(R.string.opds_load_more),
-                                                    color = goldAccent
-                                                )
+                        if (isGridView) {
+                            val pulsePhaseState = rememberCoverPulsePhase()
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(3),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)
+                            ) {
+                                gridItems(
+                                    items = entries,
+                                    key = { it.id },
+                                    contentType = { if (it.isBookEntry) "book" else "nav" },
+                                    span = { entry ->
+                                        if (entry.isBookEntry) GridItemSpan(1) else GridItemSpan(maxLineSpan)
+                                    }
+                                ) { entry ->
+                                    if (entry.isBookEntry) {
+                                        OpdsBookGridCard(
+                                            entry = entry,
+                                            pulsePhaseProvider = { pulsePhaseState.value },
+                                            onClick = {
+                                                selectedEntry = entry
+                                                downloadedBook = null
+                                                downloadStatusMessage = null
+                                                downloadProgress = 0
+                                                isDownloading = false
                                             }
-                                        }
+                                        )
+                                    } else {
+                                        OpdsNavigationEntryCard(
+                                            entry = entry,
+                                            glassSurface = glassSurface,
+                                            glassBorder = glassBorder,
+                                            goldAccent = goldAccent,
+                                            onClick = {
+                                                val href = entry.navigationHref
+                                                if (!href.isNullOrBlank()) {
+                                                    loadCatalogUrl(cat, href, pushCrumbTitle = entry.title)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+
+                                if (!nextPageUrl.isNullOrBlank()) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        OpdsLoadMoreFooter(
+                                            isLoadingMore = isLoadingMore,
+                                            goldAccent = goldAccent,
+                                            onLoadMore = loadMoreAction
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 12.dp),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(
+                                    items = entries,
+                                    key = { it.id },
+                                    contentType = { if (it.isBookEntry) "book" else "nav" }
+                                ) { entry ->
+                                    if (entry.isBookEntry) {
+                                        OpdsBookEntryCard(
+                                            entry = entry,
+                                            goldAccent = goldAccent,
+                                            onClick = {
+                                                selectedEntry = entry
+                                                downloadedBook = null
+                                                downloadStatusMessage = null
+                                                downloadProgress = 0
+                                                isDownloading = false
+                                            }
+                                        )
+                                    } else {
+                                        OpdsNavigationEntryCard(
+                                            entry = entry,
+                                            glassSurface = glassSurface,
+                                            glassBorder = glassBorder,
+                                            goldAccent = goldAccent,
+                                            onClick = {
+                                                val href = entry.navigationHref
+                                                if (!href.isNullOrBlank()) {
+                                                    loadCatalogUrl(cat, href, pushCrumbTitle = entry.title)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+
+                                if (!nextPageUrl.isNullOrBlank()) {
+                                    item {
+                                        OpdsLoadMoreFooter(
+                                            isLoadingMore = isLoadingMore,
+                                            goldAccent = goldAccent,
+                                            onLoadMore = loadMoreAction
+                                        )
                                     }
                                 }
                             }
@@ -846,108 +954,401 @@ private fun OpdsNavigationEntryCard(
     }
 }
 
+@Composable
+private fun OpdsLoadMoreFooter(
+    isLoadingMore: Boolean,
+    goldAccent: Color,
+    onLoadMore: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isLoadingMore) {
+            CircularProgressIndicator(
+                color = goldAccent,
+                modifier = Modifier.size(28.dp),
+                strokeWidth = 2.5.dp
+            )
+        } else {
+            OutlinedButton(
+                onClick = onLoadMore,
+                border = BorderStroke(1.dp, goldAccent.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.opds_load_more),
+                    color = goldAccent
+                )
+            }
+        }
+    }
+}
+
+private val OpdsFallbackPalettes = listOf(
+    Color(0xFF3A5A8C) to Color(0xFF14213D),
+    Color(0xFF2F6F73) to Color(0xFF102A30),
+    Color(0xFF5A4A8C) to Color(0xFF1C1635),
+    Color(0xFF7A4B63) to Color(0xFF281622),
+    Color(0xFF4A6FA5) to Color(0xFF132033),
+    Color(0xFF6B5B45) to Color(0xFF231D15)
+)
+
+private fun opdsFallbackColors(seed: String): Pair<Color, Color> {
+    val idx = abs(seed.hashCode()) % OpdsFallbackPalettes.size
+    return OpdsFallbackPalettes[idx]
+}
+
+@Composable
+private fun OpdsBookCover3D(
+    title: String,
+    imageUrl: String?,
+    modifier: Modifier = Modifier,
+    cornerRadiusDp: Int = 10,
+    spineWidthDp: Int = 16,
+    rightEdgeDp: Float = 2.5f,
+    initialFontSizeSp: Float = 28f,
+    pulsePhaseProvider: (() -> Float)? = null,
+    formatBadge: String? = null
+) {
+    val context = LocalContext.current
+    val (startColor, endColor) = remember(title) { opdsFallbackColors(title) }
+    val fallbackGradient = remember(startColor, endColor) {
+        Brush.linearGradient(listOf(startColor, endColor))
+    }
+    val initialLetter = remember(title) {
+        title.trim().firstOrNull()?.uppercase() ?: "К"
+    }
+    val shape = RoundedCornerShape(cornerRadiusDp.dp)
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        if (pulsePhaseProvider != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val phase = pulsePhaseProvider()
+                        val currentScale = CoverPulseEffect.pulseScale(phase)
+                        val currentAlpha = CoverPulseEffect.glowAlpha(phase)
+                        scaleX = currentScale * 1.04f
+                        scaleY = currentScale * 1.04f
+                        alpha = currentAlpha
+                    }
+                    .background(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                startColor.copy(alpha = 0.65f),
+                                startColor.copy(alpha = 0.15f),
+                                Color.Transparent
+                            )
+                        ),
+                        shape = RoundedCornerShape((cornerRadiusDp + 2).dp)
+                    )
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (pulsePhaseProvider != null) {
+                        Modifier.graphicsLayer {
+                            val currentScale = CoverPulseEffect.pulseScale(pulsePhaseProvider())
+                            scaleX = currentScale
+                            scaleY = currentScale
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+                .shadow(8.dp, shape, spotColor = Color.Black)
+                .clip(shape)
+                .background(brush = fallbackGradient)
+                .border(
+                    width = 1.dp,
+                    color = Color.White.copy(alpha = 0.22f),
+                    shape = shape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = initialLetter,
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = initialFontSizeSp.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            if (!imageUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(imageUrl)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Левый корешок (как bg_book_spine / GlassBookCard)
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(spineWidthDp.dp)
+                    .align(Alignment.CenterStart)
+                    .background(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color(0x66000000),
+                                Color(0x22FFFFFF),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+
+            // Правый срез страниц
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(rightEdgeDp.dp)
+                    .align(Alignment.CenterEnd)
+                    .background(Color.White.copy(alpha = 0.28f))
+            )
+
+            if (pulsePhaseProvider != null) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .drawBehind {
+                            val progress = CoverPulseEffect.glintProgress(pulsePhaseProvider())
+                            drawCoverPeakGlint(progress)
+                        }
+                )
+            }
+
+            if (!formatBadge.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 5.dp, bottom = 5.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color(0xB80F172A))
+                        .border(0.6.dp, Color(0x88E5C07B), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 5.dp, vertical = 1.5.dp)
+                ) {
+                    Text(
+                        text = formatBadge,
+                        color = Color(0xFFE5C07B),
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpdsBookGridCard(
+    entry: OpdsEntry,
+    pulsePhaseProvider: (() -> Float)? = null,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val imgUrl = entry.thumbnailUrl ?: entry.coverUrl
+    val formatBadge = remember(entry.acquisitions) {
+        val first = entry.acquisitions.firstOrNull()?.formatLabel?.takeIf { it.isNotBlank() }
+        if (first == null) null
+        else if (entry.acquisitions.size > 1) "$first +${entry.acquisitions.size - 1}"
+        else first
+    }
+
+    Box(
+        modifier = Modifier
+            .height(280.dp)
+            .shadow(10.dp, RoundedCornerShape(14.dp), spotColor = colorScheme.outlineVariant)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                brush = Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF1E273D).copy(alpha = 0.80f),
+                        Color(0xFF111827).copy(alpha = 0.90f)
+                    )
+                )
+            )
+            .clickable(onClick = onClick)
+            .drawBehind {
+                drawRoundRect(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            colorScheme.tertiary.copy(alpha = 0.45f),
+                            colorScheme.outline.copy(alpha = 0.18f),
+                            colorScheme.tertiary.copy(alpha = 0.35f)
+                        )
+                    ),
+                    cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                    size = Size(size.width - 2f, size.height - 2f),
+                    topLeft = Offset(1f, 1f),
+                    style = Stroke(width = 1.2f)
+                )
+            }
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            OpdsBookCover3D(
+                title = entry.title,
+                imageUrl = imgUrl,
+                pulsePhaseProvider = pulsePhaseProvider,
+                formatBadge = formatBadge,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(195.dp)
+                    .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 6.dp)
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.Top
+            ) {
+                Text(
+                    text = entry.title.ifBlank { "Без названия" },
+                    color = colorScheme.onSurface,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Start,
+                    lineHeight = 14.sp
+                )
+
+                if (entry.authors.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = entry.authors,
+                        color = colorScheme.secondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Start
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OpdsBookEntryCard(
     entry: OpdsEntry,
-    glassSurface: Color,
-    glassBorder: Color,
     goldAccent: Color,
     onClick: () -> Unit
 ) {
-    val context = LocalContext.current
-    Surface(
-        color = glassSurface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, glassBorder),
+    val colorScheme = MaterialTheme.colorScheme
+    val imgUrl = entry.thumbnailUrl ?: entry.coverUrl
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .heightIn(min = 96.dp)
+            .shadow(8.dp, RoundedCornerShape(14.dp), spotColor = colorScheme.outlineVariant)
+            .clip(RoundedCornerShape(14.dp))
+            .background(
+                brush = Brush.horizontalGradient(
+                    listOf(
+                        Color(0xFF202A42).copy(alpha = 0.8f),
+                        Color(0xFF131A2B).copy(alpha = 0.9f)
+                    )
+                )
+            )
             .clickable(onClick = onClick)
+            .border(
+                width = 1.dp,
+                color = colorScheme.outline.copy(alpha = 0.3f),
+                shape = RoundedCornerShape(14.dp)
+            )
+            .padding(10.dp)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
+            OpdsBookCover3D(
+                title = entry.title,
+                imageUrl = imgUrl,
+                cornerRadiusDp = 8,
+                spineWidthDp = 12,
+                rightEdgeDp = 2f,
+                initialFontSizeSp = 20f,
                 modifier = Modifier
                     .width(54.dp)
                     .height(78.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
-                    .border(1.dp, glassBorder, RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.MenuBook,
-                    contentDescription = null,
-                    tint = goldAccent.copy(alpha = 0.7f),
-                    modifier = Modifier.size(24.dp)
-                )
-                val imgUrl = entry.thumbnailUrl ?: entry.coverUrl
-                if (!imgUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(imgUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = entry.title,
-                    color = Color.White,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = entry.title.ifBlank { "Без названия" },
+                    color = colorScheme.onSurface,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    lineHeight = 18.sp
                 )
                 if (entry.authors.isNotBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = entry.authors,
-                        color = Color.White.copy(alpha = 0.72f),
+                        color = colorScheme.secondary,
                         fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (entry.summary.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = entry.summary,
-                        color = Color.White.copy(alpha = 0.6f),
+                        color = colorScheme.onSurface.copy(alpha = 0.62f),
                         fontSize = 11.5.sp,
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 15.sp
                     )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    entry.acquisitions.forEach { acq ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(goldAccent.copy(alpha = 0.16f))
-                                .border(1.dp, goldAccent.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = acq.formatLabel,
-                                color = goldAccent,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                if (entry.acquisitions.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        entry.acquisitions.forEach { acq ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(goldAccent.copy(alpha = 0.16f))
+                                    .border(1.dp, goldAccent.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = acq.formatLabel,
+                                    color = goldAccent,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
@@ -1084,9 +1485,7 @@ private fun OpdsBookDetailDialog(
     onDownload: (OpdsAcquisition) -> Unit,
     onOpenBook: (BookEntity) -> Unit
 ) {
-    val context = LocalContext.current
     val goldAccent = Color(0xFFE5C07B)
-    val glassBorder = Color.White.copy(alpha = 0.16f)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1096,34 +1495,17 @@ private fun OpdsBookDetailDialog(
         shape = RoundedCornerShape(22.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
+                OpdsBookCover3D(
+                    title = entry.title,
+                    imageUrl = entry.coverUrl ?: entry.thumbnailUrl,
+                    cornerRadiusDp = 8,
+                    spineWidthDp = 12,
+                    rightEdgeDp = 2f,
+                    initialFontSizeSp = 22f,
                     modifier = Modifier
                         .width(56.dp)
                         .height(82.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .border(1.dp, glassBorder, RoundedCornerShape(10.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MenuBook,
-                        contentDescription = null,
-                        tint = goldAccent,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    val cover = entry.coverUrl ?: entry.thumbnailUrl
-                    if (!cover.isNullOrBlank()) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(cover)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
+                )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

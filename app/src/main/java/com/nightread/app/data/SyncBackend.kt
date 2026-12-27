@@ -1192,9 +1192,14 @@ object CloudProgressSyncHelper {
         targetBookSha1: String? = null,
         knownMetaRevisions: Map<String, Long> = emptyMap(),
         onMetaRevisionsUpdated: ((Map<String, Long>) -> Unit)? = null,
-        onProgress: ((completed: Int, total: Int, label: String) -> Unit)? = null
+        onProgress: ((completed: Int, total: Int, label: String) -> Unit)? = null,
+        clearDirtyFlags: Boolean = true,
+        onHealthResult: ((healthy: Boolean) -> Unit)? = null
     ): Pair<Int, Int> = withContext(Dispatchers.IO) {
-        if (!backend.isConfigured(context) || !backend.hasNetworkConnection(context)) return@withContext (0 to 0)
+        if (!backend.isConfigured(context) || !backend.hasNetworkConnection(context)) {
+            onHealthResult?.invoke(false)
+            return@withContext (0 to 0)
+        }
         currentCoroutineContext().ensureActive()
         if (SyncCancellationManager.isCancelled()) throw CancellationException("Синхронизация отменена")
 
@@ -1496,14 +1501,16 @@ object CloudProgressSyncHelper {
 
         if (backendUnreachable.get()) {
             Log.w(TAG, "[${backend.displayName}] Meta sync aborted early (backend unreachable); keeping dirty flags")
+            onHealthResult?.invoke(false)
             return@withContext (0 to 0)
         }
 
         if (candidateKeys.isEmpty()) {
-            if (targetBookSha1 == null && legacyMigrationAttempted && !legacyDownloadError && !listFailed) {
+            val emptyHealthy = !listFailed && !legacyDownloadError
+            if (targetBookSha1 == null && legacyMigrationAttempted && emptyHealthy) {
                 SyncSettingsManager.markLegacyMetaMigrated(context, backend.provider, folder)
             }
-            if (!listFailed && !legacyDownloadError) {
+            if (emptyHealthy && clearDirtyFlags) {
                 if (targetBookSha1 == null) {
                     SyncOutboxManager.markNotesSynced(context, syncStartedAt)
                     SyncOutboxManager.markBookmarksSynced(context, syncStartedAt)
@@ -1511,6 +1518,7 @@ object CloudProgressSyncHelper {
                     SyncOutboxManager.markBookMetaSynced(context, targetBookSha1, syncStartedAt)
                 }
             }
+            onHealthResult?.invoke(emptyHealthy)
             return@withContext (0 to 0)
         }
 
@@ -2077,17 +2085,20 @@ object CloudProgressSyncHelper {
         if (targetBookSha1 == null) {
             onMetaRevisionsUpdated?.invoke(resultingRevisions)
             if (metaFullyHealthy) {
-                SyncOutboxManager.markNotesSynced(context, syncStartedAt)
-                SyncOutboxManager.markBookmarksSynced(context, syncStartedAt)
+                if (clearDirtyFlags) {
+                    SyncOutboxManager.markNotesSynced(context, syncStartedAt)
+                    SyncOutboxManager.markBookmarksSynced(context, syncStartedAt)
+                }
             } else {
                 Log.w(
                     TAG,
                     "[${backend.displayName}] Keeping notes/bookmarks dirty flags (unreachable=${backendUnreachable.get()}, listFailed=$listFailed, dlErrors=${downloadErrors.size}, uploadFailed=$uploadFailed)"
                 )
             }
-        } else if (metaFullyHealthy) {
+        } else if (metaFullyHealthy && clearDirtyFlags) {
             SyncOutboxManager.markBookMetaSynced(context, targetBookSha1, syncStartedAt)
         }
+        onHealthResult?.invoke(metaFullyHealthy)
 
         Log.d(
             TAG,

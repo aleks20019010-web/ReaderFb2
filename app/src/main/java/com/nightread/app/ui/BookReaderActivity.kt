@@ -807,7 +807,7 @@ class BookReaderActivity : FragmentActivity() {
                 sp.edit()
                     .putInt("book_char_offset_$openedBookSha1", safeOffset)
                     .putLong("book_last_timestamp_$openedBookSha1", ts)
-                    .commit()
+                    .apply()
 
                 try {
                     com.nightread.app.data.SafeProgressManager.getInstance(this).saveProgressWithTimestamp(

@@ -97,6 +97,10 @@ class BookAdapter(
     companion object {
         private const val VIEW_TYPE_GRID = 0
         private const val VIEW_TYPE_LIST = 1
+        private const val SYNC_DIFF_THRESHOLD = 40
+        private val diffExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "BookAdapterDiff").apply { isDaemon = true }
+        }
     }
 
     private var isGridView: Boolean = true
@@ -106,6 +110,7 @@ class BookAdapter(
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var lastFlushTime: Long = 0L
     private var isScanMode: Boolean = false
+    private var diffGeneration: Int = 0
 
     private val flushRunnable = Runnable {
         flushBuffer()
@@ -207,37 +212,63 @@ class BookAdapter(
     }
 
     private fun flushBufferImmediately(newBooksList: List<BookEntity>) {
-        try {
-            val oldList = books
-            val diffCallback = object : DiffUtil.Callback() {
-                override fun getOldListSize() = oldList.size
-                override fun getNewListSize() = newBooksList.size
-                
-                override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
-                    val old = oldList.getOrNull(oldItemPosition) ?: return false
-                    val new = newBooksList.getOrNull(newItemPosition) ?: return false
-                    return old.sha1 == new.sha1
-                }
-                
-                override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
-                    val old = oldList.getOrNull(oldItemPosition) ?: return false
-                    val new = newBooksList.getOrNull(newItemPosition) ?: return false
-                    return old.title == new.title &&
-                           old.author == new.author &&
-                           old.series == new.series &&
-                           old.seriesIndex == new.seriesIndex &&
-                           old.isFavorite == new.isFavorite &&
-                           old.isWantToRead == new.isWantToRead &&
-                           old.currentProgressChar == new.currentProgressChar &&
-                           old.currentPageIndex == new.currentPageIndex &&
-                           old.totalCharacters == new.totalCharacters &&
-                           old.coverPath == new.coverPath
-                }
+        val gen = ++diffGeneration
+        val oldList = books.toList()
+        val targetList = newBooksList.toList()
+        val diffCallback = object : DiffUtil.Callback() {
+            override fun getOldListSize() = oldList.size
+            override fun getNewListSize() = targetList.size
+
+            override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val old = oldList.getOrNull(oldItemPosition) ?: return false
+                val new = targetList.getOrNull(newItemPosition) ?: return false
+                return old.sha1 == new.sha1
             }
-            
-            val diffResult = DiffUtil.calculateDiff(diffCallback)
+
+            override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                val old = oldList.getOrNull(oldItemPosition) ?: return false
+                val new = targetList.getOrNull(newItemPosition) ?: return false
+                return old.title == new.title &&
+                    old.author == new.author &&
+                    old.series == new.series &&
+                    old.seriesIndex == new.seriesIndex &&
+                    old.isFavorite == new.isFavorite &&
+                    old.isWantToRead == new.isWantToRead &&
+                    old.tags == new.tags &&
+                    old.isNew == new.isNew &&
+                    old.currentProgressChar == new.currentProgressChar &&
+                    old.currentPageIndex == new.currentPageIndex &&
+                    old.totalCharacters == new.totalCharacters &&
+                    old.coverPath == new.coverPath
+            }
+        }
+
+        if (oldList.size <= SYNC_DIFF_THRESHOLD && targetList.size <= SYNC_DIFF_THRESHOLD) {
+            applyDiffResult(gen, targetList, runCatching { DiffUtil.calculateDiff(diffCallback) }.getOrNull())
+            return
+        }
+
+        diffExecutor.execute {
+            val diffResult = runCatching { DiffUtil.calculateDiff(diffCallback) }.getOrNull()
+            handler.post {
+                applyDiffResult(gen, targetList, diffResult)
+            }
+        }
+    }
+
+    private fun applyDiffResult(
+        gen: Int,
+        newBooksList: List<BookEntity>,
+        diffResult: DiffUtil.DiffResult?
+    ) {
+        if (gen != diffGeneration) return
+        try {
             this.books = newBooksList
-            diffResult.dispatchUpdatesTo(this)
+            if (diffResult != null) {
+                diffResult.dispatchUpdatesTo(this)
+            } else {
+                notifyDataSetChanged()
+            }
             lastFlushTime = System.currentTimeMillis()
         } catch (e: Exception) {
             this.books = newBooksList

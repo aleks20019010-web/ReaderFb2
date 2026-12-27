@@ -123,34 +123,82 @@ class ProgressSyncWorker(
             }
 
             if (notesDirty || bookmarksDirty || dirtyMetaBookIds.isNotEmpty()) {
-                var metaAttempted = false
+                val metaSyncStartedAt = System.currentTimeMillis()
+                var allGlobalMetaOk = true
+                val bookMetaOkMap = HashMap<String, Boolean>(dirtyMetaBookIds.size)
+                for (bookId in dirtyMetaBookIds) {
+                    bookMetaOkMap[bookId] = true
+                }
+                var metaSucceededAny = false
+
                 for (backend in backends) {
-                    if (!backend.isConfigured(ctx) || !backend.hasNetworkConnection(ctx)) continue
-                    metaAttempted = true
+                    if (!backend.isConfigured(ctx) || !backend.hasNetworkConnection(ctx)) {
+                        allGlobalMetaOk = false
+                        for (bookId in dirtyMetaBookIds) {
+                            bookMetaOkMap[bookId] = false
+                        }
+                        continue
+                    }
                     try {
                         if (dirtyMetaBookIds.isNotEmpty()) {
                             for (bookId in dirtyMetaBookIds) {
+                                var healthy = false
                                 CloudProgressSyncHelper.syncBookMetaWithBackend(
                                     context = ctx,
                                     backend = backend,
-                                    targetBookSha1 = bookId
+                                    targetBookSha1 = bookId,
+                                    clearDirtyFlags = false,
+                                    onHealthResult = { healthy = it }
                                 )
+                                if (healthy) {
+                                    metaSucceededAny = true
+                                } else {
+                                    bookMetaOkMap[bookId] = false
+                                }
                             }
                         } else {
-                            CloudProgressSyncHelper.syncBookMetaWithBackend(ctx, backend)
+                            var healthy = false
+                            CloudProgressSyncHelper.syncBookMetaWithBackend(
+                                context = ctx,
+                                backend = backend,
+                                clearDirtyFlags = false,
+                                onHealthResult = { healthy = it }
+                            )
+                            if (healthy) {
+                                metaSucceededAny = true
+                            } else {
+                                allGlobalMetaOk = false
+                            }
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
+                        allGlobalMetaOk = false
+                        for (bookId in dirtyMetaBookIds) {
+                            bookMetaOkMap[bookId] = false
+                        }
                         Log.w(TAG, "Failed syncing dirty book meta to ${backend.displayName}: ${e.message}")
                     }
                 }
+
+                if (dirtyMetaBookIds.isNotEmpty()) {
+                    for ((bookId, ok) in bookMetaOkMap) {
+                        if (ok) {
+                            SyncOutboxManager.markBookMetaSynced(ctx, bookId, metaSyncStartedAt)
+                        }
+                    }
+                } else if (allGlobalMetaOk) {
+                    if (notesDirty) SyncOutboxManager.markNotesSynced(ctx, metaSyncStartedAt)
+                    if (bookmarksDirty) SyncOutboxManager.markBookmarksSynced(ctx, metaSyncStartedAt)
+                }
+
                 val stillMetaDirty = SyncOutboxManager.isNotesDirty(ctx) ||
                     SyncOutboxManager.isBookmarksDirty(ctx) ||
                     SyncOutboxManager.getDirtyMetaBookIds(ctx).isNotEmpty()
-                if (metaAttempted && !stillMetaDirty) {
+                if (metaSucceededAny) {
                     anySuccess = true
-                } else if (stillMetaDirty) {
+                }
+                if (stillMetaDirty) {
                     anyFailure = true
                 }
             }
