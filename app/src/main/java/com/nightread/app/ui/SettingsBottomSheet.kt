@@ -11,16 +11,23 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.AdapterView
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.widget.SwitchCompat
+import androidx.cardview.widget.CardView
 import androidx.fragment.app.DialogFragment
+import android.transition.AutoTransition
+import android.transition.TransitionManager
 import com.nightread.app.R
 import com.nightread.app.data.ReaderTtsManager
 import com.nightread.app.data.ReadingTimeEstimator
@@ -31,6 +38,7 @@ import com.nightread.app.data.TtsVoiceOption
 class SettingsBottomSheet : DialogFragment() {
 
     private var rootContentView: View? = null
+    private var expandedSectionIndex: Int = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -275,7 +283,7 @@ class SettingsBottomSheet : DialogFragment() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
 
-        // 5. Theme Selection Chips
+        // 5. Theme Selection Spinner
         val themeKeys = listOf("light", "dark", "sepia", "sepia_contrast", "amoled")
         val themeNames = mapOf(
             "light" to "День",
@@ -291,36 +299,38 @@ class SettingsBottomSheet : DialogFragment() {
             "sepia_contrast" to Color.parseColor("#E8D8B5"),
             "amoled" to Color.parseColor("#000000")
         )
-        val hsvThemeChips = view.findViewById<HorizontalScrollView>(R.id.hsvThemeChips)
-        val chipGroupTheme = view.findViewById<LinearLayout>(R.id.chipGroupTheme)
-        val themeChipViews = mutableMapOf<String, View>()
-        fun updateThemeChipSelection(selectedKey: String) {
-            themeChipViews.forEach { (key, chip) ->
-                styleGlassChip(chip, key == selectedKey)
-            }
-            scrollChipIntoView(hsvThemeChips, themeChipViews[selectedKey])
-        }
+        val themeLabels = themeKeys.map { themeNames[it] ?: it }
+        val spinnerTheme = view.findViewById<Spinner>(R.id.spinnerTheme)
         val currentTheme = SettingsManager.getReadingTheme(context)
-        chipGroupTheme?.removeAllViews()
-        themeKeys.forEach { key ->
-            val chip = createGlassChip(
-                label = themeNames[key] ?: key,
-                swatchColor = themeSwatches[key]
-            )
-            chip.setOnClickListener {
-                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                if (key != SettingsManager.getReadingTheme(context)) {
-                    SettingsManager.setReadingTheme(context, key)
-                    applyThemeColors(key, view)
-                }
-                updateThemeChipSelection(key)
+        fun selectThemeSpinner(selectedKey: String) {
+            val idx = themeKeys.indexOf(selectedKey).coerceAtLeast(0)
+            if (spinnerTheme != null && spinnerTheme.selectedItemPosition != idx) {
+                spinnerTheme.setSelection(idx, false)
             }
-            themeChipViews[key] = chip
-            chipGroupTheme?.addView(chip)
         }
-        updateThemeChipSelection(currentTheme)
+        var isBindingTheme = true
+        spinnerTheme?.let { spinner ->
+            GlassSpinnerAdapter.attach(
+                spinner = spinner,
+                items = themeLabels,
+                swatchColorProvider = { idx -> themeSwatches[themeKeys.getOrNull(idx)] }
+            )
+            spinner.setSelection(themeKeys.indexOf(currentTheme).coerceAtLeast(0), false)
+            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, itemView: View?, position: Int, id: Long) {
+                    if (isBindingTheme) return
+                    val key = themeKeys.getOrNull(position) ?: return
+                    if (key != SettingsManager.getReadingTheme(context)) {
+                        SettingsManager.setReadingTheme(context, key)
+                        applyThemeColors(key, view)
+                    }
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        isBindingTheme = false
 
-        // 5b. Page Flip Animation Selection Chips
+        // 5b. Page Flip Animation Selection Spinner
         val animKeys = listOf("curl", "slide", "fade", "depth", "zoom", "none")
         val animNames = mapOf(
             "curl" to "3D лист",
@@ -330,33 +340,28 @@ class SettingsBottomSheet : DialogFragment() {
             "zoom" to "Масштаб",
             "none" to "Нет"
         )
-        val hsvAnimationChips = view.findViewById<HorizontalScrollView>(R.id.hsvAnimationChips)
-        val chipGroupAnimation = view.findViewById<LinearLayout>(R.id.chipGroupAnimation)
-        val animChipViews = mutableMapOf<String, View>()
-        fun updateAnimChipSelection(selectedKey: String) {
-            animChipViews.forEach { (key, chip) ->
-                styleGlassChip(chip, key == selectedKey)
-            }
-        }
+        val animLabels = animKeys.map { animNames[it] ?: it }
+        val spinnerAnimation = view.findViewById<Spinner>(R.id.spinnerAnimation)
         val currentAnim = SettingsManager.getPageAnimation(context)
-        chipGroupAnimation?.removeAllViews()
-        animKeys.forEach { key ->
-            val chip = createGlassChip(label = animNames[key] ?: key)
-            chip.setOnClickListener {
-                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                if (key != SettingsManager.getPageAnimation(context)) {
-                    SettingsManager.setPageAnimation(context, key)
+        var isBindingAnimation = true
+        spinnerAnimation?.let { spinner ->
+            GlassSpinnerAdapter.attach(spinner = spinner, items = animLabels)
+            spinner.setSelection(animKeys.indexOf(currentAnim).coerceAtLeast(0), false)
+            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, itemView: View?, position: Int, id: Long) {
+                    if (isBindingAnimation) return
+                    val key = animKeys.getOrNull(position) ?: return
+                    if (key != SettingsManager.getPageAnimation(context)) {
+                        SettingsManager.setPageAnimation(context, key)
+                        refreshAccordionSummaries()
+                    }
                 }
-                updateAnimChipSelection(key)
-                scrollChipIntoView(hsvAnimationChips, chip)
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
-            animChipViews[key] = chip
-            chipGroupAnimation?.addView(chip)
         }
-        updateAnimChipSelection(currentAnim)
-        scrollChipIntoView(hsvAnimationChips, animChipViews[currentAnim])
+        isBindingAnimation = false
 
-        // 5c. Text Alignment Selection Chips
+        // 5c. Text Alignment Selection Spinner
         val alignKeys = listOf("justify", "left", "center", "right")
         val alignNames = mapOf(
             "justify" to "По ширине",
@@ -364,31 +369,26 @@ class SettingsBottomSheet : DialogFragment() {
             "center" to "По центру",
             "right" to "По правому"
         )
-        val hsvAlignmentChips = view.findViewById<HorizontalScrollView>(R.id.hsvAlignmentChips)
-        val chipGroupAlignment = view.findViewById<LinearLayout>(R.id.chipGroupAlignment)
-        val alignChipViews = mutableMapOf<String, View>()
-        fun updateAlignChipSelection(selectedKey: String) {
-            alignChipViews.forEach { (key, chip) ->
-                styleGlassChip(chip, key == selectedKey)
-            }
-        }
+        val alignLabels = alignKeys.map { alignNames[it] ?: it }
+        val spinnerAlignment = view.findViewById<Spinner>(R.id.spinnerAlignment)
         val currentAlign = SettingsManager.getTextAlignment(context)
-        chipGroupAlignment?.removeAllViews()
-        alignKeys.forEach { key ->
-            val chip = createGlassChip(label = alignNames[key] ?: key)
-            chip.setOnClickListener {
-                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                if (key != SettingsManager.getTextAlignment(context)) {
-                    SettingsManager.setTextAlignment(context, key)
+        var isBindingAlignment = true
+        spinnerAlignment?.let { spinner ->
+            GlassSpinnerAdapter.attach(spinner = spinner, items = alignLabels)
+            spinner.setSelection(alignKeys.indexOf(currentAlign).coerceAtLeast(0), false)
+            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, itemView: View?, position: Int, id: Long) {
+                    if (isBindingAlignment) return
+                    val key = alignKeys.getOrNull(position) ?: return
+                    if (key != SettingsManager.getTextAlignment(context)) {
+                        SettingsManager.setTextAlignment(context, key)
+                        refreshAccordionSummaries()
+                    }
                 }
-                updateAlignChipSelection(key)
-                scrollChipIntoView(hsvAlignmentChips, chip)
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
-            alignChipViews[key] = chip
-            chipGroupAlignment?.addView(chip)
         }
-        updateAlignChipSelection(currentAlign)
-        scrollChipIntoView(hsvAlignmentChips, alignChipViews[currentAlign])
+        isBindingAlignment = false
 
 
 
@@ -771,7 +771,7 @@ class SettingsBottomSheet : DialogFragment() {
                 SettingsManager.setReadingTheme(context, "light")
                 applyThemeColors("light", view)
             }
-            updateThemeChipSelection("light")
+            selectThemeSpinner("light")
         }
 
         btnThemeSepia.setOnClickListener {
@@ -780,7 +780,7 @@ class SettingsBottomSheet : DialogFragment() {
                 SettingsManager.setReadingTheme(context, "sepia")
                 applyThemeColors("sepia", view)
             }
-            updateThemeChipSelection("sepia")
+            selectThemeSpinner("sepia")
         }
 
         btnThemeDark.setOnClickListener {
@@ -789,7 +789,7 @@ class SettingsBottomSheet : DialogFragment() {
                 SettingsManager.setReadingTheme(context, "dark")
                 applyThemeColors("dark", view)
             }
-            updateThemeChipSelection("dark")
+            selectThemeSpinner("dark")
         }
 
         // 9. Bedtime Mode Quick Preset Card Click Listener
@@ -805,7 +805,7 @@ class SettingsBottomSheet : DialogFragment() {
             SettingsManager.setSleepTimerDuration(context, 30)
             
             // Sync local UI controls
-            updateThemeChipSelection("dark")
+            selectThemeSpinner("dark")
             applyThemeColors("dark", view)
             
             // Extra Dim Controls
@@ -926,66 +926,59 @@ class SettingsBottomSheet : DialogFragment() {
             context.getString(R.string.tap_zone_next_everywhere_desc),
             context.getString(R.string.tap_zone_disabled_desc)
         )
-        val hsvTapZoneChips = view.findViewById<HorizontalScrollView>(R.id.hsvTapZoneChips)
-        val chipGroupTapZone = view.findViewById<LinearLayout>(R.id.chipGroupTapZone)
+        val spinnerTapZone = view.findViewById<Spinner>(R.id.spinnerTapZone)
         val tvTapZoneDesc = view.findViewById<TextView>(R.id.tvTapZoneDesc)
-        val tapZoneChipViews = mutableMapOf<String, View>()
-        fun updateTapZoneSelection(selectedKey: String) {
-            tapZoneChipViews.forEach { (key, chip) ->
-                styleGlassChip(chip, key == selectedKey)
-            }
-            val idx = tapZoneKeys.indexOf(selectedKey).coerceAtLeast(0)
-            tvTapZoneDesc?.text = tapZoneDescs.getOrElse(idx) { "" }
-        }
         val currentTapZone = SettingsManager.getTapZoneScheme(context)
-        chipGroupTapZone?.removeAllViews()
-        tapZoneKeys.forEachIndexed { idx, key ->
-            val chip = createGlassChip(label = tapZoneLabels.getOrElse(idx) { key })
-            chip.setOnClickListener {
-                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                if (key != SettingsManager.getTapZoneScheme(context)) {
-                    SettingsManager.setTapZoneScheme(context, key)
+        val initialTapZoneIdx = tapZoneKeys.indexOf(currentTapZone).coerceAtLeast(0)
+        tvTapZoneDesc?.text = tapZoneDescs.getOrElse(initialTapZoneIdx) { "" }
+        var isBindingTapZone = true
+        spinnerTapZone?.let { spinner ->
+            GlassSpinnerAdapter.attach(spinner = spinner, items = tapZoneLabels)
+            spinner.setSelection(initialTapZoneIdx, false)
+            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, itemView: View?, position: Int, id: Long) {
+                    val key = tapZoneKeys.getOrElse(position) { return }
+                    tvTapZoneDesc?.text = tapZoneDescs.getOrElse(position) { "" }
+                    if (isBindingTapZone) return
+                    if (key != SettingsManager.getTapZoneScheme(context)) {
+                        SettingsManager.setTapZoneScheme(context, key)
+                        refreshAccordionSummaries()
+                    }
                 }
-                updateTapZoneSelection(key)
-                scrollChipIntoView(hsvTapZoneChips, chip)
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
-            tapZoneChipViews[key] = chip
-            chipGroupTapZone?.addView(chip)
         }
-        updateTapZoneSelection(currentTapZone)
-        scrollChipIntoView(hsvTapZoneChips, tapZoneChipViews[currentTapZone])
+        isBindingTapZone = false
 
-        // 11. TTS Settings (Voice Chips, Speed, Pitch, Highlight Toggle & Color)
-        val hsvTtsVoiceChips = view.findViewById<HorizontalScrollView>(R.id.hsvTtsVoiceChips)
-        val chipGroupTtsVoice = view.findViewById<LinearLayout>(R.id.chipGroupTtsVoice)
-        fun renderTtsVoiceChips(voices: List<TtsVoiceOption>) {
+        // 11. TTS Settings (Voice Spinner, Speed, Pitch, Highlight Toggle & Color)
+        val spinnerTtsVoice = view.findViewById<Spinner>(R.id.spinnerTtsVoice)
+        fun bindTtsVoiceSpinner(voices: List<TtsVoiceOption>) {
+            val spinner = spinnerTtsVoice ?: return
             val savedVoice = SettingsManager.getTtsVoiceName(context)
             val options = mutableListOf("" to "По умолчанию")
             voices.forEach { option -> options.add(option.name to option.label) }
-            val voiceChipViews = mutableMapOf<String, View>()
-            chipGroupTtsVoice?.removeAllViews()
-            options.forEach { (voiceName, voiceLabel) ->
-                val chip = createGlassChip(label = voiceLabel)
-                chip.setOnClickListener {
-                    it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            val labels = options.map { it.second }
+            val activeIdx = options.indexOfFirst { it.first == savedVoice }.let { if (it >= 0) it else 0 }
+            var lastConfirmedIdx = activeIdx
+            GlassSpinnerAdapter.attach(spinner = spinner, items = labels)
+            spinner.setSelection(activeIdx, false)
+            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, itemView: View?, position: Int, id: Long) {
+                    if (position == lastConfirmedIdx) return
+                    lastConfirmedIdx = position
+                    val voiceName = options.getOrNull(position)?.first ?: return
                     if (voiceName != SettingsManager.getTtsVoiceName(context)) {
                         SettingsManager.setTtsVoiceName(context, voiceName)
                     }
-                    voiceChipViews.forEach { (k, c) -> styleGlassChip(c, k == voiceName) }
-                    scrollChipIntoView(hsvTtsVoiceChips, chip)
                 }
-                voiceChipViews[voiceName] = chip
-                chipGroupTtsVoice?.addView(chip)
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
-            val activeKey = if (voiceChipViews.containsKey(savedVoice)) savedVoice else ""
-            voiceChipViews.forEach { (k, c) -> styleGlassChip(c, k == activeKey) }
-            scrollChipIntoView(hsvTtsVoiceChips, voiceChipViews[activeKey])
         }
-        renderTtsVoiceChips(emptyList())
+        bindTtsVoiceSpinner(emptyList())
 
         ReaderTtsManager.loadAvailableVoices(context) { voices: List<TtsVoiceOption> ->
             if (!isAdded || this@SettingsBottomSheet.view == null) return@loadAvailableVoices
-            renderTtsVoiceChips(voices)
+            bindTtsVoiceSpinner(voices)
         }
 
         val tvTtsSpeedValue = view.findViewById<TextView>(R.id.tvTtsSpeedValue)
@@ -1100,6 +1093,209 @@ class SettingsBottomSheet : DialogFragment() {
 
         // Apply initial colors based on current theme
         applyThemeColors(currentTheme, view)
+
+        // Wire exclusive collapsible accordion cards
+        setupAccordionSections(view)
+        refreshAccordionSummaries()
+    }
+
+    private fun setupAccordionSections(rootView: View) {
+        val scrollSettings = rootView.findViewById<ScrollView>(R.id.scrollSettings)
+        val accordionContainer = rootView.findViewById<LinearLayout>(R.id.layoutAccordionContainer) ?: return
+
+        data class SectionViews(
+            val card: CardView?,
+            val header: View?,
+            val content: View?,
+            val chevron: ImageView?
+        )
+
+        val sections = listOf(
+            SectionViews(
+                rootView.findViewById(R.id.cardSectionLight),
+                rootView.findViewById(R.id.headerSectionLight),
+                rootView.findViewById(R.id.contentSectionLight),
+                rootView.findViewById(R.id.chevronSectionLight)
+            ),
+            SectionViews(
+                rootView.findViewById(R.id.cardSectionText),
+                rootView.findViewById(R.id.headerSectionText),
+                rootView.findViewById(R.id.contentSectionText),
+                rootView.findViewById(R.id.chevronSectionText)
+            ),
+            SectionViews(
+                rootView.findViewById(R.id.cardSectionControls),
+                rootView.findViewById(R.id.headerSectionControls),
+                rootView.findViewById(R.id.contentSectionControls),
+                rootView.findViewById(R.id.chevronSectionControls)
+            ),
+            SectionViews(
+                rootView.findViewById(R.id.cardSectionAudio),
+                rootView.findViewById(R.id.headerSectionAudio),
+                rootView.findViewById(R.id.contentSectionAudio),
+                rootView.findViewById(R.id.chevronSectionAudio)
+            )
+        )
+
+        fun updateSectionAppearance(animate: Boolean) {
+            val density = resources.displayMetrics.density
+            val strokePx = (1f * density).toInt().coerceAtLeast(1)
+            val expandedStroke = Color.parseColor("#8CE5C07B")
+            val collapsedStroke = Color.parseColor("#3DE5C07B")
+            val expandedFill = Color.parseColor("#F51E2840")
+            val collapsedFill = Color.parseColor("#EB182135")
+
+            sections.forEachIndexed { idx, s ->
+                val isExpanded = idx == expandedSectionIndex
+                s.content?.visibility = if (isExpanded) View.VISIBLE else View.GONE
+                s.card?.setCardBackgroundColor(if (isExpanded) expandedFill else collapsedFill)
+                s.card?.foreground = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 14f * density
+                    setColor(Color.TRANSPARENT)
+                    setStroke(strokePx, if (isExpanded) expandedStroke else collapsedStroke)
+                }
+                val targetRotation = if (isExpanded) 180f else 0f
+                if (animate) {
+                    s.chevron?.animate()?.rotation(targetRotation)?.setDuration(180L)?.start()
+                } else {
+                    s.chevron?.rotation = targetRotation
+                }
+            }
+        }
+
+        fun fitScrollHeight(scrollToIdx: Int = -1) {
+            val sv = scrollSettings ?: return
+            sv.post {
+                if (!isAdded || this@SettingsBottomSheet.view == null) return@post
+                val metrics = resources.displayMetrics
+                val density = metrics.density
+                // Reserve space for top offset (60dp), header + quick strip (~135dp), and bottom breathing room (28dp)
+                val maxScrollHeight = (metrics.heightPixels - (225 * density).toInt())
+                    .coerceAtLeast((220 * density).toInt())
+                    .coerceAtMost((metrics.heightPixels * 0.64f).toInt())
+
+                val width = sv.width.takeIf { it > 0 } ?: accordionContainer.width
+                if (width <= 0) return@post
+                accordionContainer.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+                )
+                val contentHeight = accordionContainer.measuredHeight
+                val lp = sv.layoutParams
+                val targetHeight = if (contentHeight > maxScrollHeight) {
+                    maxScrollHeight
+                } else {
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                }
+                if (lp.height != targetHeight) {
+                    lp.height = targetHeight
+                    sv.layoutParams = lp
+                }
+                if (scrollToIdx in sections.indices) {
+                    val targetCard = sections[scrollToIdx].card ?: return@post
+                    sv.post {
+                        sv.smoothScrollTo(0, (targetCard.top - (4 * density).toInt()).coerceAtLeast(0))
+                    }
+                } else if (expandedSectionIndex == -1) {
+                    sv.scrollTo(0, 0)
+                }
+            }
+        }
+
+        // Start collapsed for a compact floating card that leaves the page visible
+        expandedSectionIndex = -1
+        updateSectionAppearance(animate = false)
+        fitScrollHeight()
+
+        sections.forEachIndexed { idx, s ->
+            s.header?.setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                refreshAccordionSummaries()
+                val nextIndex = if (expandedSectionIndex == idx) -1 else idx
+                TransitionManager.beginDelayedTransition(
+                    accordionContainer,
+                    AutoTransition().apply { duration = 180L }
+                )
+                expandedSectionIndex = nextIndex
+                updateSectionAppearance(animate = true)
+                fitScrollHeight(scrollToIdx = nextIndex)
+            }
+        }
+
+        // Re-fit scroll height whenever internal controls expand/collapse (e.g. Warm Filter / Extra Dim / Sleep Timer)
+        accordionContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            fitScrollHeight()
+        }
+    }
+
+    private fun refreshAccordionSummaries() {
+        val rootView = rootContentView ?: return
+        val ctx = context ?: return
+
+        // 1. Вид и свет
+        val themeLabel = when (SettingsManager.getReadingTheme(ctx)) {
+            "light" -> "День"
+            "sepia" -> "Сепия"
+            "sepia_contrast" -> "Контраст"
+            "amoled" -> "AMOLED"
+            else -> "Ночь"
+        }
+        val lightParts = mutableListOf(themeLabel)
+        if (SettingsManager.isAmberFilterEnabled(ctx)) {
+            lightParts.add("Тёплый ${SettingsManager.getAmberFilterIntensity(ctx)}%")
+        } else if (SettingsManager.isExtraDimEnabled(ctx)) {
+            lightParts.add("Затемн. ${SettingsManager.getExtraDimIntensity(ctx)}%")
+        } else if (SettingsManager.isAutoBrightnessEnabled(ctx)) {
+            lightParts.add("Автояркость")
+        }
+        rootView.findViewById<TextView>(R.id.tvSummaryLight)?.text = lightParts.joinToString(" · ")
+
+        // 2. Текст и вёрстка
+        val fontLabel = when (SettingsManager.getFontFamily(ctx).trim().lowercase()) {
+            "roboto condensed", "sans-serif-condensed" -> "Condensed"
+            "roboto", "sansserif", "sans-serif", "default", "opendyslexic" -> "Roboto"
+            "monospace" -> "Mono"
+            else -> "Georgia"
+        }
+        val sizePt = SettingsManager.getFontSize(ctx).toInt().coerceIn(14, 28)
+        val alignLabel = when (SettingsManager.getTextAlignment(ctx)) {
+            "left" -> "По левому"
+            "center" -> "По центру"
+            "right" -> "По правому"
+            else -> "По ширине"
+        }
+        rootView.findViewById<TextView>(R.id.tvSummaryText)?.text = "$fontLabel · $sizePt sp · $alignLabel"
+
+        // 3. Управление и экран
+        val animLabel = when (SettingsManager.getPageAnimation(ctx)) {
+            "curl" -> "3D лист"
+            "fade" -> "Плавная"
+            "depth" -> "Глубина"
+            "zoom" -> "Масштаб"
+            "none" -> "Без анимации"
+            else -> "Слайд"
+        }
+        val tapLabel = when (SettingsManager.getTapZoneScheme(ctx)) {
+            "one_hand" -> "Одна рука"
+            "next_everywhere" -> "Везде вперёд"
+            "disabled" -> "Выкл."
+            else -> "Классика"
+        }
+        val controlParts = mutableListOf(animLabel, tapLabel)
+        if (SettingsManager.isAutoScrollEnabled(ctx)) {
+            controlParts.add("Автоскролл")
+        }
+        rootView.findViewById<TextView>(R.id.tvSummaryControls)?.text = controlParts.joinToString(" · ")
+
+        // 4. Озвучка и сон
+        val speedLabel = ReaderTtsManager.formatSpeedLabel(SettingsManager.getTtsSpeechRate(ctx))
+        val sleepLabel = if (SettingsManager.isSleepTimerEnabled(ctx)) {
+            "Таймер ${SettingsManager.getSleepTimerDuration(ctx)} мин"
+        } else {
+            "Таймер выкл."
+        }
+        rootView.findViewById<TextView>(R.id.tvSummaryAudio)?.text = "Скорость $speedLabel · $sleepLabel"
     }
 
     override fun onDestroyView() {
@@ -1392,6 +1588,9 @@ class SettingsBottomSheet : DialogFragment() {
         warmBtnEvening?.setTextColor(if (currentWarmth in 36..62) Color.parseColor("#F3D69B") else textSecondaryColor)
         warmBtnNight?.background = createPresetChipBg(currentWarmth >= 63)
         warmBtnNight?.setTextColor(if (currentWarmth >= 63) Color.parseColor("#F3D69B") else textSecondaryColor)
+
+        // Keep accordion card subtitles & active rim in sync after theme/font changes
+        refreshAccordionSummaries()
     }
 
     override fun onStart() {

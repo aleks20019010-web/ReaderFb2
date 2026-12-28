@@ -22,7 +22,7 @@
     <string name="extra_dim_desc">Bildschirm unter Minimum verdunkeln</string>
     <string name="extra_dim_intensity">Dimmstufe</string>
     <string name="silent_mode_title">Stiller Modus</string>
-    <string name="silent_mode_desc">Stummschalten von Benachrichtigungen/Vibration bei hoher Geschwindigkeit (&gt;400 Z/Min) und sanftes Aufwachen beim Einschlafen (&lt;100 Z/Min nach 2 Min)</string>
+    <string name="silent_mode_desc">Stummschalten von Benachrichtigungen/Vibration bei hoher Geschwindigkeit (&gt;400 Z/Min) und sanftes Aufwachen beim Einschlafen (&lt;100 Z/Min nach 4 Min)</string>
     <string name="bedtime_mode_title">Schlafzeit-Modus (Bedtime Mode)</string>
     <string name="bedtime_mode_desc" formatted="false">Sofortiges Nachtprofil: Schwarzes Design, Bernsteinfilter 50%, Extra Dunkel 30% und 30 Min Timer</string>
     <string name="bedtime_mode_activated">Schlafzeit-Modus aktiviert! Viel Spaß beim Lesen 🌙</string>

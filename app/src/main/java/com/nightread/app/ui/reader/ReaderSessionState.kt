@@ -1151,7 +1151,28 @@ internal fun rememberReaderSessionState(
         state.webViewRef?.evaluateJavascript("if (window.nextPage) { window.nextPage(); }", null)
     }
 
+    val awakeLifecycleOwner = LocalLifecycleOwner.current
+    var isReaderResumed by remember(awakeLifecycleOwner) {
+        mutableStateOf(awakeLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(awakeLifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isReaderResumed = true
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP,
+                Lifecycle.Event.ON_DESTROY -> isReaderResumed = false
+                else -> Unit
+            }
+        }
+        awakeLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            awakeLifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     LaunchedEffect(
+        isReaderResumed,
         state.isSilentModeEnabled,
         state.isAutoScrollEnabled,
         state.isAutoScrollPaused,
@@ -1159,6 +1180,12 @@ internal fun rememberReaderSessionState(
         ttsState.isPlaying
     ) {
         val act = context as? Activity
+        if (!isReaderResumed) {
+            try {
+                act?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } catch (_: Exception) {}
+            return@LaunchedEffect
+        }
         val keepAwake = state.isSilentModeEnabled || (state.isAutoScrollEnabled && !state.isAutoScrollPaused)
         if (!keepAwake) {
             try {
@@ -1172,10 +1199,16 @@ internal fun rememberReaderSessionState(
         if (!state.isSilentModeEnabled || ttsState.isPlaying) {
             return@LaunchedEffect
         }
-        delay(2 * 60 * 1000L)
+        delay(4 * 60 * 1000L)
+        if (!awakeLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            return@LaunchedEffect
+        }
         state.triggerVibration(true)
         while (true) {
             delay(60 * 1000L)
+            if (!awakeLifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                return@LaunchedEffect
+            }
             state.triggerVibration(true)
         }
     }

@@ -22,7 +22,7 @@
     <string name="extra_dim_desc">Dim screen below system minimum</string>
     <string name="extra_dim_intensity">Dim level</string>
     <string name="silent_mode_title">Silent Mode</string>
-    <string name="silent_mode_desc">Mute notifications/vibration at high speed (>400 c/min) and gentle wake-up shake if falling asleep/thoughtful (&lt;100 c/min after 2 min)</string>
+    <string name="silent_mode_desc">Mute notifications/vibration at high speed (>400 c/min) and gentle wake-up shake if falling asleep/thoughtful (&lt;100 c/min after 4 min)</string>
     <string name="bedtime_mode_title">Bedtime Mode</string>
     <string name="bedtime_mode_desc" formatted="false">Instant night profile: black theme, amber filter 50%, extra dim 30%, and 30 min timer</string>
     <string name="bedtime_mode_activated">Bedtime Mode activated! Happy reading 🌙</string>

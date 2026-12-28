@@ -25,7 +25,7 @@
     <string name="extra_dim_desc">Затемнение экрана ниже системного минимума</string>
     <string name="extra_dim_intensity">Степень затемнения</string>
     <string name="silent_mode_title">Антисон (вибробудильник)</string>
-    <string name="silent_mode_desc">Вибровстряска при засыпании</string>
+    <string name="silent_mode_desc">Вибровстряска при засыпании (через 4 мин)</string>
     <string name="distraction_free_title">Режим «Без отвлечений»</string>
     <string name="distraction_free_desc">Скрывает панели и системные элементы для максимального погружения в текст</string>
     <string name="bedtime_mode_title">Режим сна (Bedtime Mode)</string>
