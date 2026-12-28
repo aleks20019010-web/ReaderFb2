@@ -275,7 +275,7 @@ class AdditionalParsersAndConvertersTest {
         )
 
         assertTrue(html.contains("--bg-color: #121212;"))
-        assertTrue(html.contains("--font-family: 'Literata', serif;"))
+        assertTrue(html.contains("--font-family: 'NR-Literata', 'Noto Serif', serif;"))
         assertTrue(html.contains("<div class='epigraph'>"))
         assertTrue(html.contains("<em>курсив</em>"))
         assertTrue(html.contains("<strong>жирный</strong>"))
@@ -323,7 +323,7 @@ class AdditionalParsersAndConvertersTest {
 
         assertTrue(html.contains("--bg-color: #000000;"))
         assertTrue(html.contains("--text-color: #FFFFFF;"))
-        assertTrue(html.contains("--font-family: 'EB Garamond', serif;"))
+        assertTrue(html.contains("--font-family: 'NR-EBGaramond', 'Noto Serif', serif;"))
         assertTrue(html.contains("--font-weight: 700;"))
         assertTrue(html.contains("<h1 id=\"p_0\">Заголовок</h1>"))
         assertTrue(html.contains("<p id=\"p_1\" class=\"lead\">Первый абзац</p>"))
