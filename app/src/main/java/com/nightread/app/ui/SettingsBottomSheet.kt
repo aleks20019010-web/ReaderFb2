@@ -145,62 +145,99 @@ class SettingsBottomSheet : DialogFragment() {
             }
         }
 
-        // 2. Font Selection Chips — distinct Cyrillic-supported WebView fonts
-        val fontOptions = listOf("Roboto", "Roboto Condensed", "Georgia", "Monospace")
-        val fontShortLabels = listOf("Roboto", "Condensed", "Georgia", "Mono")
+        // 2. Font Selection Dropdown — all 10 Cyrillic-supported fonts (9 bundled TTFs + Georgia)
+        val fontOptions = listOf(
+            "Merriweather",
+            "Literata",
+            "Lora",
+            "EB Garamond",
+            "PT Serif",
+            "Spectral",
+            "Georgia",
+            "Roboto",
+            "Roboto Condensed",
+            "Monospace"
+        )
+        val fontDisplayLabels = listOf(
+            "Merriweather",
+            "Literata",
+            "Lora",
+            "EB Garamond",
+            "PT Serif",
+            "Spectral",
+            "Georgia",
+            "Roboto",
+            "Roboto Condensed",
+            "JetBrains Mono"
+        )
         fun normalizeFontOption(raw: String): String {
             return when (raw.trim().lowercase()) {
+                "merriweather" -> "Merriweather"
+                "literata" -> "Literata"
+                "lora" -> "Lora"
+                "eb garamond", "eb_garamond", "garamond" -> "EB Garamond"
+                "pt serif", "pt_serif" -> "PT Serif"
+                "spectral" -> "Spectral"
+                "georgia", "serif", "times new roman" -> "Georgia"
                 "roboto condensed", "sans-serif-condensed" -> "Roboto Condensed"
                 "roboto", "sansserif", "sans-serif", "default", "opendyslexic" -> "Roboto"
-                "monospace" -> "Monospace"
-                else -> "Georgia"
+                "monospace", "jetbrains mono", "jetbrains_mono" -> "Monospace"
+                else -> "Merriweather"
             }
         }
         val fontTypefaceCache = mutableMapOf<String, Typeface>()
         fun resolvePreviewTypeface(fontName: String): Typeface {
             return fontTypefaceCache.getOrPut(fontName) {
-                when (fontName) {
-                    "Roboto" -> runCatching {
-                        androidx.core.content.res.ResourcesCompat.getFont(context, R.font.roboto)
-                    }.getOrNull() ?: Typeface.SANS_SERIF
-                    "Roboto Condensed" -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
-                    "Georgia" -> Typeface.SERIF
-                    "Monospace" -> runCatching {
-                        androidx.core.content.res.ResourcesCompat.getFont(context, R.font.jetbrains_mono)
-                    }.getOrNull() ?: Typeface.MONOSPACE
-                    else -> Typeface.SANS_SERIF
+                val resId = when (fontName) {
+                    "Merriweather" -> R.font.merriweather
+                    "Literata" -> R.font.literata
+                    "Lora" -> R.font.lora
+                    "EB Garamond" -> R.font.eb_garamond
+                    "PT Serif" -> R.font.pt_serif
+                    "Spectral" -> R.font.spectral
+                    "Roboto" -> R.font.roboto
+                    "Roboto Condensed" -> R.font.roboto_condensed
+                    "Monospace" -> R.font.jetbrains_mono
+                    else -> 0
+                }
+                if (resId != 0) {
+                    runCatching {
+                        androidx.core.content.res.ResourcesCompat.getFont(context, resId)
+                    }.getOrNull() ?: if (fontName == "Monospace") Typeface.MONOSPACE else Typeface.SERIF
+                } else {
+                    Typeface.SERIF
                 }
             }
         }
-        val hsvFontChips = view.findViewById<HorizontalScrollView>(R.id.hsvFontChips)
-        val chipGroupFont = view.findViewById<LinearLayout>(R.id.chipGroupFont)
-        val fontChipViews = mutableMapOf<String, View>()
-        fun updateFontChipSelection(selectedKey: String) {
-            fontChipViews.forEach { (key, chip) ->
-                styleGlassChip(chip, key == selectedKey)
-            }
-        }
+        val spinnerFont = view.findViewById<Spinner>(R.id.spinnerFont)
         val currentFontNormalized = normalizeFontOption(SettingsManager.getFontFamily(context))
-        chipGroupFont?.removeAllViews()
-        fontOptions.forEachIndexed { idx, fontKey ->
-            val chip = createGlassChip(
-                label = fontShortLabels[idx],
-                previewTypeface = resolvePreviewTypeface(fontKey)
-            )
-            chip.setOnClickListener {
-                it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                if (normalizeFontOption(SettingsManager.getFontFamily(context)) != fontKey) {
-                    SettingsManager.setFontFamily(context, fontKey)
-                    applyThemeColors(SettingsManager.getReadingTheme(context), view)
+        val initialFontIdx = fontOptions.indexOf(currentFontNormalized).coerceAtLeast(0)
+        var lastConfirmedFontIdx = initialFontIdx
+        spinnerFont?.let { spinner ->
+            GlassSpinnerAdapter.attach(
+                spinner = spinner,
+                items = fontDisplayLabels,
+                typefaceProvider = { label ->
+                    val idx = fontDisplayLabels.indexOf(label)
+                    val key = fontOptions.getOrElse(idx) { "Merriweather" }
+                    resolvePreviewTypeface(key)
                 }
-                updateFontChipSelection(fontKey)
-                scrollChipIntoView(hsvFontChips, chip)
+            )
+            spinner.setSelection(initialFontIdx, false)
+            spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, itemView: View?, position: Int, id: Long) {
+                    if (position == lastConfirmedFontIdx) return
+                    lastConfirmedFontIdx = position
+                    val fontKey = fontOptions.getOrNull(position) ?: return
+                    if (normalizeFontOption(SettingsManager.getFontFamily(context)) != fontKey) {
+                        SettingsManager.setFontFamily(context, fontKey)
+                        applyThemeColors(SettingsManager.getReadingTheme(context), view)
+                    }
+                    refreshAccordionSummaries()
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
-            fontChipViews[fontKey] = chip
-            chipGroupFont?.addView(chip)
         }
-        updateFontChipSelection(currentFontNormalized)
-        scrollChipIntoView(hsvFontChips, fontChipViews[currentFontNormalized])
 
         // 3. Font Size (SeekBar + Quick Stepper Buttons on main menu)
         val tvFontSizeValue = view.findViewById<TextView>(R.id.tvFontSizeValue)
@@ -1335,9 +1372,15 @@ class SettingsBottomSheet : DialogFragment() {
 
         // 2. Текст и вёрстка
         val fontLabel = when (SettingsManager.getFontFamily(ctx).trim().lowercase()) {
+            "merriweather" -> "Merriweather"
+            "literata" -> "Literata"
+            "lora" -> "Lora"
+            "eb garamond", "eb_garamond", "garamond" -> "EB Garamond"
+            "pt serif", "pt_serif" -> "PT Serif"
+            "spectral" -> "Spectral"
             "roboto condensed", "sans-serif-condensed" -> "Condensed"
             "roboto", "sansserif", "sans-serif", "default", "opendyslexic" -> "Roboto"
-            "monospace" -> "Mono"
+            "monospace", "jetbrains mono", "jetbrains_mono" -> "JetBrains Mono"
             else -> "Georgia"
         }
         val sizePt = SettingsManager.getFontSize(ctx).toInt().coerceIn(14, 28)

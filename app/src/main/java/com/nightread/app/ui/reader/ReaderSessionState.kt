@@ -248,9 +248,9 @@ internal class ReaderSessionState(
     val mappedFontFamily: FontFamily
         get() = when (fontFamilyStr) {
             "Default" -> FontFamily.Default
-            "Merriweather", "Serif", "Georgia", "Times New Roman", "Lora", "EB Garamond", "Literata" -> FontFamily.Serif
+            "Merriweather", "Serif", "Georgia", "Times New Roman", "Lora", "EB Garamond", "Literata", "PT Serif", "Spectral" -> FontFamily.Serif
             "Roboto", "Roboto Condensed", "SansSerif", "OpenDyslexic" -> FontFamily.SansSerif
-            "Monospace" -> FontFamily.Monospace
+            "Monospace", "JetBrains Mono" -> FontFamily.Monospace
             else -> FontFamily.Default
         }
 

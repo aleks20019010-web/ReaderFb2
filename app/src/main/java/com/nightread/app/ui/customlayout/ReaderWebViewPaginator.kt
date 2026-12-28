@@ -72,6 +72,15 @@ object ReaderWebViewPaginator {
                 <meta charset="UTF-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
                 <style>
+                    @font-face { font-family: 'NR-Merriweather'; src: url('https://nightread.fonts/merriweather.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+                    @font-face { font-family: 'NR-Literata'; src: url('https://nightread.fonts/literata.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+                    @font-face { font-family: 'NR-Lora'; src: url('https://nightread.fonts/lora.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+                    @font-face { font-family: 'NR-EBGaramond'; src: url('https://nightread.fonts/eb_garamond.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+                    @font-face { font-family: 'NR-PTSerif'; src: url('https://nightread.fonts/pt_serif.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+                    @font-face { font-family: 'NR-Spectral'; src: url('https://nightread.fonts/spectral.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+                    @font-face { font-family: 'NR-Roboto'; src: url('https://nightread.fonts/roboto.ttf') format('truetype'); font-weight: 100 900; font-style: normal; font-display: swap; }
+                    @font-face { font-family: 'NR-RobotoCondensed'; src: url('https://nightread.fonts/roboto_condensed.ttf') format('truetype'); font-weight: 100 900; font-style: normal; font-display: swap; }
+                    @font-face { font-family: 'NR-JetBrainsMono'; src: url('https://nightread.fonts/jetbrains_mono.ttf') format('truetype'); font-weight: 100 900; font-style: normal; font-display: swap; }
                     * {
                         box-sizing: border-box;
                         margin: 0;
@@ -1281,22 +1290,22 @@ object ReaderWebViewPaginator {
                     };
 
                     function resolveFontStackJs(fontFamily) {
-                        var f = (fontFamily || '').toLowerCase();
-                        if (f === 'roboto condensed' || f === 'sans-serif-condensed') {
-                            return "'sans-serif-condensed', 'Roboto Condensed', sans-serif";
-                        }
-                        if (f === 'roboto' || f === 'sansserif' || f === 'sans-serif' || f === 'default' || f === 'opendyslexic') {
-                            return "'Roboto', 'Noto Sans', sans-serif";
-                        }
-                        if (f === 'monospace') {
-                            return "'Roboto Mono', 'Droid Sans Mono', monospace";
-                        }
-                        return "'Noto Serif', 'Droid Serif', Georgia, serif";
+                        var f = (fontFamily || '').trim().toLowerCase();
+                        if (f === 'merriweather') return "'NR-Merriweather', 'Noto Serif', serif";
+                        if (f === 'literata') return "'NR-Literata', 'Noto Serif', serif";
+                        if (f === 'lora') return "'NR-Lora', 'Noto Serif', serif";
+                        if (f === 'eb garamond' || f === 'eb_garamond' || f === 'garamond') return "'NR-EBGaramond', 'Noto Serif', serif";
+                        if (f === 'pt serif' || f === 'pt_serif') return "'NR-PTSerif', 'Noto Serif', serif";
+                        if (f === 'spectral') return "'NR-Spectral', 'Noto Serif', serif";
+                        if (f === 'roboto condensed' || f === 'sans-serif-condensed') return "'NR-RobotoCondensed', 'sans-serif-condensed', sans-serif";
+                        if (f === 'roboto' || f === 'sansserif' || f === 'sans-serif' || f === 'default' || f === 'opendyslexic') return "'NR-Roboto', 'Noto Sans', sans-serif";
+                        if (f === 'monospace' || f === 'jetbrains mono' || f === 'jetbrains_mono') return "'NR-JetBrainsMono', 'Roboto Mono', monospace";
+                        return "Georgia, 'Noto Serif', 'Droid Serif', serif";
                     }
 
                     function isVariableSansJs(fontFamily) {
-                        var f = (fontFamily || '').toLowerCase();
-                        return (f === 'roboto' || f === 'roboto condensed' || f === 'sans-serif-condensed' || f === 'sansserif' || f === 'sans-serif' || f === 'default');
+                        var f = (fontFamily || '').trim().toLowerCase();
+                        return (f === 'roboto' || f === 'roboto condensed' || f === 'sans-serif-condensed' || f === 'sansserif' || f === 'sans-serif' || f === 'default' || f === 'monospace' || f === 'jetbrains mono' || f === 'jetbrains_mono');
                     }
 
                     function computeWeightCssJs(fontFamily, rawWeight) {
@@ -1372,6 +1381,12 @@ object ReaderWebViewPaginator {
                             'code, sup, sub, a.footnote-ref, a.footnote-ref *, .footnote-ref, .note { -webkit-text-stroke: 0px transparent !important; } ' +
                             'img { max-width: calc(100% - ' + (leftPaddingDp + rightPaddingDp) + 'px) !important; max-height: calc(100vh - ' + (topPaddingDp + bottomPaddingDp + 28) + 'px) !important; } ' +
                             'a.footnote-ref, a.footnote-ref *, .footnote-ref, .note { color: ' + (isDarkNow ? '#E5C07B' : '#B47218') + ' !important; background-color: ' + (isDarkNow ? 'rgba(229,192,123,0.12)' : 'rgba(180,114,24,0.10)') + ' !important; text-decoration: underline !important; }';
+
+                        if (document.fonts && document.fonts.ready) {
+                            document.fonts.ready.then(function() {
+                                syncViewportMetrics();
+                            });
+                        }
 
                         styleReflowRaf1 = requestAnimationFrame(function() {
                             styleReflowRaf1 = null;
@@ -2607,17 +2622,23 @@ object ReaderWebViewPaginator {
 
     private fun resolveCssFontStack(fontFamily: String): String {
         return when (fontFamily.trim().lowercase()) {
-            "roboto condensed", "sans-serif-condensed" -> "'sans-serif-condensed', 'Roboto Condensed', sans-serif"
-            "roboto", "sansserif", "sans-serif", "default", "opendyslexic" -> "'Roboto', 'Noto Sans', sans-serif"
-            "monospace" -> "'Roboto Mono', 'Droid Sans Mono', monospace"
-            else -> "'Noto Serif', 'Droid Serif', Georgia, serif"
+            "merriweather" -> "'NR-Merriweather', 'Noto Serif', serif"
+            "literata" -> "'NR-Literata', 'Noto Serif', serif"
+            "lora" -> "'NR-Lora', 'Noto Serif', serif"
+            "eb garamond", "eb_garamond", "garamond" -> "'NR-EBGaramond', 'Noto Serif', serif"
+            "pt serif", "pt_serif" -> "'NR-PTSerif', 'Noto Serif', serif"
+            "spectral" -> "'NR-Spectral', 'Noto Serif', serif"
+            "roboto condensed", "sans-serif-condensed" -> "'NR-RobotoCondensed', 'sans-serif-condensed', sans-serif"
+            "roboto", "sansserif", "sans-serif", "default", "opendyslexic" -> "'NR-Roboto', 'Noto Sans', sans-serif"
+            "monospace", "jetbrains mono", "jetbrains_mono" -> "'NR-JetBrainsMono', 'Roboto Mono', monospace"
+            else -> "Georgia, 'Noto Serif', 'Droid Serif', serif"
         }
     }
 
     private fun computeFontWeightCss(fontFamily: String, rawWeight: Float): String {
         val w = rawWeight.toInt().coerceIn(100, 900)
         val isVarSans = when (fontFamily.trim().lowercase()) {
-            "roboto", "roboto condensed", "sans-serif-condensed", "sansserif", "sans-serif", "default" -> true
+            "roboto", "roboto condensed", "sans-serif-condensed", "sansserif", "sans-serif", "default", "monospace", "jetbrains mono", "jetbrains_mono" -> true
             else -> false
         }
         if (isVarSans) {
@@ -2646,7 +2667,7 @@ object ReaderWebViewPaginator {
         val imp = if (important) " !important" else ""
         val w = rawWeight.toInt().coerceIn(100, 900)
         val isVarSans = when (fontFamily.trim().lowercase()) {
-            "roboto", "roboto condensed", "sans-serif-condensed", "sansserif", "sans-serif", "default" -> true
+            "roboto", "roboto condensed", "sans-serif-condensed", "sansserif", "sans-serif", "default", "monospace", "jetbrains mono", "jetbrains_mono" -> true
             else -> false
         }
         if (isVarSans) {
