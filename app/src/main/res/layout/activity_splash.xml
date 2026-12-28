@@ -27,7 +27,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="40dp"
             android:text="N I G H T R E A D"
-            android:textColor="@color/sync_header"
+            android:textColor="#F4E1B5"
             android:textSize="24sp"
             android:fontFamily="sans-serif-thin"
             android:letterSpacing="0.35" />
@@ -79,7 +79,7 @@
                         android:layout_height="match_parent"
                         android:alpha="0.3"
                         android:background="@drawable/bg_circle_light"
-                        android:backgroundTint="@color/accent" />
+                        android:backgroundTint="#E5C07B" />
 
                     <ImageView
                         android:id="@+id/iv_splash_logo"
@@ -110,7 +110,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="6dp"
                     android:text="@string/app_mood_subtitle"
-                    android:textColor="@color/sync_header"
+                    android:textColor="#D9E5C07B"
                     android:textSize="11sp"
                     android:fontFamily="sans-serif"
                     android:letterSpacing="0.2" />

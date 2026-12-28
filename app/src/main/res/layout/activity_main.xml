@@ -46,32 +46,86 @@
                 android:layout_weight="1"
                 android:background="@android:color/transparent"
                 app:backgroundTint="@android:color/transparent"
+                app:headerLayout="@layout/nav_drawer_header"
+                app:itemHorizontalPadding="18dp"
+                app:itemIconPadding="14dp"
+                app:itemShapeInsetEnd="12dp"
+                app:itemShapeInsetStart="12dp"
+                app:itemShapeInsetTop="3dp"
+                app:itemShapeInsetBottom="3dp"
                 app:menu="@menu/menu_drawer" />
 
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
-                android:background="@color/divider"
-                android:layout_marginStart="16dp"
-                android:layout_marginEnd="16dp" />
-
-            <!-- Custom button at the bottom -->
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btn_searchfloor"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
                 android:layout_marginStart="16dp"
                 android:layout_marginEnd="16dp"
-                android:layout_marginTop="12dp"
-                android:layout_marginBottom="16dp"
-                android:text="SearchFloor"
-                android:textColor="@color/btn_text"
-                app:backgroundTint="@color/btn_bg"
-                app:cornerRadius="12dp"
-                app:icon="@drawable/ic_action_search"
-                app:iconTint="@color/btn_text"
-                app:iconGravity="textStart"
-                android:textAllCaps="false" />
+                android:background="@color/divider" />
+
+            <!-- External SearchFloor card anchored at bottom of drawer -->
+            <LinearLayout
+                android:id="@+id/btn_searchfloor"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="14dp"
+                android:layout_marginTop="10dp"
+                android:layout_marginEnd="14dp"
+                android:layout_marginBottom="14dp"
+                android:background="@drawable/bg_searchfloor_card"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="10dp">
+
+                <FrameLayout
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/bg_glass_circle_action">
+
+                    <ImageView
+                        android:layout_width="17dp"
+                        android:layout_height="17dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_action_search"
+                        app:tint="#E5C07B" />
+                </FrameLayout>
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="11dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="SearchFloor"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="1dp"
+                        android:text="Поиск книг · searchfloor.org"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:layout_marginStart="8dp"
+                    android:alpha="0.85"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_open_external"
+                    app:tint="#E5C07B" />
+            </LinearLayout>
 
         </LinearLayout>
     </FrameLayout>

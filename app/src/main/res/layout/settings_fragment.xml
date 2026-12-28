@@ -37,21 +37,21 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:layout_marginBottom="8dp"
+                android:letterSpacing="0.08"
                 android:text="@string/settings_section_language"
-                android:textColor="@color/text_secondary"
+                android:textColor="#E5C07B"
                 android:textSize="12sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.1" />
+                android:textStyle="bold" />
 
-            <!-- Language Selector (Spinner) -->
+            <!-- Language Selector (Segmented Chips) -->
             <LinearLayout
                 android:id="@+id/layoutLanguage"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginVertical="6dp"
+                android:background="@drawable/bg_glass_panel_90"
                 android:orientation="vertical"
-                android:padding="12dp"
-                android:background="@drawable/bg_glass_panel_90">
+                android:padding="12dp">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -64,21 +64,17 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:layout_marginBottom="10dp"
                     android:text="@string/settings_language_desc"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginBottom="8dp" />
+                    android:textSize="12sp" />
 
-                <Spinner
-                    android:id="@+id/spinnerLanguage"
+                <LinearLayout
+                    android:id="@+id/chipGroupLanguage"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:background="@drawable/bg_glass_spinner"
-                    android:backgroundTint="@null"
-                    android:spinnerMode="dropdown"
-                    android:popupBackground="@drawable/bg_glass_dropdown_popup"
-                    android:textColor="@color/text_primary" />
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
             </LinearLayout>
 
             <!-- ================= ЯНДЕКС ДИСК СИНХРОНИЗАЦИЯ ================= -->
@@ -87,11 +83,11 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 android:layout_marginBottom="8dp"
+                android:letterSpacing="0.08"
                 android:text="@string/settings_yandex_sync_title"
-                android:textColor="@color/text_secondary"
+                android:textColor="#E5C07B"
                 android:textSize="12sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.1" />
+                android:textStyle="bold" />
 
             <!-- Switch Auto-Sync -->
             <RelativeLayout
@@ -131,7 +127,7 @@
                         android:id="@+id/tvYandexAutoSyncStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textColor="@color/accent"
+                        android:textColor="#E5C07B"
                         android:textSize="11sp"
                         android:layout_marginTop="4dp"
                         android:visibility="gone" />
@@ -147,15 +143,15 @@
                     app:thumbTint="@color/switch_thumb_tint" />
             </RelativeLayout>
 
-            <!-- Sync Period Selector (Spinner) -->
+            <!-- Sync Period Selector (Segmented Chips) -->
             <LinearLayout
                 android:id="@+id/layoutSyncPeriod"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginVertical="6dp"
+                android:background="@drawable/bg_glass_panel_90"
                 android:orientation="vertical"
-                android:padding="12dp"
-                android:background="@drawable/bg_glass_panel_90">
+                android:padding="12dp">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -168,21 +164,17 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:layout_marginBottom="10dp"
                     android:text="@string/settings_sync_period_desc"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginBottom="8dp" />
+                    android:textSize="12sp" />
 
-                <Spinner
-                    android:id="@+id/spinnerSyncPeriod"
+                <LinearLayout
+                    android:id="@+id/chipGroupSyncPeriod"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:background="@drawable/bg_glass_spinner"
-                    android:backgroundTint="@null"
-                    android:spinnerMode="dropdown"
-                    android:popupBackground="@drawable/bg_glass_dropdown_popup"
-                    android:textColor="@color/text_primary" />
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
             </LinearLayout>
 
             <!-- Sync Start Time Picker Button -->
@@ -230,7 +222,7 @@
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true"
                     android:text="03:00"
-                    android:textColor="@color/accent"
+                    android:textColor="#E5C07B"
                     android:textSize="16sp"
                     android:textStyle="bold" />
             </RelativeLayout>
@@ -241,11 +233,11 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 android:layout_marginBottom="8dp"
+                android:letterSpacing="0.08"
                 android:text="@string/settings_karadav_sync_title"
-                android:textColor="@color/text_secondary"
+                android:textColor="#E5C07B"
                 android:textSize="12sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.1" />
+                android:textStyle="bold" />
 
             <!-- Switch KaraDAV Auto-Sync -->
             <RelativeLayout
@@ -284,7 +276,7 @@
                         android:id="@+id/tvKaraDavAutoSyncStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textColor="@color/accent"
+                        android:textColor="#E5C07B"
                         android:textSize="11sp"
                         android:layout_marginTop="4dp"
                         android:visibility="gone" />
@@ -300,14 +292,14 @@
                     app:thumbTint="@color/switch_thumb_tint" />
             </RelativeLayout>
 
-            <!-- KaraDAV Sync Period Selector -->
+            <!-- KaraDAV Sync Period Selector (Segmented Chips) -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginVertical="6dp"
+                android:background="@drawable/bg_glass_panel_90"
                 android:orientation="vertical"
-                android:padding="12dp"
-                android:background="@drawable/bg_glass_panel_90">
+                android:padding="12dp">
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -320,21 +312,17 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:layout_marginBottom="10dp"
                     android:text="@string/settings_sync_period_desc"
                     android:textColor="@color/text_secondary"
-                    android:textSize="12sp"
-                    android:layout_marginTop="2dp"
-                    android:layout_marginBottom="8dp" />
+                    android:textSize="12sp" />
 
-                <Spinner
-                    android:id="@+id/spinnerKaraDavSyncPeriod"
+                <LinearLayout
+                    android:id="@+id/chipGroupKaraDavSyncPeriod"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:background="@drawable/bg_glass_spinner"
-                    android:backgroundTint="@null"
-                    android:spinnerMode="dropdown"
-                    android:popupBackground="@drawable/bg_glass_dropdown_popup"
-                    android:textColor="@color/text_primary" />
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal" />
             </LinearLayout>
 
             <!-- KaraDAV Sync Start Time Picker Button -->
@@ -382,7 +370,7 @@
                     android:layout_alignParentEnd="true"
                     android:layout_centerVertical="true"
                     android:text="03:00"
-                    android:textColor="@color/accent"
+                    android:textColor="#E5C07B"
                     android:textSize="16sp"
                     android:textStyle="bold" />
             </RelativeLayout>
@@ -393,11 +381,11 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
                 android:layout_marginBottom="8dp"
+                android:letterSpacing="0.08"
                 android:text="@string/settings_section_library"
-                android:textColor="@color/text_secondary"
+                android:textColor="#E5C07B"
                 android:textSize="12sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.1" />
+                android:textStyle="bold" />
 
             <!-- Scan library -->
             <com.google.android.material.button.MaterialButton
@@ -413,7 +401,7 @@
                 app:iconGravity="textStart"
                 android:textColor="@color/text_primary"
                 app:backgroundTint="@color/glass_bg_90"
-                app:strokeColor="@color/glass_stroke"
+                app:strokeColor="#59E5C07B"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="14dp"
                 app:iconTint="@color/text_primary" />
@@ -470,7 +458,7 @@
                 app:strokeColor="@color/glass_stroke"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="14dp"
-                app:icon="@android:drawable/ic_menu_search"
+                app:icon="@drawable/ic_action_search"
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
 
@@ -489,11 +477,11 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="20dp"
                 android:layout_marginBottom="8dp"
+                android:letterSpacing="0.08"
                 android:text="РЕЗЕРВНОЕ КОПИРОВАНИЕ И ОБСЛУЖИВАНИЕ"
-                android:textColor="@color/text_secondary"
+                android:textColor="#E5C07B"
                 android:textSize="12sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.1" />
+                android:textStyle="bold" />
 
             <!-- Export Backup -->
             <com.google.android.material.button.MaterialButton
@@ -510,7 +498,7 @@
                 app:strokeColor="@color/glass_stroke"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="14dp"
-                app:icon="@android:drawable/ic_menu_save"
+                app:icon="@drawable/ic_backup_export"
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
 
@@ -538,7 +526,7 @@
                 app:strokeColor="@color/glass_stroke"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="14dp"
-                app:icon="@android:drawable/ic_menu_upload"
+                app:icon="@drawable/ic_backup_restore"
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
 
@@ -566,7 +554,7 @@
                 app:strokeColor="@color/glass_stroke"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="14dp"
-                app:icon="@android:drawable/stat_notify_sync"
+                app:icon="@drawable/ic_action_refresh"
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
 
@@ -594,7 +582,7 @@
                 app:strokeColor="#99D94A4A"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="14dp"
-                app:icon="@android:drawable/ic_menu_delete"
+                app:icon="@drawable/ic_action_delete"
                 app:iconGravity="textStart"
                 app:iconTint="@color/status_error" />
 
@@ -622,7 +610,7 @@
                 app:strokeColor="@color/glass_stroke"
                 app:rippleColor="@color/accent_light"
                 app:cornerRadius="14dp"
-                app:icon="@android:drawable/ic_dialog_email"
+                app:icon="@drawable/ic_bug_report_clean"
                 app:iconGravity="textStart"
                 app:iconTint="@color/text_primary" />
 

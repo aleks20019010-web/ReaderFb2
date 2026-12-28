@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
@@ -213,7 +214,17 @@ private fun GlobalSearchSheetContent(
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
             .background(GlassSheetBg)
-            .border(1.dp, GlassBorder, RoundedCornerShape(24.dp))
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        GoldAccent.copy(alpha = 0.65f),
+                        Color(0x33B0BEC5),
+                        GlassBorder
+                    )
+                ),
+                shape = RoundedCornerShape(24.dp)
+            )
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Row(

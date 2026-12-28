@@ -8,6 +8,11 @@
         android:endColor="#CC030712"
         android:type="linear" />
     
+    <!-- Subtle warm gold glass rim -->
+    <stroke
+        android:width="1dp"
+        android:color="#4DE5C07B" />
+
     <!-- Smooth elegant rounded corners -->
     <corners android:radius="24dp" />
 </shape>

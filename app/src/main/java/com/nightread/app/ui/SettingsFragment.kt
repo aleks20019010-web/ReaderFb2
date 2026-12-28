@@ -111,32 +111,87 @@ class SettingsFragment : Fragment() {
 
 
 
-        // --- ЯЗЫК ИНТЕРФЕЙСА ---
-        val spinnerLanguage = view.findViewById<Spinner>(R.id.spinnerLanguage)
-        val languages = listOf(
-            getString(R.string.language_russian),
-            getString(R.string.language_english),
-            getString(R.string.language_german)
-        )
-        val languageCodes = listOf("ru", "en", "de")
+        val density = resources.displayMetrics.density
+        val strokePx = (1f * density).toInt().coerceAtLeast(1)
 
-        GlassSpinnerAdapter.attach(spinnerLanguage, languages)
-
-        val currentLang = SettingsManager.getLanguage(ctx)
-        val langIndex = languageCodes.indexOf(currentLang).coerceAtLeast(0)
-        spinnerLanguage.setSelection(langIndex, false)
-
-        spinnerLanguage.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
-                val selectedLang = languageCodes[position]
-                if (SettingsManager.getLanguage(ctx) != selectedLang) {
-                    SettingsManager.setLanguage(ctx, selectedLang)
-                    val localeList = androidx.core.os.LocaleListCompat.forLanguageTags(selectedLang)
-                    androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(localeList)
-                    activity?.recreate()
+        fun <T> bindSegmentedChips(
+            container: LinearLayout?,
+            items: List<Pair<T, String>>,
+            selectedValue: T,
+            onSelect: (T) -> Unit
+        ) {
+            if (container == null) return
+            container.removeAllViews()
+            val chipViews = mutableMapOf<T, TextView>()
+            fun updateSelection(active: T) {
+                chipViews.forEach { (value, tv) ->
+                    val isSelected = value == active
+                    tv.background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                        cornerRadius = 11f * density
+                        if (isSelected) {
+                            setColor(android.graphics.Color.parseColor("#2EE5C07B"))
+                            setStroke(strokePx, android.graphics.Color.parseColor("#E5C07B"))
+                        } else {
+                            setColor(android.graphics.Color.parseColor("#CC1C253B"))
+                            setStroke(strokePx, android.graphics.Color.parseColor("#38E5C07B"))
+                        }
+                    }
+                    tv.setTextColor(
+                        android.graphics.Color.parseColor(if (isSelected) "#F3D69B" else "#CBD5E1")
+                    )
+                    tv.setTypeface(
+                        tv.typeface,
+                        if (isSelected) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL
+                    )
                 }
             }
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
+            items.forEachIndexed { idx, (value, label) ->
+                val tv = TextView(ctx).apply {
+                    text = label
+                    textSize = 13f
+                    gravity = android.view.Gravity.CENTER
+                    maxLines = 1
+                    isClickable = true
+                    isFocusable = true
+                    setPadding(0, (10 * density).toInt(), 0, (10 * density).toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f
+                    ).apply {
+                        if (idx < items.lastIndex) marginEnd = (8 * density).toInt()
+                    }
+                    setOnClickListener {
+                        it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                        updateSelection(value)
+                        onSelect(value)
+                    }
+                }
+                chipViews[value] = tv
+                container.addView(tv)
+            }
+            updateSelection(selectedValue)
+        }
+
+        // --- ЯЗЫК ИНТЕРФЕЙСА ---
+        val languageItems = listOf(
+            "ru" to getString(R.string.language_russian),
+            "en" to getString(R.string.language_english),
+            "de" to getString(R.string.language_german)
+        )
+        val currentLang = SettingsManager.getLanguage(ctx)
+        bindSegmentedChips(
+            container = view.findViewById(R.id.chipGroupLanguage),
+            items = languageItems,
+            selectedValue = currentLang
+        ) { selectedLang ->
+            if (SettingsManager.getLanguage(ctx) != selectedLang) {
+                SettingsManager.setLanguage(ctx, selectedLang)
+                val localeList = androidx.core.os.LocaleListCompat.forLanguageTags(selectedLang)
+                androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(localeList)
+                activity?.recreate()
+            }
         }
 
         // --- НАСТРОЙКИ БИБЛИОТЕКИ ---
@@ -197,36 +252,29 @@ class SettingsFragment : Fragment() {
         }
 
         val lang = SettingsManager.getLanguage(ctx)
-        val periods = when (lang) {
-            "en" -> listOf("1 day", "2 days", "3 days", "7 days")
-            "de" -> listOf("1 Tag", "2 Tage", "3 Tage", "7 Tage")
-            else -> listOf("1 день", "2 дня", "3 дня", "7 дней")
+        val periodItems = when (lang) {
+            "en" -> listOf(1 to "1 day", 2 to "2 days", 3 to "3 days", 7 to "7 days")
+            "de" -> listOf(1 to "1 Tag", 2 to "2 Tage", 3 to "3 Tage", 7 to "7 Tage")
+            else -> listOf(1 to "1 дн.", 2 to "2 дн.", 3 to "3 дн.", 7 to "7 дн.")
         }
-        val periodValues = listOf(1, 2, 3, 7)
-        val spinnerPeriod = view.findViewById<Spinner>(R.id.spinnerSyncPeriod)
-        GlassSpinnerAdapter.attach(spinnerPeriod, periods)
-
         val currentPeriodDays = SettingsManager.getAutoSyncIntervalDays(ctx)
-        val selectionIndex = periodValues.indexOf(currentPeriodDays).coerceAtLeast(0)
-        spinnerPeriod.setSelection(selectionIndex, false)
-
-        spinnerPeriod.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
-                val selectedDays = periodValues[position]
-                if (SettingsManager.getAutoSyncIntervalDays(ctx) != selectedDays) {
-                    SettingsManager.setAutoSyncIntervalDays(ctx, selectedDays)
-                    if (SettingsManager.isAutoSyncEnabled(ctx)) {
-                        com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
-                            context = ctx,
-                            forceReplace = true,
-                            targetProvider = com.nightread.app.data.SyncProvider.YANDEX_DISK,
-                            resetFromUserChange = true
-                        )
-                        refreshAutoSyncStatuses()
-                    }
+        bindSegmentedChips(
+            container = view.findViewById(R.id.chipGroupSyncPeriod),
+            items = periodItems,
+            selectedValue = currentPeriodDays
+        ) { selectedDays ->
+            if (SettingsManager.getAutoSyncIntervalDays(ctx) != selectedDays) {
+                SettingsManager.setAutoSyncIntervalDays(ctx, selectedDays)
+                if (SettingsManager.isAutoSyncEnabled(ctx)) {
+                    com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
+                        context = ctx,
+                        forceReplace = true,
+                        targetProvider = com.nightread.app.data.SyncProvider.YANDEX_DISK,
+                        resetFromUserChange = true
+                    )
+                    refreshAutoSyncStatuses()
                 }
             }
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
 
         val tvSyncTimeValue = view.findViewById<TextView>(R.id.tvSyncTimeValue)
@@ -288,30 +336,24 @@ class SettingsFragment : Fragment() {
             }
         }
 
-        val spinnerKaraDavPeriod = view.findViewById<Spinner>(R.id.spinnerKaraDavSyncPeriod)
-        GlassSpinnerAdapter.attach(spinnerKaraDavPeriod, periods)
-
         val currentKaraDavDays = SettingsManager.getKaraDavAutoSyncIntervalDays(ctx)
-        val karaDavSelectionIndex = periodValues.indexOf(currentKaraDavDays).coerceAtLeast(0)
-        spinnerKaraDavPeriod.setSelection(karaDavSelectionIndex, false)
-
-        spinnerKaraDavPeriod.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
-                val selectedDays = periodValues[position]
-                if (SettingsManager.getKaraDavAutoSyncIntervalDays(ctx) != selectedDays) {
-                    SettingsManager.setKaraDavAutoSyncIntervalDays(ctx, selectedDays)
-                    if (SettingsManager.isKaraDavAutoSyncEnabled(ctx)) {
-                        com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
-                            context = ctx,
-                            forceReplace = true,
-                            targetProvider = com.nightread.app.data.SyncProvider.KARADAV,
-                            resetFromUserChange = true
-                        )
-                        refreshAutoSyncStatuses()
-                    }
+        bindSegmentedChips(
+            container = view.findViewById(R.id.chipGroupKaraDavSyncPeriod),
+            items = periodItems,
+            selectedValue = currentKaraDavDays
+        ) { selectedDays ->
+            if (SettingsManager.getKaraDavAutoSyncIntervalDays(ctx) != selectedDays) {
+                SettingsManager.setKaraDavAutoSyncIntervalDays(ctx, selectedDays)
+                if (SettingsManager.isKaraDavAutoSyncEnabled(ctx)) {
+                    com.nightread.app.service.AutoSyncScheduler.scheduleAutoSync(
+                        context = ctx,
+                        forceReplace = true,
+                        targetProvider = com.nightread.app.data.SyncProvider.KARADAV,
+                        resetFromUserChange = true
+                    )
+                    refreshAutoSyncStatuses()
                 }
             }
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
 
         val tvKaraDavSyncTimeValue = view.findViewById<TextView>(R.id.tvKaraDavSyncTimeValue)

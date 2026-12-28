@@ -229,7 +229,7 @@ internal fun BoxScope.ReaderNextSeriesCard(
 @Composable
 internal fun BoxScope.ReaderStatusBarOverlay(
     visible: Boolean,
-    readingThemeStr: String,
+    isNightNow: Boolean,
     isStatusBarShowTimeLeft: Boolean,
     remainingTimeLabel: String,
     currentWebViewPage: Int,
@@ -248,7 +248,6 @@ internal fun BoxScope.ReaderStatusBarOverlay(
                 delay(30_000L)
             }
         }
-        val isNightNow = SettingsManager.isNightTheme(readingThemeStr.lowercase())
         val statusColor = if (isNightNow) Color(0xFFA8A49B).copy(alpha = 0.6f) else Color(0xFF3E3529).copy(alpha = 0.65f)
         val pct = if (totalWebViewPages > 1) ((currentWebViewPage + 1) * 100 / totalWebViewPages).coerceIn(0, 100) else 0
         Row(
@@ -853,7 +852,7 @@ private fun ReaderImageZoomOverlay(
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = Color(0xFF141B2D).copy(alpha = 0.84f),
-            border = BorderStroke(0.8.dp, Color(0x47B0BEC5)),
+            border = BorderStroke(0.8.dp, Color(0x52E5C07B)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()

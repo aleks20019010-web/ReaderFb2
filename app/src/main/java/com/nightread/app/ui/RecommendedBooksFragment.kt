@@ -167,9 +167,9 @@ private fun RecommendedBooksScreen(
                     drawRoundRect(
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                colorScheme.tertiary.copy(alpha = 0.7f),
-                                colorScheme.outline.copy(alpha = 0.2f),
-                                colorScheme.tertiary.copy(alpha = 0.5f)
+                                goldAccent.copy(alpha = 0.72f),
+                                colorScheme.outline.copy(alpha = 0.25f),
+                                colorScheme.tertiary.copy(alpha = 0.45f)
                             )
                         ),
                         cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
@@ -201,7 +201,7 @@ private fun RecommendedBooksScreen(
                         Icon(
                             imageVector = Icons.Default.Menu,
                             contentDescription = stringResource(R.string.drawer_recommended),
-                            tint = colorScheme.tertiary,
+                            tint = goldAccent,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -221,7 +221,7 @@ private fun RecommendedBooksScreen(
                         if (books.isNotEmpty()) {
                             Text(
                                 text = "${books.size} книг",
-                                color = colorScheme.secondary,
+                                color = goldAccent.copy(alpha = 0.85f),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium
                             )

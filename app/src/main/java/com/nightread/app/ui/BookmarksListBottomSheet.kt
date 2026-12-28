@@ -560,8 +560,9 @@ class BookmarksListBottomSheet : DialogFragment() {
         val textPrimaryColor = Color.parseColor("#F1F5F9")
         val textSecondaryColor = Color.parseColor("#94A3B8")
         val strokeSilver = Color.parseColor("#59B0BEC5")
+        val strokeGold = Color.parseColor("#66E5C07B")
         val dividerColor = Color.parseColor("#33B0BEC5")
-        val handleColor = Color.parseColor("#73B0BEC5")
+        val handleColor = Color.parseColor("#99E5C07B")
         val cardBgColor = Color.parseColor("#F5141B2D")
         val insetGlass = Color.parseColor("#E60E1526")
         val strokePx = (1f * density).toInt().coerceAtLeast(1)
@@ -573,7 +574,7 @@ class BookmarksListBottomSheet : DialogFragment() {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = 20f * density
             setColor(Color.TRANSPARENT)
-            setStroke(strokePx, strokeSilver)
+            setStroke(strokePx, strokeGold)
         }
         if (cardRoot != null && cardRoot.findViewWithTag<View>("liquid_wave_bg") == null) {
             val waveBg = LiquidWaveBackgroundView(requireContext()).apply {

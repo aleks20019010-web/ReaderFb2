@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.dp
 
 internal object ReaderChromeTokens {
     val GlassBgColor = Color(0xFF141B2D).copy(alpha = 0.90f)
-    val GlassBorder = BorderStroke(0.9.dp, Color(0x47B0BEC5))
+    val GlassBorder = BorderStroke(0.9.dp, Color(0x52E5C07B))
     val PanelTextColor = Color(0xFFF4F5F7)
     val AccentGold = Color(0xFFE5C07B)
     val DarkInkColor = Color(0xFF12141A)

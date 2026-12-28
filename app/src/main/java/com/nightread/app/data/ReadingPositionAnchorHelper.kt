@@ -18,8 +18,18 @@ object ReadingPositionAnchorHelper {
     fun extractSnippet(text: String, charOffset: Int, maxLength: Int = 60): String {
         if (text.isBlank()) return ""
         val safeOffset = charOffset.coerceIn(0, text.length)
-        val start = (safeOffset - 24).coerceAtLeast(0)
-        val end = (safeOffset + 220).coerceAtMost(text.length)
+        var start = safeOffset
+        if (start > 0 && start < text.length) {
+            val nextClose = text.indexOf('>', start)
+            val nextOpen = text.indexOf('<', start)
+            if (nextClose in start until (start + 48) && (nextOpen < 0 || nextClose < nextOpen)) {
+                val prevOpen = text.lastIndexOf('<', start - 1)
+                if (prevOpen >= 0 && start - prevOpen < 48) {
+                    start = (nextClose + 1).coerceAtMost(text.length)
+                }
+            }
+        }
+        val end = (start + 240).coerceAtMost(text.length)
         val cleaned = cleanReadableText(text.substring(start, end))
         if (cleaned.length >= 18) {
             return cleaned.take(maxLength).trim()

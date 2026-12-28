@@ -60,6 +60,8 @@ object ReaderWebViewPaginator {
         }
         val resolvedFontStack = resolveCssFontStack(fontFamily)
         val weightCss = computeFontWeightCss(fontFamily, fontWeight)
+        val boldWeightCss = computeBoldWeightCss(fontFamily, fontWeight, important = false)
+        val headingWeightCss = computeBoldWeightCss(fontFamily, fontWeight, important = true)
         val isDarkBg = isHexColorDark(bgColorHex)
         val (ttsHighlightBg, ttsHighlightOutline) = resolveTtsHighlightColors(ttsHighlightColor, isDarkBg)
 
@@ -298,9 +300,7 @@ object ReaderWebViewPaginator {
                         margin-bottom: 0;
                     }
                     b, strong {
-                        font-weight: 700;
-                        font-variation-settings: "wght" 700;
-                        -webkit-text-stroke: 0px transparent;
+                        $boldWeightCss
                     }
                     i, em {
                         font-style: italic;
@@ -326,9 +326,7 @@ object ReaderWebViewPaginator {
                         padding-top: 0.9em !important;
                         margin-bottom: 0.8em !important;
                         font-size: 1.5em !important;
-                        font-weight: 700 !important;
-                        font-variation-settings: "wght" 700 !important;
-                        -webkit-text-stroke: 0px transparent !important;
+                        $headingWeightCss
                         text-align: center !important;
                         text-indent: 0 !important;
                         display: block !important;
@@ -400,17 +398,20 @@ object ReaderWebViewPaginator {
                         font-size: 0.75em;
                         vertical-align: super;
                         line-height: 0;
+                        -webkit-text-stroke: 0px transparent;
                     }
                     sub {
                         font-size: 0.75em;
                         vertical-align: sub;
                         line-height: 0;
+                        -webkit-text-stroke: 0px transparent;
                     }
                     code {
                         font-family: monospace;
                         background-color: rgba(128,128,128,0.2);
                         padding: 2px 4px;
                         border-radius: 3px;
+                        -webkit-text-stroke: 0px transparent;
                     }
                     p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, li, div, span {
                         color: $textColorHex !important;
@@ -426,6 +427,7 @@ object ReaderWebViewPaginator {
                         vertical-align: super;
                         line-height: 0;
                         cursor: pointer;
+                        -webkit-text-stroke: 0px transparent;
                     }
                     a.footnote-ref sup {
                         font-size: 1em;
@@ -443,9 +445,25 @@ object ReaderWebViewPaginator {
                 <script>
                     var currentLogicalPage = 0;
                     var lastReadingAnchor = null;
+                    var lastCleanMetrics = null;
+                    var awaitingTargetOffsetScroll = (${if (initialTargetOffset > 0) "true" else "false"});
+                    var pendingStyleAnchor = null;
+                    var styleReflowRaf1 = null;
+                    var styleReflowRaf2 = null;
                     var animTimer = null;
                     var scrollAnimFrame = null;
                     var currentAnimationMode = '${pageAnimation}';
+
+                    function cancelPendingStyleReflow() {
+                        if (styleReflowRaf1 !== null) {
+                            cancelAnimationFrame(styleReflowRaf1);
+                            styleReflowRaf1 = null;
+                        }
+                        if (styleReflowRaf2 !== null) {
+                            cancelAnimationFrame(styleReflowRaf2);
+                            styleReflowRaf2 = null;
+                        }
+                    }
 
                     window.setPageAnimation = function(mode) {
                         if (mode) currentAnimationMode = String(mode).toLowerCase();
@@ -523,50 +541,192 @@ object ReaderWebViewPaginator {
                         return (eRect.left - vpRect.left) + scrollLeft;
                     }
 
-                    function captureReadingAnchor() {
+                    function getFirstVisiblePositionOnPage(pageIndex) {
                         var vw = getPageWidth();
                         var vp = getViewport();
-                        var vh = (vp && vp.clientHeight > 0) ? vp.clientHeight : (window.innerHeight || 600);
-                        var totalWidth = getTotalWidth();
-                        var sx = currentLogicalPage * vw;
-                        var progress = (sx + vw / 2) / totalWidth;
+                        var vpRect = vp ? vp.getBoundingClientRect() : { left: 0 };
+                        var scrollLeft = vp ? vp.scrollLeft : 0;
+                        var pageLeft = pageIndex * vw;
+                        var pageRight = (pageIndex + 1) * vw;
 
-                        var centerEl = document.elementFromPoint(vw * 0.5, vh * 0.45) ||
-                                       document.elementFromPoint(vw * 0.25, vh * 0.35) ||
-                                       document.elementFromPoint(vw * 0.5, vh * 0.25);
+                        var container = getContainer();
+                        var children = container ? container.children : null;
+                        if (!children || children.length === 0) {
+                            return { offset: 0, textAnchor: '', chapterId: null };
+                        }
 
-                        var offset = 0;
-                        var chapterId = null;
-                        var textAnchor = "";
-
-                        if (centerEl) {
-                            var curr = centerEl;
-                            while (curr && curr !== document.body && curr !== document.documentElement) {
-                                if (!offset && curr.hasAttribute && curr.hasAttribute('data-offset')) {
-                                    offset = parseInt(curr.getAttribute('data-offset')) || 0;
-                                }
-                                if (!chapterId && curr.id && curr.id !== 'content-container' && curr.id !== 'page-viewport') {
-                                    chapterId = curr.id;
-                                }
-                                curr = curr.parentElement;
-                            }
-
-                            var fullText = (centerEl.textContent || centerEl.innerText || "").trim().replace(/\s+/g, ' ');
-                            if (fullText.length > 0) {
-                                if (fullText.length <= 50) {
-                                    textAnchor = fullText;
-                                } else {
-                                    var startIdx = Math.max(0, Math.floor(fullText.length / 2) - 20);
-                                    textAnchor = fullText.substring(startIdx, Math.min(fullText.length, startIdx + 40)).trim();
-                                }
+                        var lo = 0, hi = children.length - 1, idx = children.length;
+                        while (lo <= hi) {
+                            var mid = (lo + hi) >> 1;
+                            var mr = children[mid].getBoundingClientRect();
+                            var mAbsRight = (mr.right - vpRect.left) + scrollLeft;
+                            if (mAbsRight > pageLeft + 2) {
+                                idx = mid;
+                                hi = mid - 1;
+                            } else {
+                                lo = mid + 1;
                             }
                         }
 
+                        var startCheck = Math.max(0, idx - 2);
+                        var endCheck = Math.min(children.length - 1, idx + 5);
+                        var fallbackResult = null;
+                        var range = document.createRange();
+
+                        for (var i = startCheck; i <= endCheck; i++) {
+                            var el = children[i];
+                            var r = el.getBoundingClientRect();
+                            if (r.width <= 0 && r.height <= 0) continue;
+                            var elAbsLeft = (r.left - vpRect.left) + scrollLeft;
+                            var elAbsRight = (r.right - vpRect.left) + scrollLeft;
+                            if (elAbsRight <= pageLeft + 2) continue;
+                            if (elAbsLeft >= pageRight - 2) break;
+
+                            var baseAttr = el.getAttribute ? el.getAttribute('data-offset') : null;
+                            var baseOffset = baseAttr !== null ? (parseInt(baseAttr, 10) || 0) : 0;
+                            if (baseOffset <= 0 && el.querySelector) {
+                                var subOffEl = el.querySelector('[data-offset]');
+                                if (subOffEl) {
+                                    baseOffset = parseInt(subOffEl.getAttribute('data-offset'), 10) || 0;
+                                }
+                            }
+                            var chapterId = (el.id && el.id !== 'content-container' && el.id !== 'page-viewport') ? el.id : null;
+
+                            if (elAbsLeft >= pageLeft - 2) {
+                                var map = collectNormalizedTextMap(el);
+                                if (map.text && map.text.length > 0) {
+                                    return {
+                                        offset: baseOffset,
+                                        textAnchor: map.text.substring(0, Math.min(40, map.text.length)),
+                                        chapterId: chapterId
+                                    };
+                                }
+                                if (!fallbackResult && (el.tagName === 'IMG' || (el.querySelector && el.querySelector('img')))) {
+                                    fallbackResult = { offset: baseOffset, textAnchor: '', chapterId: chapterId };
+                                }
+                                continue;
+                            }
+
+                            var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null, false);
+                            var tn;
+                            var accumRaw = 0;
+                            while ((tn = walker.nextNode())) {
+                                var pNode = tn.parentNode;
+                                var pTag = pNode && pNode.tagName ? pNode.tagName.toUpperCase() : '';
+                                if (pTag === 'SCRIPT' || pTag === 'STYLE') continue;
+                                var val = tn.nodeValue || '';
+                                var len = val.length;
+                                if (len === 0) continue;
+
+                                range.selectNodeContents(tn);
+                                var tnRects = range.getClientRects();
+                                var anyAfterStart = false;
+                                var anyBeforeEnd = false;
+                                for (var ri = 0; ri < tnRects.length; ri++) {
+                                    var tr = tnRects[ri];
+                                    var trL = (tr.left - vpRect.left) + scrollLeft;
+                                    var trR = (tr.right - vpRect.left) + scrollLeft;
+                                    if (trR > pageLeft + 2) anyAfterStart = true;
+                                    if (trL < pageRight - 2) anyBeforeEnd = true;
+                                }
+                                if (!anyAfterStart) {
+                                    accumRaw += len;
+                                    continue;
+                                }
+                                if (!anyBeforeEnd) {
+                                    break;
+                                }
+
+                                var bLo = 0, bHi = len - 1, foundIdx = -1;
+                                while (bLo <= bHi) {
+                                    var bMid = (bLo + bHi) >> 1;
+                                    range.setStart(tn, bMid);
+                                    range.setEnd(tn, len);
+                                    var sRects = range.getClientRects();
+                                    if (!sRects || sRects.length === 0) {
+                                        bHi = bMid - 1;
+                                        continue;
+                                    }
+                                    var sAbsLeft = (sRects[0].left - vpRect.left) + scrollLeft;
+                                    if (sAbsLeft >= pageLeft - 2) {
+                                        foundIdx = bMid;
+                                        bHi = bMid - 1;
+                                    } else {
+                                        bLo = bMid + 1;
+                                    }
+                                }
+
+                                if (foundIdx >= 0) {
+                                    while (foundIdx < len && /\s/.test(val.charAt(foundIdx))) {
+                                        foundIdx++;
+                                    }
+                                    if (foundIdx < len) {
+                                        var snippetParts = [];
+                                        var tail = val.substring(foundIdx).replace(/\s+/g, ' ').trim();
+                                        if (tail) snippetParts.push(tail);
+                                        var curLen = tail.length;
+                                        var nextTn;
+                                        while (curLen < 40 && (nextTn = walker.nextNode())) {
+                                            var nTag = nextTn.parentNode && nextTn.parentNode.tagName ? nextTn.parentNode.tagName.toUpperCase() : '';
+                                            if (nTag === 'SCRIPT' || nTag === 'STYLE') continue;
+                                            var nTxt = (nextTn.nodeValue || '').replace(/\s+/g, ' ').trim();
+                                            if (nTxt) {
+                                                snippetParts.push(nTxt);
+                                                curLen += nTxt.length + 1;
+                                            }
+                                        }
+                                        var fullSnip = snippetParts.join(' ').trim();
+                                        return {
+                                            offset: baseOffset + accumRaw + foundIdx,
+                                            textAnchor: fullSnip.substring(0, Math.min(40, fullSnip.length)),
+                                            chapterId: chapterId
+                                        };
+                                    }
+                                }
+                                accumRaw += len;
+                            }
+
+                            if (!fallbackResult && (el.tagName === 'IMG' || (el.querySelector && el.querySelector('img')))) {
+                                fallbackResult = { offset: baseOffset, textAnchor: '', chapterId: chapterId };
+                            }
+                        }
+
+                        if (fallbackResult) return fallbackResult;
+
+                        var allOffsetEls = document.querySelectorAll('[data-offset]');
+                        var bestOffset = 0;
+                        var minDiff = Infinity;
+                        for (var j = 0; j < allOffsetEls.length; j++) {
+                            var absX = getElementAbsLeft(allOffsetEls[j]);
+                            var pVal = parseInt(allOffsetEls[j].getAttribute('data-offset'), 10);
+                            if (isNaN(pVal) || pVal < 0) continue;
+                            if (absX >= pageLeft - 15 && absX < pageRight - 15) {
+                                return { offset: pVal, textAnchor: '', chapterId: allOffsetEls[j].id || null };
+                            }
+                            var diff = Math.abs(absX - pageLeft);
+                            if (diff < minDiff) {
+                                minDiff = diff;
+                                bestOffset = pVal;
+                            }
+                        }
+                        return { offset: bestOffset, textAnchor: '', chapterId: null };
+                    }
+
+                    function captureReadingAnchor(overridePageIndex) {
+                        var vw = getPageWidth();
+                        var totalWidth = getTotalWidth();
+                        var pageIndex = (overridePageIndex !== undefined && overridePageIndex !== null && overridePageIndex >= 0)
+                            ? overridePageIndex
+                            : currentLogicalPage;
+                        var sx = pageIndex * vw;
+                        var progress = (sx + vw / 2) / totalWidth;
+                        var posInfo = getFirstVisiblePositionOnPage(pageIndex);
+
                         return {
                             progress: progress,
-                            offset: offset,
-                            textAnchor: textAnchor,
-                            chapterId: chapterId,
+                            offset: posInfo.offset || 0,
+                            textAnchor: posInfo.textAnchor || "",
+                            chapterId: posInfo.chapterId || null,
                             sx: sx
                         };
                     }
@@ -574,64 +734,23 @@ object ReaderWebViewPaginator {
                     function reportCurrentPosition(overridePageIndex) {
                         try {
                             if (!window.ReaderBridge) return;
-                            var vw = getPageWidth();
-                            var vp = getViewport();
-                            var vh = (vp && vp.clientHeight > 0) ? vp.clientHeight : (window.innerHeight || 600);
-                            var totalPages = getTotalPages();
                             var pageIndex = (overridePageIndex !== undefined && overridePageIndex !== null && overridePageIndex >= 0)
                                 ? overridePageIndex
                                 : currentLogicalPage;
-                            pageIndex = Math.max(0, Math.min(totalPages - 1, pageIndex));
+                            var totalPages;
+                            var anchor;
+                            if (lastCleanMetrics && lastCleanMetrics.page === pageIndex) {
+                                totalPages = lastCleanMetrics.totalPages;
+                                anchor = lastCleanMetrics.anchor;
+                                lastCleanMetrics = null;
+                            } else {
+                                totalPages = getTotalPages();
+                                pageIndex = Math.max(0, Math.min(totalPages - 1, pageIndex));
+                                anchor = captureReadingAnchor(pageIndex);
+                            }
                             currentLogicalPage = pageIndex;
-
-                            var currentEffectiveSx = pageIndex * vw;
-                            var offset = 0;
-
-                            var samplePoints = [
-                                [vw * 0.2, vh * 0.25], [vw * 0.5, vh * 0.25], [vw * 0.8, vh * 0.25],
-                                [vw * 0.2, vh * 0.5],  [vw * 0.5, vh * 0.5],  [vw * 0.8, vh * 0.5],
-                                [vw * 0.2, vh * 0.75], [vw * 0.5, vh * 0.75], [vw * 0.8, vh * 0.75]
-                            ];
-                            for (var i = 0; i < samplePoints.length; i++) {
-                                var el = document.elementFromPoint(samplePoints[i][0], samplePoints[i][1]);
-                                var curr = el;
-                                while (curr && curr !== document.body && curr !== document.documentElement) {
-                                    if (curr.hasAttribute && curr.hasAttribute('data-offset')) {
-                                        var parsed = parseInt(curr.getAttribute('data-offset'));
-                                        if (!isNaN(parsed) && parsed > 0) {
-                                            offset = parsed;
-                                            break;
-                                        }
-                                    }
-                                    curr = curr.parentElement;
-                                }
-                                if (offset > 0) break;
-                            }
-
-                            if (offset <= 0) {
-                                var allOffsetEls = document.querySelectorAll('[data-offset]');
-                                var bestOffset = 0;
-                                var minDiff = Infinity;
-                                for (var j = 0; j < allOffsetEls.length; j++) {
-                                    var absX = getElementAbsLeft(allOffsetEls[j]);
-                                    var pVal = parseInt(allOffsetEls[j].getAttribute('data-offset'));
-                                    if (isNaN(pVal) || pVal < 0) continue;
-
-                                    if (absX >= currentEffectiveSx - 15 && absX < currentEffectiveSx + vw - 15) {
-                                        bestOffset = pVal;
-                                        break;
-                                    }
-                                    var diff = Math.abs(absX - currentEffectiveSx);
-                                    if (diff < minDiff) {
-                                        minDiff = diff;
-                                        bestOffset = pVal;
-                                    }
-                                }
-                                offset = bestOffset;
-                            }
-
-                            lastReadingAnchor = captureReadingAnchor();
-                            window.ReaderBridge.reportPosition(offset, pageIndex, totalPages);
+                            lastReadingAnchor = anchor;
+                            window.ReaderBridge.reportPosition(anchor.offset || 0, pageIndex, totalPages);
                         } catch (e) {
                             console.error("Error reporting position:", e);
                         }
@@ -756,6 +875,7 @@ object ReaderWebViewPaginator {
                     }
 
                     function applyPageScroll(pageIndex, instant, directionHint) {
+                        cancelActiveAnimations();
                         syncViewportMetrics();
                         var vw = getPageWidth();
                         var totalPages = getTotalPages();
@@ -777,7 +897,11 @@ object ReaderWebViewPaginator {
                         var maxScroll = Math.max(0, (totalPages - 1) * vw);
                         var targetLeft = Math.max(0, Math.min(maxScroll, pageIndex * vw));
 
-                        cancelActiveAnimations();
+                        lastCleanMetrics = {
+                            page: pageIndex,
+                            totalPages: totalPages,
+                            anchor: captureReadingAnchor(pageIndex)
+                        };
 
                         if (instant || mode === 'none') {
                             vp.scrollLeft = targetLeft;
@@ -881,6 +1005,7 @@ object ReaderWebViewPaginator {
                     window.onSwipeDrag = function(deltaX) {
                         var vp = getViewport();
                         if (!vp) return;
+                        lastCleanMetrics = null;
                         cancelActiveAnimations();
                         var vw = getPageWidth();
                         var totalPages = getTotalPages();
@@ -898,6 +1023,112 @@ object ReaderWebViewPaginator {
                         applyPageScroll(currentLogicalPage, false, 0);
                     };
 
+                    function getRangeCharAbsLeft(node, offset) {
+                        if (!node || node.nodeType !== 3) return null;
+                        var val = node.nodeValue || '';
+                        if (!val.length) return null;
+                        var vp = getViewport();
+                        var vpRect = vp ? vp.getBoundingClientRect() : { left: 0 };
+                        var scrollLeft = vp ? vp.scrollLeft : 0;
+                        var safeOff = Math.max(0, Math.min(val.length - 1, offset));
+                        var r = document.createRange();
+                        r.setStart(node, safeOff);
+                        r.setEnd(node, Math.min(val.length, safeOff + 1));
+                        var rects = r.getClientRects();
+                        if (rects && rects.length > 0) {
+                            return (rects[0].left - vpRect.left) + scrollLeft;
+                        }
+                        if (safeOff + 1 < val.length) {
+                            r.setStart(node, safeOff);
+                            r.setEnd(node, val.length);
+                            rects = r.getClientRects();
+                            if (rects && rects.length > 0) {
+                                return (rects[0].left - vpRect.left) + scrollLeft;
+                            }
+                        }
+                        return null;
+                    }
+
+                    function getOffsetAbsLeftInElement(el, innerOffset) {
+                        if (!el) return null;
+                        var vp = getViewport();
+                        var vpRect = vp ? vp.getBoundingClientRect() : { left: 0 };
+                        var scrollLeft = vp ? vp.scrollLeft : 0;
+
+                        if (innerOffset <= 0) {
+                            var elRects0 = el.getClientRects ? el.getClientRects() : null;
+                            if (elRects0 && elRects0.length > 0) {
+                                return (elRects0[0].left - vpRect.left) + scrollLeft;
+                            }
+                            return getElementAbsLeft(el);
+                        }
+
+                        var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null, false);
+                        var tn;
+                        var accum = 0;
+                        var lastValidNode = null;
+                        var lastValidLen = 0;
+                        var needNextVisible = false;
+
+                        while ((tn = walker.nextNode())) {
+                            var pNode = tn.parentNode;
+                            var pTag = pNode && pNode.tagName ? pNode.tagName.toUpperCase() : '';
+                            if (pTag === 'SCRIPT' || pTag === 'STYLE') continue;
+                            var val = tn.nodeValue || '';
+                            var len = val.length;
+                            if (len === 0) continue;
+                            lastValidNode = tn;
+                            lastValidLen = len;
+
+                            if (needNextVisible) {
+                                for (var nIdx = 0; nIdx < len; nIdx++) {
+                                    var absNext = getRangeCharAbsLeft(tn, nIdx);
+                                    if (absNext !== null) return absNext;
+                                }
+                                accum += len;
+                                continue;
+                            }
+
+                            if (innerOffset < accum + len) {
+                                var localOff = Math.max(0, innerOffset - accum);
+                                for (var cIdx = localOff; cIdx < len; cIdx++) {
+                                    var absHere = getRangeCharAbsLeft(tn, cIdx);
+                                    if (absHere !== null) return absHere;
+                                }
+                                needNextVisible = true;
+                            }
+                            accum += len;
+                        }
+
+                        if (lastValidNode && lastValidLen > 0) {
+                            for (var backIdx = lastValidLen - 1; backIdx >= 0; backIdx--) {
+                                var absEnd = getRangeCharAbsLeft(lastValidNode, backIdx);
+                                if (absEnd !== null) return absEnd;
+                            }
+                        }
+                        var elRects = el.getClientRects ? el.getClientRects() : null;
+                        if (elRects && elRects.length > 0) {
+                            var lastR = elRects[elRects.length - 1];
+                            return (lastR.left - vpRect.left) + scrollLeft;
+                        }
+                        return getElementAbsLeft(el);
+                    }
+
+                    function getBlockDataOffset(el) {
+                        if (!el || !el.getAttribute) return -1;
+                        var attr = el.getAttribute('data-offset');
+                        if (attr !== null) {
+                            var v = parseInt(attr, 10);
+                            if (!isNaN(v) && v >= 0) return v;
+                        }
+                        var sub = el.querySelector ? el.querySelector('[data-offset]') : null;
+                        if (sub) {
+                            var sv = parseInt(sub.getAttribute('data-offset'), 10);
+                            if (!isNaN(sv) && sv >= 0) return sv;
+                        }
+                        return -1;
+                    }
+
                     function restorePositionFromAnchor(anchor) {
                         var vw = getPageWidth();
                         if (vw <= 0) vw = 360;
@@ -908,46 +1139,97 @@ object ReaderWebViewPaginator {
                         var found = false;
 
                         if (anchor && anchor.textAnchor && anchor.textAnchor.length >= 5) {
-                            var allTextEls = document.querySelectorAll('#content-container p, #content-container h1, #content-container h2, #content-container h3, #content-container blockquote');
+                            var allTextEls = document.querySelectorAll('#content-container p, #content-container h1, #content-container h2, #content-container h3, #content-container h4, #content-container h5, #content-container h6, #content-container blockquote, #content-container li');
+                            var hasTargetOffset = typeof anchor.offset === 'number' && anchor.offset > 0;
                             var bestEl = null;
+                            var bestOffDist = Infinity;
+
                             for (var i = 0; i < allTextEls.length; i++) {
-                                var txt = (allTextEls[i].textContent || '').trim().replace(/\s+/g, ' ');
+                                var txt = (allTextEls[i].textContent || '')
+                                    .replace(/[\u00AD\u200B\u200C\u200D\uFEFF]/g, '')
+                                    .replace(/\s+/g, ' ')
+                                    .trim();
                                 if (txt.indexOf(anchor.textAnchor) !== -1) {
-                                    bestEl = allTextEls[i];
-                                    break;
+                                    if (!hasTargetOffset) {
+                                        bestEl = allTextEls[i];
+                                        break;
+                                    }
+                                    var bOff = getBlockDataOffset(allTextEls[i]);
+                                    var dist = bOff >= 0 ? Math.abs(bOff - anchor.offset) : Infinity;
+                                    if (!bestEl || dist < bestOffDist) {
+                                        bestEl = allTextEls[i];
+                                        bestOffDist = dist;
+                                    }
                                 }
                             }
                             if (!bestEl) {
                                 var shortAnchor = anchor.textAnchor.substring(0, 15);
                                 for (var j = 0; j < allTextEls.length; j++) {
-                                    var txt2 = (allTextEls[j].textContent || '').trim().replace(/\s+/g, ' ');
+                                    var txt2 = (allTextEls[j].textContent || '')
+                                        .replace(/[\u00AD\u200B\u200C\u200D\uFEFF]/g, '')
+                                        .replace(/\s+/g, ' ')
+                                        .trim();
                                     if (txt2.indexOf(shortAnchor) !== -1) {
-                                        bestEl = allTextEls[j];
-                                        break;
+                                        if (!hasTargetOffset) {
+                                            bestEl = allTextEls[j];
+                                            break;
+                                        }
+                                        var bOff2 = getBlockDataOffset(allTextEls[j]);
+                                        var dist2 = bOff2 >= 0 ? Math.abs(bOff2 - anchor.offset) : Infinity;
+                                        if (!bestEl || dist2 < bestOffDist) {
+                                            bestEl = allTextEls[j];
+                                            bestOffDist = dist2;
+                                        }
                                     }
                                 }
                             }
                             if (bestEl) {
-                                var absLeft = getElementAbsLeft(bestEl);
-                                targetPage = Math.floor((absLeft + 5) / vw);
-                                found = true;
+                                var map = collectNormalizedTextMap(bestEl);
+                                var span = findSnippetSpanInMap(map, anchor.textAnchor);
+                                if (!span && anchor.textAnchor.length > 15) {
+                                    span = findSnippetSpanInMap(map, anchor.textAnchor.substring(0, 15));
+                                }
+                                var absLeftSpan = null;
+                                if (span && map.nodes && span.start < map.nodes.length) {
+                                    var spanLimit = Math.min(map.nodes.length, span.start + 12);
+                                    for (var si = span.start; si < spanLimit; si++) {
+                                        absLeftSpan = getRangeCharAbsLeft(map.nodes[si], map.offsets[si]);
+                                        if (absLeftSpan !== null) break;
+                                    }
+                                }
+                                if (absLeftSpan !== null) {
+                                    targetPage = Math.floor((absLeftSpan + 5) / vw);
+                                    found = true;
+                                } else if (!hasTargetOffset) {
+                                    var absLeft = getElementAbsLeft(bestEl);
+                                    targetPage = Math.floor((absLeft + 5) / vw);
+                                    found = true;
+                                }
                             }
                         }
 
                         if (!found && anchor && anchor.offset > 0) {
                             var allEls = document.querySelectorAll('[data-offset]');
                             var bestElOff = null;
-                            var minDiff = Infinity;
+                            var bestOffVal = -1;
                             for (var k = 0; k < allEls.length; k++) {
-                                var off = parseInt(allEls[k].getAttribute('data-offset')) || 0;
-                                var diff = Math.abs(off - anchor.offset);
-                                if (diff < minDiff) {
-                                    minDiff = diff;
+                                var off = parseInt(allEls[k].getAttribute('data-offset'), 10);
+                                if (isNaN(off) || off < 0) continue;
+                                if (off <= anchor.offset && off >= bestOffVal) {
+                                    bestOffVal = off;
                                     bestElOff = allEls[k];
                                 }
                             }
+                            if (!bestElOff && allEls.length > 0) {
+                                bestElOff = allEls[0];
+                                bestOffVal = parseInt(bestElOff.getAttribute('data-offset'), 10) || 0;
+                            }
                             if (bestElOff) {
-                                var absLeft2 = getElementAbsLeft(bestElOff);
+                                var innerOffset = Math.max(0, anchor.offset - bestOffVal);
+                                var absLeft2 = getOffsetAbsLeftInElement(bestElOff, innerOffset);
+                                if (absLeft2 === null) {
+                                    absLeft2 = getElementAbsLeft(bestElOff);
+                                }
                                 targetPage = Math.floor((absLeft2 + 5) / vw);
                                 found = true;
                             }
@@ -968,18 +1250,25 @@ object ReaderWebViewPaginator {
                             found = true;
                         }
 
+                        awaitingTargetOffsetScroll = false;
                         targetPage = Math.max(0, Math.min(totalPages - 1, targetPage));
                         applyPageScroll(targetPage, true);
                         reportCurrentPosition(targetPage);
                     }
 
                     window.scrollToPage = function(pageIndex) {
+                        awaitingTargetOffsetScroll = false;
+                        cancelPendingStyleReflow();
+                        pendingStyleAnchor = null;
                         applyPageScroll(pageIndex, true);
                         reportCurrentPosition(currentLogicalPage);
                     };
 
                     window.scrollToOffset = function(targetOffset) {
                         if (targetOffset === null || targetOffset === undefined) return;
+                        awaitingTargetOffsetScroll = true;
+                        cancelPendingStyleReflow();
+                        pendingStyleAnchor = null;
                         var anchor = (lastReadingAnchor && lastReadingAnchor.offset === targetOffset)
                             ? lastReadingAnchor
                             : { offset: targetOffset, progress: 0, textAnchor: '' };
@@ -993,18 +1282,21 @@ object ReaderWebViewPaginator {
 
                     function resolveFontStackJs(fontFamily) {
                         var f = (fontFamily || '').toLowerCase();
+                        if (f === 'roboto condensed' || f === 'sans-serif-condensed') {
+                            return "'sans-serif-condensed', 'Roboto Condensed', sans-serif";
+                        }
                         if (f === 'roboto' || f === 'sansserif' || f === 'sans-serif' || f === 'default' || f === 'opendyslexic') {
                             return "'Roboto', 'Noto Sans', sans-serif";
                         }
                         if (f === 'monospace') {
-                            return "'Roboto Mono', monospace";
+                            return "'Roboto Mono', 'Droid Sans Mono', monospace";
                         }
-                        return "'Noto Serif', Georgia, serif";
+                        return "'Noto Serif', 'Droid Serif', Georgia, serif";
                     }
 
                     function isVariableSansJs(fontFamily) {
                         var f = (fontFamily || '').toLowerCase();
-                        return (f === 'roboto' || f === 'sansserif' || f === 'sans-serif' || f === 'default');
+                        return (f === 'roboto' || f === 'roboto condensed' || f === 'sans-serif-condensed' || f === 'sansserif' || f === 'sans-serif' || f === 'default');
                     }
 
                     function computeWeightCssJs(fontFamily, rawWeight) {
@@ -1013,7 +1305,7 @@ object ReaderWebViewPaginator {
                             return 'font-weight: ' + w + ' !important; font-variation-settings: "wght" ' + w + ' !important; -webkit-text-stroke: 0px transparent !important;';
                         }
                         if (w <= 400) {
-                            return 'font-weight: 400 !important; font-variation-settings: "wght" ' + w + ' !important; -webkit-text-stroke: 0px transparent !important; paint-order: stroke fill !important;';
+                            return 'font-weight: ' + w + ' !important; font-variation-settings: "wght" ' + w + ' !important; -webkit-text-stroke: 0px transparent !important; paint-order: stroke fill !important;';
                         } else if (w < 700) {
                             var strokeEm = (((w - 400) / 300) * 0.052).toFixed(4);
                             return 'font-weight: 400 !important; font-variation-settings: "wght" ' + w + ' !important; -webkit-text-stroke: ' + strokeEm + 'em currentColor !important; paint-order: stroke fill !important;';
@@ -1024,8 +1316,27 @@ object ReaderWebViewPaginator {
                         }
                     }
 
+                    function computeBoldWeightCssJs(fontFamily, rawWeight) {
+                        var w = Math.max(100, Math.min(900, Math.round(Number(rawWeight) || 400)));
+                        if (isVariableSansJs(fontFamily)) {
+                            var boldW = (w >= 700) ? Math.min(900, w + 100) : 700;
+                            return 'font-weight: ' + boldW + ' !important; font-variation-settings: "wght" ' + boldW + ' !important; -webkit-text-stroke: 0px transparent !important;';
+                        }
+                        if (w <= 700) {
+                            return 'font-weight: 700 !important; font-variation-settings: "wght" 700 !important; -webkit-text-stroke: 0px transparent !important; paint-order: stroke fill !important;';
+                        }
+                        var boldWSerif = Math.min(900, w + 100);
+                        var boldStrokeEm = Math.min(0.052, (((w - 700) / 200) * 0.032) + 0.016).toFixed(4);
+                        return 'font-weight: 700 !important; font-variation-settings: "wght" ' + boldWSerif + ' !important; -webkit-text-stroke: ' + boldStrokeEm + 'em currentColor !important; paint-order: stroke fill !important;';
+                    }
+
                     window.updateStyles = function(fontFamily, fontSize, fontWeight, lineHeight, textColor, bgColor, isHyphenation, topPaddingDp, bottomPaddingDp, leftPaddingDp, rightPaddingDp, textAlignment, paragraphIndentDp, letterSpacingEm, wordSpacingEm) {
-                        var anchor = captureReadingAnchor();
+                        lastCleanMetrics = null;
+                        cancelActiveAnimations();
+                        if (!pendingStyleAnchor) {
+                            pendingStyleAnchor = captureReadingAnchor();
+                        }
+                        cancelPendingStyleReflow();
 
                         var styleEl = document.getElementById('dynamic-reader-styles');
                         if (!styleEl) {
@@ -1035,6 +1346,7 @@ object ReaderWebViewPaginator {
                         }
                         var fontStack = resolveFontStackJs(fontFamily);
                         var weightCss = computeWeightCssJs(fontFamily, fontWeight);
+                        var boldWeightCss = computeBoldWeightCssJs(fontFamily, fontWeight);
                         var safeAlign = (textAlignment === 'left' || textAlignment === 'center' || textAlignment === 'right') ? textAlignment : 'justify';
                         var rawIndent = (typeof paragraphIndentDp === 'number' && isFinite(paragraphIndentDp)) ? Math.max(0, Math.min(48, paragraphIndentDp)) : 12;
                         var safeIndent = (safeAlign === 'center') ? 0 : rawIndent;
@@ -1048,21 +1360,30 @@ object ReaderWebViewPaginator {
                             'body { font-family: ' + fontStack + ' !important; font-size: ' + fontSize + 'px !important; ' + weightCss + ' line-height: ' + lineHeight + ' !important; background-color: ' + bgColor + ' !important; color: ' + textColor + ' !important; } ' +
                             '#page-viewport { top: ' + topPaddingDp + 'px !important; height: calc(100vh - ' + topPaddingDp + 'px - ' + bottomPaddingDp + 'px) !important; } ' +
                             'p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, div { padding-left: ' + leftPaddingDp + 'px !important; padding-right: ' + rightPaddingDp + 'px !important; letter-spacing: ' + safeLs.toFixed(3) + 'em !important; word-spacing: ' + safeWs.toFixed(3) + 'em !important; hyphens: ' + (isHyphenation ? 'auto' : 'none') + ' !important; -webkit-hyphens: ' + (isHyphenation ? 'auto' : 'none') + ' !important; } ' +
+                            'blockquote { padding-left: ' + (leftPaddingDp + 8) + 'px !important; padding-right: ' + rightPaddingDp + 'px !important; } ' +
                             'p, blockquote, ul, ol, li { text-align: ' + safeAlign + ' !important; text-indent: ' + safeIndent + 'px !important; } ' +
                             '#page-viewport, #content-container { padding-left: 0 !important; padding-right: 0 !important; text-indent: 0 !important; } ' +
+                            'img.book-illustration, figure.book-illustration { text-indent: 0 !important; text-align: center !important; } ' +
                             'p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, li, div, span { color: ' + textColor + ' !important; } ' +
                             'mark.nr-tts-active { background-color: ' + ttsBgNow + ' !important; color: inherit !important; box-shadow: 0 0 0 1px ' + ttsOutlineNow + ' !important; } ' +
                             'mark.nr-search-active { background-color: rgba(229, 192, 123, 0.44) !important; color: inherit !important; box-shadow: 0 0 0 1.5px rgba(229, 192, 123, 0.85) !important; } ' +
                             'h1, h2, h3, h4, h5, h6, .chapter-title, .prologue-title, .annotation-title { text-align: center !important; text-indent: 0 !important; } ' +
-                            'h1, h2, h3, h4, h5, h6, .chapter-title, .prologue-title, .annotation-title, b, strong { font-weight: 700 !important; font-variation-settings: "wght" 700 !important; -webkit-text-stroke: 0px transparent !important; } ' +
+                            'h1, h2, h3, h4, h5, h6, .chapter-title, .prologue-title, .annotation-title, b, strong { ' + boldWeightCss + ' } ' +
+                            'code, sup, sub, a.footnote-ref, a.footnote-ref *, .footnote-ref, .note { -webkit-text-stroke: 0px transparent !important; } ' +
                             'img { max-width: calc(100% - ' + (leftPaddingDp + rightPaddingDp) + 'px) !important; max-height: calc(100vh - ' + (topPaddingDp + bottomPaddingDp + 28) + 'px) !important; } ' +
                             'a.footnote-ref, a.footnote-ref *, .footnote-ref, .note { color: ' + (isDarkNow ? '#E5C07B' : '#B47218') + ' !important; background-color: ' + (isDarkNow ? 'rgba(229,192,123,0.12)' : 'rgba(180,114,24,0.10)') + ' !important; text-decoration: underline !important; }';
 
-                        requestAnimationFrame(function() {
+                        styleReflowRaf1 = requestAnimationFrame(function() {
+                            styleReflowRaf1 = null;
                             syncViewportMetrics();
-                            requestAnimationFrame(function() {
+                            styleReflowRaf2 = requestAnimationFrame(function() {
+                                styleReflowRaf2 = null;
                                 syncViewportMetrics();
-                                restorePositionFromAnchor(anchor);
+                                var anchorToRestore = pendingStyleAnchor;
+                                pendingStyleAnchor = null;
+                                if (anchorToRestore) {
+                                    restorePositionFromAnchor(anchorToRestore);
+                                }
                             });
                         });
                     };
@@ -1095,7 +1416,11 @@ object ReaderWebViewPaginator {
 
                     window.addEventListener('resize', function() {
                         if (window.clearTextSelection) window.clearTextSelection();
+                        lastCleanMetrics = null;
                         syncViewportMetrics();
+                        if (awaitingTargetOffsetScroll) {
+                            return;
+                        }
                         applyPageScroll(currentLogicalPage, true);
                         reportCurrentPosition(currentLogicalPage);
                     });
@@ -2252,6 +2577,7 @@ object ReaderWebViewPaginator {
                         if ($initialTargetOffset > 0) {
                             window.scrollToOffset($initialTargetOffset);
                         } else {
+                            awaitingTargetOffsetScroll = false;
                             applyPageScroll(0, true);
                             reportCurrentPosition(0);
                         }
@@ -2281,16 +2607,17 @@ object ReaderWebViewPaginator {
 
     private fun resolveCssFontStack(fontFamily: String): String {
         return when (fontFamily.trim().lowercase()) {
+            "roboto condensed", "sans-serif-condensed" -> "'sans-serif-condensed', 'Roboto Condensed', sans-serif"
             "roboto", "sansserif", "sans-serif", "default", "opendyslexic" -> "'Roboto', 'Noto Sans', sans-serif"
-            "monospace" -> "'Roboto Mono', monospace"
-            else -> "'Noto Serif', Georgia, serif"
+            "monospace" -> "'Roboto Mono', 'Droid Sans Mono', monospace"
+            else -> "'Noto Serif', 'Droid Serif', Georgia, serif"
         }
     }
 
     private fun computeFontWeightCss(fontFamily: String, rawWeight: Float): String {
         val w = rawWeight.toInt().coerceIn(100, 900)
         val isVarSans = when (fontFamily.trim().lowercase()) {
-            "roboto", "sansserif", "sans-serif", "default" -> true
+            "roboto", "roboto condensed", "sans-serif-condensed", "sansserif", "sans-serif", "default" -> true
             else -> false
         }
         if (isVarSans) {
@@ -2298,7 +2625,7 @@ object ReaderWebViewPaginator {
         }
         return when {
             w <= 400 ->
-                "font-weight: 400; font-variation-settings: \"wght\" $w; -webkit-text-stroke: 0px transparent; paint-order: stroke fill;"
+                "font-weight: $w; font-variation-settings: \"wght\" $w; -webkit-text-stroke: 0px transparent; paint-order: stroke fill;"
             w < 700 -> {
                 val strokeEm = String.format(java.util.Locale.US, "%.4f", ((w - 400f) / 300f) * 0.052f)
                 "font-weight: 400; font-variation-settings: \"wght\" $w; -webkit-text-stroke: ${strokeEm}em currentColor; paint-order: stroke fill;"
@@ -2313,6 +2640,29 @@ object ReaderWebViewPaginator {
                 "font-weight: 700; font-variation-settings: \"wght\" $w; -webkit-text-stroke: $strokeDecl; paint-order: stroke fill;"
             }
         }
+    }
+
+    private fun computeBoldWeightCss(fontFamily: String, rawWeight: Float, important: Boolean): String {
+        val imp = if (important) " !important" else ""
+        val w = rawWeight.toInt().coerceIn(100, 900)
+        val isVarSans = when (fontFamily.trim().lowercase()) {
+            "roboto", "roboto condensed", "sans-serif-condensed", "sansserif", "sans-serif", "default" -> true
+            else -> false
+        }
+        if (isVarSans) {
+            val boldW = if (w >= 700) (w + 100).coerceAtMost(900) else 700
+            return "font-weight: $boldW$imp; font-variation-settings: \"wght\" $boldW$imp; -webkit-text-stroke: 0px transparent$imp;"
+        }
+        if (w <= 700) {
+            return "font-weight: 700$imp; font-variation-settings: \"wght\" 700$imp; -webkit-text-stroke: 0px transparent$imp; paint-order: stroke fill$imp;"
+        }
+        val boldWSerif = (w + 100).coerceAtMost(900)
+        val boldStrokeEm = String.format(
+            java.util.Locale.US,
+            "%.4f",
+            ((((w - 700f) / 200f) * 0.032f) + 0.016f).coerceAtMost(0.052f)
+        )
+        return "font-weight: 700$imp; font-variation-settings: \"wght\" $boldWSerif$imp; -webkit-text-stroke: ${boldStrokeEm}em currentColor$imp; paint-order: stroke fill$imp;"
     }
 
     private val CHAPTER_OPEN_REGEX = Regex("\\[CHAPTER]|<CHAPTER>", RegexOption.IGNORE_CASE)

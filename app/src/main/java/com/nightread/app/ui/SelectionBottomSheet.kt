@@ -79,7 +79,7 @@ class SelectionBottomSheet : BottomSheetDialogFragment() {
                 cornerRadii = floatArrayOf(topRadius, topRadius, topRadius, topRadius, 0f, 0f, 0f, 0f)
                 setColor(bgColor)
                 if (theme == "amoled") {
-                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#59B0BEC5"))
+                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#4DE5C07B"))
                 }
             }
         }
@@ -89,7 +89,7 @@ class SelectionBottomSheet : BottomSheetDialogFragment() {
             setColor(cardColor)
             cornerRadius = 14f * density
             val strokeColor = if (isDarkUi) {
-                Color.parseColor("#59B0BEC5")
+                Color.parseColor("#4DE5C07B")
             } else {
                 Color.argb(40, Color.red(textColor), Color.green(textColor), Color.blue(textColor))
             }

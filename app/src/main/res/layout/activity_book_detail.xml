@@ -10,103 +10,128 @@
 
     <include layout="@layout/layout_galaxy_bg" />
 
-    <!-- 1. Scrollable Content (starts from y=0 under the floating transparent toolbar) -->
+    <!-- Scrollable Book Detail Content -->
     <androidx.core.widget.NestedScrollView
         android:id="@+id/nestedScrollView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:fillViewport="true"
-        android:clipToPadding="false">
+        android:clipToPadding="false"
+        android:fillViewport="true">
 
         <LinearLayout
             android:id="@+id/llDetailContent"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:layout_margin="12dp"
-            android:background="@drawable/bg_drawer"
-            android:padding="16dp">
+            android:paddingBottom="104dp">
 
-            <!-- Cover container at the very top -->
+            <!-- Hero Cover Backdrop & Centered Card -->
             <FrameLayout
                 android:id="@+id/flCoverContainer"
                 android:layout_width="match_parent"
-                android:layout_height="340dp"
+                android:layout_height="276dp"
                 android:background="@android:color/transparent">
 
-                <ImageView
-                    android:id="@+id/ivCover"
-                    android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:scaleType="fitCenter"
-                    android:adjustViewBounds="true"
-                    android:contentDescription="Обложка книги" />
-
-                <TextView
-                    android:id="@+id/tvCoverLetter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/cardCoverFrame"
+                    android:layout_width="166dp"
+                    android:layout_height="242dp"
                     android:layout_gravity="center"
-                    android:textSize="72sp"
-                    android:textStyle="bold"
-                    android:textColor="@color/text_primary"
-                    android:visibility="gone"
-                    tools:text="О" />
+                    app:cardBackgroundColor="#192236"
+                    app:cardCornerRadius="16dp"
+                    app:cardElevation="16dp"
+                    app:strokeColor="#40FFFFFF"
+                    app:strokeWidth="1dp">
+
+                    <FrameLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent">
+
+                        <ImageView
+                            android:id="@+id/ivCover"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:contentDescription="Обложка книги"
+                            android:scaleType="centerCrop" />
+
+                        <!-- Subtle book spine shading on left edge -->
+                        <View
+                            android:layout_width="14dp"
+                            android:layout_height="match_parent"
+                            android:layout_gravity="start"
+                            android:background="@drawable/bg_book_spine" />
+
+                        <TextView
+                            android:id="@+id/tvCoverLetter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="center"
+                            android:textColor="@color/text_primary"
+                            android:textSize="64sp"
+                            android:textStyle="bold"
+                            android:visibility="gone"
+                            tools:text="О" />
+                    </FrameLayout>
+                </com.google.android.material.card.MaterialCardView>
             </FrameLayout>
 
-            <!-- Text Content Container -->
+            <!-- Hero Title, Author, Series & Quick Actions -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:gravity="center_horizontal"
                 android:orientation="vertical"
                 android:paddingHorizontal="20dp"
-                android:paddingTop="16dp">
+                android:paddingTop="8dp">
 
-                <!-- Book Title -->
                 <TextView
                     android:id="@+id/tvTitle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:textSize="24sp"
-                    android:textStyle="bold"
+                    android:layout_marginBottom="6dp"
+                    android:gravity="center"
+                    android:lineSpacingMultiplier="1.12"
                     android:textColor="@color/text_primary"
-                    android:layout_marginBottom="12dp"
-                    android:lineSpacingMultiplier="1.1"
+                    android:textSize="22sp"
+                    android:textStyle="bold"
                     tools:text="Орден Архитекторов" />
 
-                <!-- Author Row -->
                 <LinearLayout
                     android:id="@+id/llAuthorContainer"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
+                    android:layout_marginBottom="8dp"
                     android:background="?attr/selectableItemBackground"
                     android:clickable="true"
                     android:focusable="true"
-                    android:paddingVertical="4dp"
-                    android:layout_marginBottom="8dp">
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="4dp">
 
                     <TextView
                         android:id="@+id/tvAuthor"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textSize="18sp"
-                        android:textColor="@color/accent"
+                        android:gravity="center"
+                        android:textColor="#E5C07B"
+                        android:textSize="16sp"
                         android:textStyle="bold"
                         tools:text="Олег Сапфир, Юрий Винокуров" />
                 </LinearLayout>
 
-                <!-- Series Row (clickable, hidden if none) -->
                 <LinearLayout
                     android:id="@+id/llSeriesContainer"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:background="?attr/selectableItemBackground"
+                    android:layout_marginBottom="14dp"
+                    android:background="@drawable/bg_glass_panel"
                     android:clickable="true"
                     android:focusable="true"
-                    android:paddingVertical="4dp"
-                    android:layout_marginBottom="16dp"
+                    android:gravity="center"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="14dp"
+                    android:paddingVertical="6dp"
                     android:visibility="gone"
                     tools:visibility="visible">
 
@@ -114,30 +139,113 @@
                         android:id="@+id/tvSeries"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:textSize="16sp"
-                        android:textColor="@color/accent"
-                        android:textStyle="italic"
-                        tools:text="Серия: Орден Архитекторов №1" />
+                        android:gravity="center"
+                        android:textColor="#CBD5E1"
+                        android:textSize="13sp"
+                        android:textStyle="bold"
+                        tools:text="Орден Архитекторов №1" />
                 </LinearLayout>
 
-                <!-- Invisible / Stub for Compatibility if tvSeriesBanner is still assigned/used -->
                 <TextView
                     android:id="@+id/tvSeriesBanner"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:visibility="gone" />
 
+                <!-- Unified Glass Action Buttons Row -->
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="18dp"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:id="@+id/ivFavorite"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginEnd="10dp"
+                        android:background="@drawable/bg_glass_circle_action"
+                        android:clickable="true"
+                        android:contentDescription="Избранное"
+                        android:focusable="true"
+                        android:padding="10dp"
+                        android:src="@drawable/ic_star_outline"
+                        app:tint="@color/icon_tint" />
+
+                    <ImageView
+                        android:id="@+id/ivWantToRead"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginEnd="10dp"
+                        android:background="@drawable/bg_glass_circle_action"
+                        android:clickable="true"
+                        android:contentDescription="Хочу прочитать"
+                        android:focusable="true"
+                        android:padding="10dp"
+                        android:src="@drawable/ic_pin"
+                        app:tint="@color/icon_tint" />
+
+                    <ImageView
+                        android:id="@+id/ivShare"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginEnd="10dp"
+                        android:background="@drawable/bg_glass_circle_action"
+                        android:clickable="true"
+                        android:contentDescription="Поделиться"
+                        android:focusable="true"
+                        android:padding="10dp"
+                        android:src="@drawable/ic_action_share"
+                        app:tint="@color/icon_tint" />
+
+                    <ImageView
+                        android:id="@+id/ivEditBook"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_marginEnd="10dp"
+                        android:background="@drawable/bg_glass_circle_action"
+                        android:clickable="true"
+                        android:contentDescription="@string/book_edit_action"
+                        android:focusable="true"
+                        android:padding="10dp"
+                        android:src="@drawable/ic_action_edit"
+                        app:tint="@color/icon_tint" />
+
+                    <ImageView
+                        android:id="@+id/ivDelete"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:background="@drawable/bg_glass_circle_action"
+                        android:clickable="true"
+                        android:contentDescription="Удалить"
+                        android:focusable="true"
+                        android:padding="10dp"
+                        android:src="@drawable/ic_action_delete"
+                        app:tint="@color/icon_tint" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Content Body -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingHorizontal="16dp">
+
                 <!-- TabLayout for Info and Notes -->
                 <com.google.android.material.tabs.TabLayout
                     android:id="@+id/tabLayoutDetail"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginBottom="16dp"
+                    android:layout_marginBottom="14dp"
+                    android:background="@android:color/transparent"
                     android:visibility="gone"
-                    app:tabSelectedTextColor="@color/accent"
-                    app:tabTextColor="@color/text_secondary"
-                    app:tabIndicatorColor="@color/accent"
-                    android:background="@android:color/transparent">
+                    app:tabIndicatorColor="#E5C07B"
+                    app:tabIndicatorFullWidth="false"
+                    app:tabSelectedTextColor="#E5C07B"
+                    app:tabTextColor="@color/text_secondary">
 
                     <com.google.android.material.tabs.TabItem
                         android:layout_width="wrap_content"
@@ -157,297 +265,216 @@
                     android:layout_height="wrap_content"
                     android:orientation="vertical">
 
-                    <!-- Action Buttons Row (Favorite, Want, Share, Edit, Delete) -->
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical"
-                        android:layout_marginBottom="24dp">
-
-                        <ImageView
-                            android:id="@+id/ivFavorite"
-                            android:layout_width="40dp"
-                            android:layout_height="40dp"
-                            android:padding="9dp"
-                            android:src="@android:drawable/btn_star_big_off"
-                            android:contentDescription="Избранное"
-                            app:tint="@color/icon_tint"
-                            android:background="@drawable/bg_glass_circle_action"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:layout_marginEnd="10dp" />
-
-                        <ImageView
-                            android:id="@+id/ivWantToRead"
-                            android:layout_width="40dp"
-                            android:layout_height="40dp"
-                            android:padding="9dp"
-                            android:src="@drawable/ic_pin"
-                            android:contentDescription="Хочу прочитать"
-                            app:tint="@color/icon_tint"
-                            android:background="@drawable/bg_glass_circle_action"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:layout_marginEnd="10dp" />
-
-                        <ImageView
-                            android:id="@+id/ivShare"
-                            android:layout_width="40dp"
-                            android:layout_height="40dp"
-                            android:padding="9dp"
-                            android:src="@android:drawable/ic_menu_share"
-                            android:contentDescription="Поделиться"
-                            app:tint="@color/icon_tint"
-                            android:background="@drawable/bg_glass_circle_action"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:layout_marginEnd="10dp" />
-
-                        <ImageView
-                            android:id="@+id/ivEditBook"
-                            android:layout_width="40dp"
-                            android:layout_height="40dp"
-                            android:padding="9dp"
-                            android:src="@drawable/ic_action_edit"
-                            android:contentDescription="@string/book_edit_action"
-                            app:tint="@color/icon_tint"
-                            android:background="@drawable/bg_glass_circle_action"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:layout_marginEnd="10dp" />
-
-                        <ImageView
-                            android:id="@+id/ivDelete"
-                            android:layout_width="40dp"
-                            android:layout_height="40dp"
-                            android:padding="9dp"
-                            android:src="@android:drawable/ic_menu_delete"
-                            android:contentDescription="Удалить"
-                            app:tint="@color/icon_tint"
-                            android:background="@drawable/bg_glass_circle_action"
-                            android:clickable="true"
-                            android:focusable="true" />
-                    </LinearLayout>
-
                     <!-- Status & Shelves Card -->
-                    <com.google.android.material.card.MaterialCardView
+                    <LinearLayout
                         android:id="@+id/cardShelvesStatus"
-                        style="@style/CardViewStyle"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        app:strokeWidth="1dp"
-                        app:strokeColor="@color/glass_stroke"
-                        app:cardBackgroundColor="@color/glass_bg_90"
-                        android:layout_marginBottom="24dp">
+                        android:layout_marginBottom="14dp"
+                        android:background="@drawable/bg_glass_panel_90"
+                        android:orientation="vertical"
+                        android:padding="16dp">
 
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="10dp"
+                            android:letterSpacing="0.08"
+                            android:text="@string/book_shelves_status_header"
+                            android:textColor="#E5C07B"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <!-- Reading Status Pills -->
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:orientation="vertical"
-                            android:padding="16dp">
+                            android:layout_marginBottom="10dp"
+                            android:orientation="horizontal">
 
                             <TextView
-                                android:layout_width="match_parent"
+                                android:id="@+id/tvStatusUnread"
+                                android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:text="@string/book_shelves_status_header"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:clickable="true"
+                                android:ellipsize="end"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:paddingHorizontal="6dp"
+                                android:paddingVertical="9dp"
+                                android:text="@string/status_unread"
                                 android:textSize="12sp"
-                                android:textStyle="bold"
-                                android:textColor="@color/accent"
-                                android:layout_marginBottom="10dp" />
-
-                            <!-- Reading Status Pills -->
-                            <LinearLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:orientation="horizontal"
-                                android:layout_marginBottom="10dp">
-
-                                <TextView
-                                    android:id="@+id/tvStatusUnread"
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:layout_marginEnd="6dp"
-                                    android:gravity="center"
-                                    android:paddingVertical="8dp"
-                                    android:paddingHorizontal="6dp"
-                                    android:text="@string/status_unread"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold"
-                                    android:maxLines="1"
-                                    android:ellipsize="end"
-                                    android:clickable="true"
-                                    android:focusable="true" />
-
-                                <TextView
-                                    android:id="@+id/tvStatusReading"
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:layout_marginEnd="6dp"
-                                    android:gravity="center"
-                                    android:paddingVertical="8dp"
-                                    android:paddingHorizontal="6dp"
-                                    android:text="@string/status_reading"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold"
-                                    android:maxLines="1"
-                                    android:ellipsize="end"
-                                    android:clickable="true"
-                                    android:focusable="true" />
-
-                                <TextView
-                                    android:id="@+id/tvStatusFinished"
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:gravity="center"
-                                    android:paddingVertical="8dp"
-                                    android:paddingHorizontal="6dp"
-                                    android:text="@string/status_finished"
-                                    android:textSize="12sp"
-                                    android:textStyle="bold"
-                                    android:maxLines="1"
-                                    android:ellipsize="end"
-                                    android:clickable="true"
-                                    android:focusable="true" />
-                            </LinearLayout>
-
-                            <!-- Quick System Shelf Toggles -->
-                            <LinearLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:orientation="horizontal"
-                                android:layout_marginBottom="12dp">
-
-                                <TextView
-                                    android:id="@+id/tvQuickFavShelf"
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:layout_marginEnd="8dp"
-                                    android:gravity="center"
-                                    android:paddingVertical="8dp"
-                                    android:paddingHorizontal="8dp"
-                                    android:text="@string/shelf_favorite"
-                                    android:textSize="12.5sp"
-                                    android:textStyle="bold"
-                                    android:maxLines="1"
-                                    android:ellipsize="end"
-                                    android:clickable="true"
-                                    android:focusable="true" />
-
-                                <TextView
-                                    android:id="@+id/tvQuickWantShelf"
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:gravity="center"
-                                    android:paddingVertical="8dp"
-                                    android:paddingHorizontal="8dp"
-                                    android:text="@string/shelf_want_to_read"
-                                    android:textSize="12.5sp"
-                                    android:textStyle="bold"
-                                    android:maxLines="1"
-                                    android:ellipsize="end"
-                                    android:clickable="true"
-                                    android:focusable="true" />
-                            </LinearLayout>
-
-                            <View
-                                android:layout_width="match_parent"
-                                android:layout_height="1dp"
-                                android:background="@color/divider"
-                                android:layout_marginBottom="12dp" />
-
-                            <!-- Custom Shelves Header + Add Button -->
-                            <LinearLayout
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:orientation="horizontal"
-                                android:gravity="center_vertical"
-                                android:layout_marginBottom="8dp">
-
-                                <TextView
-                                    android:layout_width="0dp"
-                                    android:layout_height="wrap_content"
-                                    android:layout_weight="1"
-                                    android:text="@string/book_custom_shelves_label"
-                                    android:textSize="12.5sp"
-                                    android:textColor="@color/text_secondary" />
-
-                                <TextView
-                                    android:id="@+id/tvAddShelfBtn"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="@string/shelf_add_button"
-                                    android:textSize="12.5sp"
-                                    android:textStyle="bold"
-                                    android:textColor="#E5C07B"
-                                    android:paddingHorizontal="12dp"
-                                    android:paddingVertical="6dp"
-                                    android:clickable="true"
-                                    android:focusable="true" />
-                            </LinearLayout>
-
-                            <LinearLayout
-                                android:id="@+id/llCustomShelvesContainer"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:orientation="vertical" />
+                                android:textStyle="bold" />
 
                             <TextView
-                                android:id="@+id/tvEmptyShelvesHint"
-                                android:layout_width="match_parent"
+                                android:id="@+id/tvStatusReading"
+                                android:layout_width="0dp"
                                 android:layout_height="wrap_content"
-                                android:text="@string/book_custom_shelves_empty"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:clickable="true"
+                                android:ellipsize="end"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:paddingHorizontal="6dp"
+                                android:paddingVertical="9dp"
+                                android:text="@string/status_reading"
                                 android:textSize="12sp"
-                                android:textColor="@color/text_secondary"
-                                android:paddingTop="2dp"
-                                android:visibility="gone" />
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvStatusFinished"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:clickable="true"
+                                android:ellipsize="end"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:paddingHorizontal="6dp"
+                                android:paddingVertical="9dp"
+                                android:text="@string/status_finished"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
                         </LinearLayout>
-                    </com.google.android.material.card.MaterialCardView>
+
+                        <!-- Quick System Shelf Toggles -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="12dp"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:id="@+id/tvQuickFavShelf"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="8dp"
+                                android:layout_weight="1"
+                                android:clickable="true"
+                                android:ellipsize="end"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:paddingHorizontal="8dp"
+                                android:paddingVertical="9dp"
+                                android:text="@string/shelf_favorite"
+                                android:textSize="12.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvQuickWantShelf"
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:clickable="true"
+                                android:ellipsize="end"
+                                android:focusable="true"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:paddingHorizontal="8dp"
+                                android:paddingVertical="9dp"
+                                android:text="@string/shelf_want_to_read"
+                                android:textSize="12.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:layout_marginBottom="12dp"
+                            android:background="@color/divider" />
+
+                        <!-- Custom Shelves Header + Add Button -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="8dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="@string/book_custom_shelves_label"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="12.5sp" />
+
+                            <TextView
+                                android:id="@+id/tvAddShelfBtn"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:paddingHorizontal="12dp"
+                                android:paddingVertical="6dp"
+                                android:text="@string/shelf_add_button"
+                                android:textColor="#E5C07B"
+                                android:textSize="12.5sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/llCustomShelvesContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical" />
+
+                        <TextView
+                            android:id="@+id/tvEmptyShelvesHint"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:paddingTop="2dp"
+                            android:text="@string/book_custom_shelves_empty"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp"
+                            android:visibility="gone" />
+                    </LinearLayout>
 
                     <!-- Annotation Block -->
-                    <com.google.android.material.card.MaterialCardView
+                    <LinearLayout
                         android:id="@+id/cardAnnotation"
-                        style="@style/CardViewStyle"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        app:strokeWidth="1dp"
-                        app:strokeColor="@color/glass_stroke"
-                        app:cardBackgroundColor="@color/glass_bg_90"
-                        android:layout_marginBottom="24dp">
+                        android:layout_marginBottom="14dp"
+                        android:background="@drawable/bg_glass_panel_90"
+                        android:orientation="vertical"
+                        android:padding="16dp">
 
                         <LinearLayout
                             android:id="@+id/llAnnotationContainer"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:orientation="vertical"
-                            android:padding="16dp"
-                            android:animateLayoutChanges="true">
+                            android:animateLayoutChanges="true"
+                            android:orientation="vertical">
 
                             <TextView
                                 android:id="@+id/tvAnnotationHeader"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
+                                android:layout_marginBottom="8dp"
+                                android:letterSpacing="0.08"
                                 android:text="АННОТАЦИЯ"
+                                android:textColor="#E5C07B"
                                 android:textSize="12sp"
-                                android:textStyle="bold"
-                                android:textColor="@color/accent"
-                                android:layout_marginBottom="8dp" />
+                                android:textStyle="bold" />
 
                             <TextView
                                 android:id="@+id/tvAnnotation"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:textSize="15sp"
-                                android:textColor="@color/text_primary"
-                                android:lineSpacingMultiplier="1.2"
                                 android:ellipsize="end"
+                                android:lineSpacingMultiplier="1.28"
                                 android:maxLines="5"
-                                tools:text="Я был величайшим Магом Земли в своем мире. Глава целого Ордена. Ордена Архитекторов. Но, чем старше ста..." />
+                                android:textColor="@color/text_primary"
+                                android:textSize="15sp"
+                                tools:text="Я был величайшим Магом Земли в своем мире..." />
 
                             <TextView
                                 android:id="@+id/tvReadMore"
@@ -455,184 +482,179 @@
                                 android:layout_height="wrap_content"
                                 android:layout_gravity="end"
                                 android:layout_marginTop="8dp"
-                                android:text="...читать далее"
-                                android:textColor="@color/accent"
-                                android:textSize="14sp"
-                                android:textStyle="bold"
                                 android:background="?attr/selectableItemBackground"
                                 android:clickable="true"
                                 android:focusable="true"
                                 android:padding="4dp"
+                                android:text="...читать далее"
+                                android:textColor="#E5C07B"
+                                android:textSize="13.5sp"
+                                android:textStyle="bold"
                                 android:visibility="gone"
                                 tools:visibility="visible" />
                         </LinearLayout>
-                    </com.google.android.material.card.MaterialCardView>
-
-                    <!-- Info Header -->
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="ИНФОРМАЦИЯ"
-                        android:textSize="14sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/accent"
-                        android:layout_marginBottom="12dp" />
+                    </LinearLayout>
 
                     <!-- Document Info Card -->
-                    <com.google.android.material.card.MaterialCardView
-                        style="@style/CardViewStyle"
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        app:strokeWidth="1dp"
-                        app:strokeColor="@color/glass_stroke"
-                        app:cardBackgroundColor="@color/glass_bg_90"
-                        android:layout_marginBottom="24dp">
+                        android:layout_marginBottom="14dp"
+                        android:background="@drawable/bg_glass_panel_90"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="8dp"
+                            android:letterSpacing="0.08"
+                            android:text="ИНФОРМАЦИЯ О КНИГЕ"
+                            android:textColor="#E5C07B"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
 
                         <LinearLayout
+                            android:id="@+id/llLanguageContainer"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:orientation="vertical"
-                            android:padding="16dp">
+                            android:paddingVertical="8dp">
 
-                            <!-- Language Block -->
-                            <LinearLayout
-                                android:id="@+id/llLanguageContainer"
+                            <TextView
+                                android:id="@+id/tvLanguage"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:orientation="vertical"
-                                android:paddingVertical="8dp">
+                                android:textColor="@color/text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold"
+                                tools:text="Русский" />
 
-                                <TextView
-                                    android:id="@+id/tvLanguage"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:textSize="16sp"
-                                    android:textColor="@color/text_primary"
-                                    android:textStyle="bold"
-                                    tools:text="Русский" />
-
-                                <TextView
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:textSize="12sp"
-                                    android:textColor="@color/text_secondary"
-                                    android:text="Язык документа"
-                                    android:layout_marginTop="2dp" />
-                            </LinearLayout>
-
-                            <View
-                                android:layout_width="match_parent"
-                                android:layout_height="1dp"
-                                android:background="@color/divider" />
-
-                            <!-- Bookmark and Last Read Block -->
-                            <LinearLayout
-                                android:id="@+id/llProgressContainer"
+                            <TextView
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:orientation="vertical"
-                                android:paddingVertical="8dp">
-
-                                <TextView
-                                    android:id="@+id/tvProgress"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:textSize="16sp"
-                                    android:textColor="@color/text_primary"
-                                    android:textStyle="bold"
-                                    tools:text="63%, 5 июля 2026 г. 11:11" />
-
-                                <TextView
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:textSize="12sp"
-                                    android:textColor="@color/text_secondary"
-                                    android:text="Текущая закладка и время последнего чтения"
-                                    android:layout_marginTop="2dp" />
-                            </LinearLayout>
-
-                            <View
-                                android:layout_width="match_parent"
-                                android:layout_height="1dp"
-                                android:background="@color/divider" />
-
-                            <!-- Format and File Size Block -->
-                            <LinearLayout
-                                android:id="@+id/llFormatSizeContainer"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:orientation="vertical"
-                                android:paddingVertical="8dp">
-
-                                <TextView
-                                    android:id="@+id/tvFormatSize"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:textSize="16sp"
-                                    android:textColor="@color/text_primary"
-                                    android:textStyle="bold"
-                                    tools:text="FB2, 818 КБ" />
-
-                                <TextView
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:textSize="12sp"
-                                    android:textColor="@color/text_secondary"
-                                    android:text="Формат и размер файла"
-                                    android:layout_marginTop="2dp" />
-                            </LinearLayout>
-
-                            <View
-                                android:layout_width="match_parent"
-                                android:layout_height="1dp"
-                                android:background="@color/divider" />
-
-                            <!-- SHA-1 Identifier Block -->
-                            <LinearLayout
-                                android:id="@+id/llSha1Container"
-                                android:layout_width="match_parent"
-                                android:layout_height="wrap_content"
-                                android:orientation="vertical"
-                                android:paddingVertical="8dp">
-
-                                <TextView
-                                    android:id="@+id/tvSha1"
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:textSize="14sp"
-                                    android:textColor="@color/text_primary"
-                                    android:textStyle="bold"
-                                    tools:text="47fbfb03d54eb3ec97f5053e267c907c322dd51c" />
-
-                                <TextView
-                                    android:layout_width="match_parent"
-                                    android:layout_height="wrap_content"
-                                    android:textSize="12sp"
-                                    android:textColor="@color/text_secondary"
-                                    android:text="Идентификатор файла документа (SHA-1)"
-                                    android:layout_marginTop="2dp" />
-                            </LinearLayout>
-
+                                android:layout_marginTop="2dp"
+                                android:text="Язык документа"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="12sp" />
                         </LinearLayout>
-                    </com.google.android.material.card.MaterialCardView>
 
-                    <!-- Copies Files List Section -->
-                    <TextView
-                        android:id="@+id/tvCopiesHeader"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:textSize="14sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/accent"
-                        android:text="Копии файла документа"
-                        android:layout_marginBottom="8dp" />
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:background="@color/divider" />
 
+                        <LinearLayout
+                            android:id="@+id/llProgressContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:paddingVertical="8dp">
+
+                            <TextView
+                                android:id="@+id/tvProgress"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="@color/text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold"
+                                tools:text="63%, 5 июля 2026 г. 11:11" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Текущая закладка и время последнего чтения"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:background="@color/divider" />
+
+                        <LinearLayout
+                            android:id="@+id/llFormatSizeContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:paddingVertical="8dp">
+
+                            <TextView
+                                android:id="@+id/tvFormatSize"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="@color/text_primary"
+                                android:textSize="15sp"
+                                android:textStyle="bold"
+                                tools:text="FB2, 818 КБ" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Формат и размер файла"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <View
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:background="@color/divider" />
+
+                        <LinearLayout
+                            android:id="@+id/llSha1Container"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:paddingVertical="8dp">
+
+                            <TextView
+                                android:id="@+id/tvSha1"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:textColor="@color/text_primary"
+                                android:textSize="13.5sp"
+                                android:textStyle="bold"
+                                tools:text="47fbfb03d54eb3ec97f5053e267c907c322dd51c" />
+
+                            <TextView
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Идентификатор файла документа (SHA-1)"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- Copies Files List Card -->
                     <LinearLayout
-                        android:id="@+id/llFilesContainer"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical" />
+                        android:background="@drawable/bg_glass_panel_90"
+                        android:orientation="vertical"
+                        android:padding="16dp">
 
+                        <TextView
+                            android:id="@+id/tvCopiesHeader"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="6dp"
+                            android:letterSpacing="0.08"
+                            android:text="КОПИИ ФАЙЛА ДОКУМЕНТА"
+                            android:textColor="#E5C07B"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
+
+                        <LinearLayout
+                            android:id="@+id/llFilesContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <!-- Notes Container -->
@@ -675,27 +697,26 @@
                         android:id="@+id/tvNoNotes"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/notes_empty"
                         android:gravity="center"
                         android:padding="32dp"
+                        android:text="@string/notes_empty"
                         android:textColor="@color/text_secondary"
                         android:textSize="16sp"
                         android:visibility="gone" />
                 </LinearLayout>
-
             </LinearLayout>
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 
-    <!-- 2. Floating Toolbar Overlay (Drawn AFTER NestedScrollView so it sits on top) -->
+    <!-- Floating Back Navigation Bar -->
     <com.google.android.material.appbar.AppBarLayout
         android:id="@+id/appBarLayout"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@android:color/transparent"
         app:backgroundTint="@android:color/transparent"
-        app:liftOnScroll="false"
-        app:elevation="0dp">
+        app:elevation="0dp"
+        app:liftOnScroll="false">
 
         <androidx.appcompat.widget.Toolbar
             android:id="@+id/toolbar"
@@ -704,25 +725,39 @@
             android:background="@android:color/transparent"
             app:backgroundTint="@android:color/transparent"
             app:navigationIcon="@drawable/btn_back_with_bg"
-            app:navigationIconTint="@null">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnReadToolbar"
-                style="@style/Widget.Material3.Button.UnelevatedButton"
-                android:layout_width="90dp"
-                android:layout_height="36dp"
-                android:layout_gravity="end"
-                android:layout_marginEnd="16dp"
-                android:text="ЧИТАТЬ"
-                android:textColor="#12141A"
-                app:backgroundTint="#E5C07B"
-                android:textSize="12sp"
-                android:textStyle="bold"
-                app:cornerRadius="18dp"
-                android:padding="0dp"
-                android:insetTop="0dp"
-                android:insetBottom="0dp" />
-        </androidx.appcompat.widget.Toolbar>
+            app:navigationIconTint="@null" />
     </com.google.android.material.appbar.AppBarLayout>
+
+    <!-- Sticky Bottom Read CTA -->
+    <FrameLayout
+        android:id="@+id/bottomReadContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@drawable/bg_book_detail_bottom_scrim"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="16dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnReadToolbar"
+            style="@style/Widget.Material3.Button.UnelevatedButton"
+            android:layout_width="match_parent"
+            android:layout_height="54dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:text="Читать"
+            android:textAllCaps="false"
+            android:textColor="#12141A"
+            android:textSize="15.5sp"
+            android:textStyle="bold"
+            app:backgroundTint="#E5C07B"
+            app:cornerRadius="16dp"
+            app:icon="@drawable/ic_dali_read_slab"
+            app:iconGravity="textStart"
+            app:iconPadding="10dp"
+            app:iconSize="20dp"
+            app:iconTint="#12141A" />
+    </FrameLayout>
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

@@ -193,7 +193,7 @@
                     android:src="@drawable/ic_reader_bookmark"
                     android:contentDescription="Пусто"
                     android:layout_marginBottom="12dp"
-                    app:tint="@color/accent" />
+                    app:tint="#E5C07B" />
 
                 <TextView
                     android:id="@+id/tvEmptyTitle"

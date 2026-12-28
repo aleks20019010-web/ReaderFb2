@@ -141,6 +141,8 @@ internal fun BookShelfComposeScreen(
         }
     }
 
+    val goldAccent = Color(0xFFE5C07B)
+
     Column(modifier = Modifier.fillMaxSize()) {
         // Единая стеклянная шапка (как GlassmorphicTopBar в LibraryComposeUI)
         Box(
@@ -163,9 +165,9 @@ internal fun BookShelfComposeScreen(
                     drawRoundRect(
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                colorScheme.tertiary.copy(alpha = 0.7f),
-                                colorScheme.outline.copy(alpha = 0.2f),
-                                colorScheme.tertiary.copy(alpha = 0.5f)
+                                goldAccent.copy(alpha = 0.72f),
+                                colorScheme.outline.copy(alpha = 0.25f),
+                                colorScheme.tertiary.copy(alpha = 0.45f)
                             )
                         ),
                         cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
@@ -208,7 +210,7 @@ internal fun BookShelfComposeScreen(
                                 else -> Icons.Default.Menu
                             },
                             contentDescription = if (isSelectionMode) "Отменить выбор" else null,
-                            tint = colorScheme.tertiary,
+                            tint = goldAccent,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -230,7 +232,7 @@ internal fun BookShelfComposeScreen(
                             } else {
                                 subtitleOverride ?: "${uniqueBooks.size} книг"
                             },
-                            color = colorScheme.secondary,
+                            color = goldAccent.copy(alpha = 0.85f),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
@@ -420,13 +422,13 @@ internal fun BookShelfComposeScreen(
                     Box(
                         modifier = Modifier
                             .size(84.dp)
-                            .shadow(14.dp, CircleShape, spotColor = colorScheme.tertiary)
+                            .shadow(14.dp, CircleShape, spotColor = goldAccent)
                             .clip(CircleShape)
                             .background(Color(0xFF1C2740).copy(alpha = 0.8f))
                             .drawBehind {
                                 drawCircle(
                                     brush = Brush.linearGradient(
-                                        listOf(colorScheme.tertiary, colorScheme.outline)
+                                        listOf(goldAccent, colorScheme.outline)
                                     ),
                                     style = Stroke(width = 2f)
                                 )

@@ -184,10 +184,6 @@ fun ReaderWebViewComponent(
                 val bridge = ReaderWebViewBridge(
                     onPositionChanged = { offset, page, total ->
                         val target = currentTargetOffset
-                        if (target != null && target > 100 && offset <= 30 && page == 0) {
-                            Log.d("WEBVIEW_ENGINE", "Ignoring initial position report offset=$offset while waiting for targetOffset=$target")
-                            return@ReaderWebViewBridge
-                        }
                         if (offset >= 0) {
                             lastValidOffset = offset
                         }
@@ -222,7 +218,7 @@ fun ReaderWebViewComponent(
                         super.onPageFinished(view, url)
                         val target = currentTargetOffset
                         val offsetToScroll = when {
-                            target != null && target > 0 -> target
+                            target != null && target >= 0 -> target
                             lastValidOffset > 0 -> lastValidOffset
                             else -> null
                         }
@@ -850,6 +846,11 @@ fun ReaderWebViewComponent(
                     val safeAlign = escapeJsSingleQuoted(textAlignment)
                     val jsCode = "if (window.updateStyles) { window.updateStyles('$safeFont', $fontSize,$fontWeight, $lineHeight, '$safeTextColor', '$safeBgColor',${if (isHyphenationEnabled) "true" else "false"}, $topPaddingDp,$bottomPaddingDp, $leftPaddingDp,$rightPaddingDp, '$safeAlign', $paragraphIndentDp, $letterSpacingEm, $wordSpacingEm); }"
                     view.evaluateJavascript(jsCode, null)
+                    if (targetOffset != null && targetOffset != lastSentTargetOffset) {
+                        lastSentTargetOffset = targetOffset
+                        Log.d("WEBVIEW_ENGINE", "WebView scrolling to targetOffset after style update: $targetOffset")
+                        view.evaluateJavascript("if (window.scrollToOffset) { window.scrollToOffset($targetOffset); }", null)
+                    }
                 } else if (targetOffset != null && targetOffset != lastSentTargetOffset) {
                     lastSentTargetOffset = targetOffset
                     Log.d("WEBVIEW_ENGINE", "WebView scrolling to targetOffset: $targetOffset")

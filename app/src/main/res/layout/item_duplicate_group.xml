@@ -18,5 +18,5 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:textSize="12sp"
-        android:textColor="@color/accent" />
+        android:textColor="#D9E5C07B" />
 </LinearLayout>

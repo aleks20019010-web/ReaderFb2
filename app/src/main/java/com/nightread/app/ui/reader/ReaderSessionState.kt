@@ -125,7 +125,6 @@ internal class ReaderSessionState(
     val fragmentActivity: FragmentActivity? = context as? FragmentActivity
     val activity: Activity? = context as? Activity
 
-    var settingsVersion by mutableIntStateOf(0)
     var ttsSettingsVersion by mutableIntStateOf(0)
     var autoScrollSettingsVersion by mutableIntStateOf(0)
 
@@ -170,6 +169,8 @@ internal class ReaderSessionState(
             if (b < 0) (context as? Activity)?.let { BrightnessHelper.getBrightness(it) } ?: 0.5f else b
         }
     )
+    var isAutoBrightnessEnabled by mutableStateOf(SettingsManager.isAutoBrightnessEnabled(context))
+    var hasProgressToPersist by mutableStateOf(false)
 
     var isAutoScrollPaused by mutableStateOf(false)
     var autoScrollProgress by mutableFloatStateOf(0f)
@@ -215,7 +216,7 @@ internal class ReaderSessionState(
     lateinit var ttsManager: ReaderTtsManager
 
     val currentChapter: ReaderChapter?
-        get() = chapters.find { it.startOffset <= savedTextOffset && it.endOffset > savedTextOffset }
+        get() = chapters.lastOrNull { it.startOffset <= savedTextOffset }
 
     val themeType: ThemeType
         get() = if (isAutoThemeEnabled) {
@@ -234,7 +235,11 @@ internal class ReaderSessionState(
     val themeColors: Pair<Color, Color>
         get() = when (themeType) {
             ThemeType.DAY -> Color(0xFFFBF9F1) to Color(0xFF1C1C1C)
-            ThemeType.NIGHT -> Color.Black to Color(0xFFE5E5E5)
+            ThemeType.NIGHT -> when {
+                isAutoThemeEnabled -> Color(0xFF181A20) to Color(0xFFE5E5E5)
+                readingThemeStr.equals("amoled", ignoreCase = true) -> Color.Black to Color(0xFFE0E0E0)
+                else -> Color(0xFF181A20) to Color(0xFFE5E5E5)
+            }
             ThemeType.SEPIA -> Color(0xFFF4ECD8) to Color(0xFF3A3026)
             ThemeType.SEPIA_CONTRAST -> Color(0xFFE5D5B5) to Color(0xFF140E08)
             ThemeType.HIGH_CONTRAST -> Color(0xFFFFFFFF) to Color.Black
@@ -244,7 +249,7 @@ internal class ReaderSessionState(
         get() = when (fontFamilyStr) {
             "Default" -> FontFamily.Default
             "Merriweather", "Serif", "Georgia", "Times New Roman", "Lora", "EB Garamond", "Literata" -> FontFamily.Serif
-            "Roboto", "SansSerif", "OpenDyslexic" -> FontFamily.SansSerif
+            "Roboto", "Roboto Condensed", "SansSerif", "OpenDyslexic" -> FontFamily.SansSerif
             "Monospace" -> FontFamily.Monospace
             else -> FontFamily.Default
         }
@@ -254,6 +259,25 @@ internal class ReaderSessionState(
 
     val isFullScreenCleanMode: Boolean
         get() = isHideBars || isDistractionFreeMode
+
+    fun canTurnPageWithVolumeKey(): Boolean {
+        if (!isProgressLoaded ||
+            isSearchMode ||
+            showTocSheet ||
+            showJumpToPageDialog ||
+            zoomedImageState != null ||
+            activeFootnotePopup != null
+        ) {
+            return false
+        }
+        if (::ttsManager.isInitialized && ttsManager.state.value.isPlaying) {
+            return false
+        }
+        val hasOpenSheetOrDialog = fragmentActivity?.supportFragmentManager?.fragments?.any { frag ->
+            frag is androidx.fragment.app.DialogFragment && frag.dialog?.isShowing == true
+        } == true
+        return !hasOpenSheetOrDialog
+    }
 
     fun reloadGeneralSettings() {
         fontSize = SettingsManager.getFontSize(context)
@@ -284,6 +308,7 @@ internal class ReaderSessionState(
         isShakeToExtendEnabled = SettingsManager.isShakeToExtendEnabled(context)
         pageAnimation = SettingsManager.getPageAnimation(context)
         isDistractionFreeSaved = SettingsManager.isDistractionFreeEnabled(context)
+        isAutoBrightnessEnabled = SettingsManager.isAutoBrightnessEnabled(context)
     }
 
     fun reloadTtsSettings() {
@@ -316,6 +341,7 @@ internal class ReaderSessionState(
         val diffOffset = abs(targetOffset - savedTextOffset)
         val diffPage = if (targetPageHint >= 0) abs(targetPageHint - currentWebViewPage) else 0
         if (diffOffset > 50 || diffPage > 0) {
+            hasProgressToPersist = true
             jumpBackPoint = ReaderJumpBackPoint(
                 offset = savedTextOffset,
                 page = currentWebViewPage,
@@ -338,6 +364,9 @@ internal class ReaderSessionState(
 
     fun jumpToOffset(targetOffset: Int, scrollToZeroPage: Boolean = false) {
         recordJumpOriginIfSignificant(targetOffset)
+        if (targetOffset > 0 || savedTextOffset > 0 || currentWebViewPage > 0) {
+            hasProgressToPersist = true
+        }
         if (scrollToZeroPage && totalWebViewPages > 1) {
             webViewRef?.evaluateJavascript("window.scrollToPage && window.scrollToPage(0);", null)
         } else {
@@ -348,6 +377,7 @@ internal class ReaderSessionState(
     fun jumpBackToPoint(backPoint: ReaderJumpBackPoint) {
         val targetOff = backPoint.offset
         jumpBackPoint = null
+        hasProgressToPersist = true
         if (targetOff <= 0 && totalWebViewPages > 1) {
             webViewRef?.evaluateJavascript("window.scrollToPage && window.scrollToPage(0);", null)
         } else {
@@ -357,6 +387,9 @@ internal class ReaderSessionState(
 
     fun jumpToPage(targetPage: Int, approxOffset: Int) {
         recordJumpOriginIfSignificant(approxOffset, targetPageHint = targetPage)
+        if (targetPage > 0 || approxOffset > 0 || savedTextOffset > 0 || currentWebViewPage > 0) {
+            hasProgressToPersist = true
+        }
         webViewRef?.evaluateJavascript("window.scrollToPage && window.scrollToPage($targetPage);", null)
     }
 
@@ -547,8 +580,14 @@ internal class ReaderSessionState(
     }
 
     fun cycleQuickThemeFromTopBar() {
-        val themes = listOf("light", "sepia", "dark", "amoled")
-        val currentIdx = themes.indexOf(readingThemeStr).coerceAtLeast(0)
+        val themes = listOf("light", "sepia", "sepia_contrast", "dark", "amoled")
+        val normalized = when (readingThemeStr.lowercase()) {
+            "day" -> "light"
+            "night" -> "dark"
+            "sepia-contrast" -> "sepia_contrast"
+            else -> readingThemeStr.lowercase()
+        }
+        val currentIdx = themes.indexOf(normalized).coerceAtLeast(0)
         val nextTheme = themes[(currentIdx + 1) % themes.size]
         SettingsManager.setReadingTheme(context, nextTheme)
     }
@@ -567,7 +606,6 @@ internal class ReaderSessionState(
                 ?: SettingsManager.getUserPreferredDayTheme(context)
             SettingsManager.setReadingTheme(context, savedDayTheme)
             readingThemeStr = savedDayTheme
-            settingsVersion++
             val labelName = when (savedDayTheme.lowercase()) {
                 "light", "day" -> "День"
                 "sepia_contrast", "sepia-contrast" -> "Сепия контраст"
@@ -579,7 +617,6 @@ internal class ReaderSessionState(
             prefs.edit().putString("user_preferred_day_theme", currentTheme).apply()
             SettingsManager.setReadingTheme(context, "amoled")
             readingThemeStr = "amoled"
-            settingsVersion++
             showGestureIndicator("Тема: Ночь", Icons.Filled.WbSunny)
         }
     }
@@ -673,6 +710,10 @@ internal class ReaderSessionState(
         if (abs(dragAmount) > 1.5f) {
             lastInteractionTime = System.currentTimeMillis()
             if (startX < screenWidthPx / 2f) {
+                if (isAutoBrightnessEnabled) {
+                    isAutoBrightnessEnabled = false
+                    SettingsManager.setAutoBrightnessEnabled(context, false)
+                }
                 currentBrightness = (currentBrightness - dragAmount / 600f).coerceIn(0.02f, 1f)
                 if (activity != null) {
                     BrightnessHelper.setBrightness(activity, currentBrightness)
@@ -807,7 +848,6 @@ internal fun rememberReaderSessionState(
     LaunchedEffect(Unit) {
         SettingsManager.settingsChanged.collect {
             state.reloadGeneralSettings()
-            state.settingsVersion++
         }
     }
     LaunchedEffect(Unit) {
@@ -873,9 +913,15 @@ internal fun rememberReaderSessionState(
         }
     }
 
-    LaunchedEffect(state.currentBrightness) {
-        (context as? Activity)?.let {
-            BrightnessHelper.setBrightness(it, state.currentBrightness)
+    LaunchedEffect(state.currentBrightness, state.isAutoBrightnessEnabled) {
+        (context as? Activity)?.let { act ->
+            if (state.isAutoBrightnessEnabled) {
+                act.window.attributes = act.window.attributes.apply {
+                    screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+            } else {
+                BrightnessHelper.setBrightness(act, state.currentBrightness)
+            }
         }
     }
 
@@ -964,13 +1010,6 @@ internal fun rememberReaderSessionState(
         }
     }
 
-    LaunchedEffect(state.settingsVersion) {
-        if (state.settingsVersion > 0 && state.savedTextOffset > 0) {
-            state.pendingTargetOffset = state.savedTextOffset
-            state.isRestoringProgress = true
-        }
-    }
-
     LaunchedEffect(state.isSearchMode, state.searchQuery, mainText) {
         if (!state.isSearchMode) {
             state.isSearching = false
@@ -1014,10 +1053,10 @@ internal fun rememberReaderSessionState(
         }
     }
 
-    LaunchedEffect(state.webViewRef, state.isProgressLoaded, state.ttsHighlightColor, state.readingThemeStr) {
+    LaunchedEffect(state.webViewRef, state.isProgressLoaded, state.ttsHighlightColor, state.themeType) {
         val wv = state.webViewRef ?: return@LaunchedEffect
         if (!state.isProgressLoaded) return@LaunchedEffect
-        val isDarkNow = SettingsManager.isNightTheme(state.readingThemeStr.lowercase())
+        val isDarkNow = state.themeType == ThemeType.NIGHT
         val (bgRgba, outlineRgba) = ReaderWebViewPaginator.resolveTtsHighlightColors(state.ttsHighlightColor, isDarkNow)
         val escapedBg = JSONObject.quote(bgRgba)
         val escapedOutline = JSONObject.quote(outlineRgba)
@@ -1275,9 +1314,19 @@ internal fun rememberReaderSessionState(
                 ProgressCandidate(spOffset, spPage, spTimestamp),
                 ProgressCandidate(safeRecord.textOffset, safeRecord.pageIndex, safeRecord.timestamp)
             )
-            val nonZeroTimed = candidates.filter { it.timestamp > 0L && (it.offset > 0 || it.page > 0) }
-            val best = if (nonZeroTimed.isNotEmpty()) {
-                nonZeroTimed.maxByOrNull { it.timestamp }!!
+            val timedCandidates = buildList {
+                if (roomTimestamp > 0L && (roomOffset > 0 || roomPage > 0)) {
+                    add(ProgressCandidate(roomOffset, roomPage, roomTimestamp))
+                }
+                if (spTimestamp > 0L) {
+                    add(ProgressCandidate(spOffset, spPage, spTimestamp))
+                }
+                if (safeRecord.timestamp > 0L) {
+                    add(ProgressCandidate(safeRecord.textOffset, safeRecord.pageIndex, safeRecord.timestamp))
+                }
+            }
+            val best = if (timedCandidates.isNotEmpty()) {
+                timedCandidates.maxByOrNull { it.timestamp }!!
             } else {
                 candidates.maxByOrNull { it.offset }!!
             }
@@ -1289,6 +1338,7 @@ internal fun rememberReaderSessionState(
             } else {
                 0
             }
+            state.hasProgressToPersist = best.offset > 0 || best.page > 0 || spTimestamp > 0L || safeRecord.timestamp > 0L
             if (safeRecord.totalPages > 0) {
                 state.totalWebViewPages = safeRecord.totalPages
             }
@@ -1313,17 +1363,20 @@ internal fun rememberReaderSessionState(
             state.savedTextOffset > 0
         ) {
             anchorRefinedOnOpen = true
-            val anchor = ReadingPositionAnchorHelper.getLastAnchorSnippet(context, sha1)
-            if (anchor.isNotBlank()) {
-                val resolved = ReadingPositionAnchorHelper.resolveOffsetWithAnchor(
-                    mainText = mainText,
-                    expectedOffset = state.savedTextOffset,
-                    totalChars = loadedBookTotalChars.takeIf { it > 0 } ?: mainText.length,
-                    anchorSnippet = anchor
-                )
-                if (abs(resolved - state.savedTextOffset) > 12) {
-                    state.savedTextOffset = resolved
-                    state.pendingTargetOffset = resolved
+            val lengthDiffers = loadedBookTotalChars > 0 && abs(loadedBookTotalChars - mainText.length) > 120
+            if (lengthDiffers) {
+                val anchor = ReadingPositionAnchorHelper.getLastAnchorSnippet(context, sha1)
+                if (anchor.isNotBlank()) {
+                    val resolved = ReadingPositionAnchorHelper.resolveOffsetWithAnchor(
+                        mainText = mainText,
+                        expectedOffset = state.savedTextOffset,
+                        totalChars = loadedBookTotalChars,
+                        anchorSnippet = anchor
+                    )
+                    if (abs(resolved - state.savedTextOffset) > 12) {
+                        state.savedTextOffset = resolved
+                        state.pendingTargetOffset = resolved
+                    }
                 }
             }
         }
@@ -1344,7 +1397,7 @@ internal fun rememberReaderSessionState(
                 totalPages = state.totalWebViewPages,
                 totalChars = totalChars
             )
-            if (effectiveOffset <= 0 && state.currentWebViewPage <= 0) {
+            if (effectiveOffset <= 0 && state.currentWebViewPage <= 0 && !state.hasProgressToPersist) {
                 return@LaunchedEffect
             }
 
@@ -1401,6 +1454,7 @@ internal fun rememberReaderSessionState(
     val latestTotalPages by rememberUpdatedState(state.totalWebViewPages)
     val latestMainTextLength by rememberUpdatedState(mainText.length)
     val latestHasLoadError by rememberUpdatedState(hasLoadError)
+    val latestHasProgressToPersist by rememberUpdatedState(state.hasProgressToPersist)
 
     DisposableEffect(lifecycleOwner, sha1) {
         var lastDispatchedOffset = -1
@@ -1413,6 +1467,7 @@ internal fun rememberReaderSessionState(
             val pageToSave = latestWebViewPage
             val totalToSave = latestTotalPages
             val textLengthSnapshot = latestMainTextLength
+            val hadProgressSnapshot = latestHasProgressToPersist
             if (sha1.isNotEmpty() && rawOffsetToSave >= 0) {
                 val quickEffectiveOffset = BookReadingStatus.computeEffectiveCharOffset(
                     rawOffset = rawOffsetToSave,
@@ -1420,7 +1475,7 @@ internal fun rememberReaderSessionState(
                     totalPages = totalToSave,
                     totalChars = textLengthSnapshot
                 )
-                if (quickEffectiveOffset <= 0 && pageToSave <= 0) {
+                if (quickEffectiveOffset <= 0 && pageToSave <= 0 && !hadProgressSnapshot) {
                     return
                 }
                 val now = System.currentTimeMillis()
@@ -1456,7 +1511,7 @@ internal fun rememberReaderSessionState(
                                 totalPages = totalToSave,
                                 totalChars = totalChars
                             )
-                            if (effectiveOffset <= 0 && pageToSave <= 0) return@runCatching
+                            if (effectiveOffset <= 0 && pageToSave <= 0 && !hadProgressSnapshot) return@runCatching
 
                             val cachedRaw = ReaderDocumentCache.getRawContent(sha1)
                             val anchorSnippet = if (!cachedRaw.isNullOrBlank()) {
@@ -1530,6 +1585,7 @@ internal fun rememberReaderSessionState(
 
     val activity = context as? BookReaderActivity
     DisposableEffect(state.webViewRef) {
+        activity?.shouldInterceptVolumeKeys = { state.canTurnPageWithVolumeKey() }
         activity?.onNextPage = {
             state.webViewRef?.evaluateJavascript("window.nextPage();", null)
             if (SettingsManager.isHapticFeedbackEnabled(context)) state.triggerVibration(false)
@@ -1541,6 +1597,7 @@ internal fun rememberReaderSessionState(
         onDispose {
             activity?.onNextPage = null
             activity?.onPrevPage = null
+            activity?.shouldInterceptVolumeKeys = null
         }
     }
 

@@ -224,9 +224,9 @@ private fun OpdsCatalogScreen(
                     drawRoundRect(
                         brush = Brush.linearGradient(
                             colors = listOf(
-                                colorScheme.tertiary.copy(alpha = 0.7f),
-                                colorScheme.outline.copy(alpha = 0.2f),
-                                colorScheme.tertiary.copy(alpha = 0.5f)
+                                goldAccent.copy(alpha = 0.72f),
+                                colorScheme.outline.copy(alpha = 0.25f),
+                                colorScheme.tertiary.copy(alpha = 0.45f)
                             )
                         ),
                         cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
@@ -261,7 +261,7 @@ private fun OpdsCatalogScreen(
                             Icons.Default.Menu
                         },
                         contentDescription = null,
-                        tint = colorScheme.tertiary,
+                        tint = goldAccent,
                         modifier = Modifier.size(19.dp)
                     )
                 }

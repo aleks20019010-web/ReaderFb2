@@ -179,10 +179,15 @@ class QuotesFragment : Fragment() {
             }
         }
 
+        val btnClearSearch = view.findViewById<ImageButton>(R.id.btnClearQuotesSearch)
+        btnClearSearch?.setOnClickListener {
+            etSearch.setText("")
+        }
         etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 searchQuery = s?.toString()?.trim().orEmpty()
+                btnClearSearch?.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
                 applyFiltersAndRender()
             }
             override fun afterTextChanged(s: Editable?) {}
@@ -400,7 +405,7 @@ class QuotesFragment : Fragment() {
                     setStroke((1.2f * density).toInt().coerceAtLeast(1), gold)
                 } else {
                     setColor(Color.parseColor("#BF192236"))
-                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#59B0BEC5"))
+                    setStroke((1f * density).toInt().coerceAtLeast(1), Color.parseColor("#40E5C07B"))
                 }
             }
             isClickable = true

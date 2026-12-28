@@ -157,8 +157,7 @@
                         android:layout_marginTop="8dp"
                         android:max="100"
                         android:progress="0"
-                        android:progressTint="#E5C07B"
-                        android:progressBackgroundTint="#33B0BEC5" />
+                        android:progressDrawable="@drawable/bg_modern_progress_gold" />
 
                     <TextView
                         android:id="@+id/tvStatNotesCount"
@@ -223,8 +222,7 @@
                         android:layout_marginTop="10dp"
                         android:max="100"
                         android:progress="0"
-                        android:progressTint="#81C784"
-                        android:progressBackgroundTint="#33B0BEC5" />
+                        android:progressDrawable="@drawable/bg_modern_progress_green" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -361,8 +359,7 @@
                         android:layout_marginTop="10dp"
                         android:max="100"
                         android:progress="0"
-                        android:progressTint="#E5C07B"
-                        android:progressBackgroundTint="#33B0BEC5" />
+                        android:progressDrawable="@drawable/bg_modern_progress_gold" />
 
                     <TextView
                         android:id="@+id/tvStatYearlyGoalSub"

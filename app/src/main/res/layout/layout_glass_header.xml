@@ -26,7 +26,7 @@
             android:scaleType="centerInside"
             android:src="@drawable/ic_action_menu"
             android:contentDescription="Меню"
-            app:tint="@color/accent" />
+            app:tint="#E5C07B" />
 
         <!-- Заголовок и подзаголовок -->
         <LinearLayout
@@ -56,7 +56,7 @@
                 android:layout_height="wrap_content"
                 android:maxLines="1"
                 android:ellipsize="end"
-                android:textColor="@color/text_secondary"
+                android:textColor="#D9E5C07B"
                 android:textSize="11sp"
                 android:visibility="gone" />
         </LinearLayout>

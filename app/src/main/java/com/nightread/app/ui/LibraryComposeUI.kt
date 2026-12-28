@@ -165,7 +165,7 @@ fun LibraryComposeUI(
                         .padding(horizontal = 16.dp, vertical = 4.dp)
                         .focusRequester(focusRequester),
                     placeholder = { Text("Поиск по названию или автору...", color = colorScheme.secondary) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colorScheme.tertiary) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFFE5C07B)) },
                     trailingIcon = {
                         IconButton(onClick = {
                             onSearchQueryChanged("")
@@ -223,7 +223,7 @@ fun LibraryComposeUI(
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(colorScheme.surface.copy(alpha = 0.85f))
-                        .border(1.dp, colorScheme.outline, RoundedCornerShape(14.dp))
+                        .border(1.dp, Color(0xFFE5C07B).copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                         .padding(14.dp)
                 ) {
                     Row(
@@ -234,7 +234,7 @@ fun LibraryComposeUI(
                         if (isScanning) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(24.dp),
-                                color = colorScheme.tertiary,
+                                color = Color(0xFFE5C07B),
                                 strokeWidth = 2.5.dp
                             )
                         }
@@ -371,9 +371,9 @@ private fun GlassmorphicTopBar(
                 drawRoundRect(
                     brush = Brush.linearGradient(
                         colors = listOf(
-                            colorScheme.tertiary.copy(alpha = 0.7f),
-                            colorScheme.outline.copy(alpha = 0.2f),
-                            colorScheme.tertiary.copy(alpha = 0.5f)
+                            goldAccent.copy(alpha = 0.72f),
+                            colorScheme.outline.copy(alpha = 0.25f),
+                            colorScheme.tertiary.copy(alpha = 0.45f)
                         )
                     ),
                     cornerRadius = CornerRadius(20.dp.toPx(), 20.dp.toPx()),
@@ -407,7 +407,7 @@ private fun GlassmorphicTopBar(
                     Icon(
                         imageVector = if (isSelectionMode) Icons.Default.Close else Icons.Default.Menu,
                         contentDescription = if (isSelectionMode) "Отменить выбор" else "Menu",
-                        tint = colorScheme.tertiary,
+                        tint = goldAccent,
                         modifier = Modifier.size(19.dp)
                     )
                 }
@@ -426,7 +426,7 @@ private fun GlassmorphicTopBar(
                     )
                     Text(
                         text = if (isSelectionMode) "из $bookCount книг" else "$bookCount книг",
-                        color = colorScheme.secondary,
+                        color = goldAccent.copy(alpha = 0.85f),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -483,7 +483,12 @@ private fun GlassmorphicTopBar(
                         onClick = onToggleSeriesGrouping
                     )
                     GlassActionIcon(Icons.Default.Refresh, "Сканировать книги") { onScanClicked() }
-                    GlassActionIcon(Icons.Default.Search, "Поиск книг") { onSearchClicked() }
+                    GlassActionIcon(
+                        imageVector = Icons.Default.Search,
+                        description = "Поиск книг",
+                        idleTint = goldAccent.copy(alpha = 0.92f),
+                        onClick = onSearchClicked
+                    )
                     GlassActionIcon(
                         imageVector = if (isGridView) Icons.Default.ViewAgenda else Icons.Default.GridView,
                         description = "Смена вида",
@@ -503,9 +508,9 @@ private fun GlassActionIcon(
     description: String,
     isActive: Boolean = false,
     activeTint: Color = Color(0xFFE5C07B),
+    idleTint: Color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.9f),
     onClick: () -> Unit = {}
 ) {
-    val colorScheme = MaterialTheme.colorScheme
     Box(
         modifier = Modifier
             .size(28.dp)
@@ -527,7 +532,7 @@ private fun GlassActionIcon(
         Icon(
             imageVector = imageVector,
             contentDescription = description,
-            tint = if (isActive) activeTint else colorScheme.tertiary.copy(alpha = 0.9f),
+            tint = if (isActive) activeTint else idleTint,
             modifier = Modifier.size(15.dp)
         )
     }
@@ -776,8 +781,15 @@ internal fun GlassBookCard(
         Brush.linearGradient(listOf(start, end))
     }
 
+    val goldAccent = Color(0xFFE5C07B)
     val progressFraction = remember(book.currentProgressChar, book.currentPageIndex, book.totalCharacters) {
-        com.nightread.app.data.BookReadingStatus.progressFraction(book)
+        BookReadingStatus.progressFraction(book)
+    }
+    val isFinished = remember(book.currentProgressChar, book.currentPageIndex, book.totalCharacters) {
+        BookReadingStatus.isFinished(book)
+    }
+    val isReading = remember(book.currentProgressChar, book.currentPageIndex, book.totalCharacters) {
+        BookReadingStatus.isReading(book)
     }
 
     val initialLetter = remember(book.title) {
@@ -802,28 +814,61 @@ internal fun GlassBookCard(
                 onLongClick = { onLongClicked() }
             )
             .drawBehind {
-                if (isSelectionMode && isSelected) {
-                    drawRoundRect(
-                        color = colorScheme.primary,
-                        cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
-                        size = Size(size.width - 4f, size.height - 4f),
-                        topLeft = Offset(2f, 2f),
-                        style = Stroke(width = 3.dp.toPx())
-                    )
-                } else {
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                colorScheme.tertiary.copy(alpha = 0.45f),
-                                colorScheme.outline.copy(alpha = 0.18f),
-                                colorScheme.tertiary.copy(alpha = 0.35f)
-                            )
-                        ),
-                        cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
-                        size = Size(size.width - 2f, size.height - 2f),
-                        topLeft = Offset(1f, 1f),
-                        style = Stroke(width = 1.2f)
-                    )
+                when {
+                    isSelectionMode && isSelected -> {
+                        drawRoundRect(
+                            color = colorScheme.primary,
+                            cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                            size = Size(size.width - 4f, size.height - 4f),
+                            topLeft = Offset(2f, 2f),
+                            style = Stroke(width = 3.dp.toPx())
+                        )
+                    }
+                    isReading -> {
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    goldAccent.copy(alpha = 0.70f),
+                                    colorScheme.outline.copy(alpha = 0.20f),
+                                    goldAccent.copy(alpha = 0.45f)
+                                )
+                            ),
+                            cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                            size = Size(size.width - 2f, size.height - 2f),
+                            topLeft = Offset(1f, 1f),
+                            style = Stroke(width = 1.6f)
+                        )
+                    }
+                    isFinished -> {
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    goldAccent.copy(alpha = 0.42f),
+                                    colorScheme.outline.copy(alpha = 0.16f),
+                                    goldAccent.copy(alpha = 0.28f)
+                                )
+                            ),
+                            cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                            size = Size(size.width - 2f, size.height - 2f),
+                            topLeft = Offset(1f, 1f),
+                            style = Stroke(width = 1.3f)
+                        )
+                    }
+                    else -> {
+                        drawRoundRect(
+                            brush = Brush.linearGradient(
+                                colors = listOf(
+                                    colorScheme.tertiary.copy(alpha = 0.45f),
+                                    colorScheme.outline.copy(alpha = 0.18f),
+                                    colorScheme.tertiary.copy(alpha = 0.35f)
+                                )
+                            ),
+                            cornerRadius = CornerRadius(14.dp.toPx(), 14.dp.toPx()),
+                            size = Size(size.width - 2f, size.height - 2f),
+                            topLeft = Offset(1f, 1f),
+                            style = Stroke(width = 1.2f)
+                        )
+                    }
                 }
             }
     ) {
@@ -889,7 +934,7 @@ internal fun GlassBookCard(
                     } else {
                         Text(
                             text = initialLetter,
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = goldAccent.copy(alpha = 0.92f),
                             fontSize = 28.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -916,7 +961,10 @@ internal fun GlassBookCard(
                             .fillMaxHeight()
                             .width(2.5.dp)
                             .align(Alignment.CenterEnd)
-                            .background(Color.White.copy(alpha = 0.28f))
+                            .background(
+                                if (isReading || isFinished) goldAccent.copy(alpha = 0.28f)
+                                else Color.White.copy(alpha = 0.28f)
+                            )
                     )
 
                     Box(
@@ -929,9 +977,51 @@ internal fun GlassBookCard(
                                 } else {
                                     glintProgress
                                 }
-                                drawCoverPeakGlint(progress)
+                                drawCoverPeakGlint(
+                                    progress = progress,
+                                    tint = if (isReading) Color(0xFFFFE7B3) else Color(0xFFFFF6E3)
+                                )
                             }
                     )
+
+                    if (book.isFavorite) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(5.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xBF0F172A))
+                                .border(0.8.dp, goldAccent.copy(alpha = 0.6f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = null,
+                                tint = goldAccent,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    }
+
+                    if (isFinished && !isSelectionMode) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(5.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(goldAccent),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = Color(0xFF12141A),
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    }
 
                     if (progressFraction > 0f) {
                         Box(
@@ -985,7 +1075,7 @@ internal fun GlassBookCard(
                 if (!book.series.isNullOrBlank()) {
                     Text(
                         text = book.series,
-                        color = colorScheme.tertiary.copy(alpha = 0.78f),
+                        color = goldAccent.copy(alpha = 0.85f),
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Normal,
                         maxLines = 1,
@@ -1406,6 +1496,7 @@ private fun GlassEmptyState(
     onScanClicked: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val goldAccent = Color(0xFFE5C07B)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1416,13 +1507,13 @@ private fun GlassEmptyState(
         Box(
             modifier = Modifier
                 .size(90.dp)
-                .shadow(16.dp, CircleShape, spotColor = colorScheme.tertiary)
+                .shadow(16.dp, CircleShape, spotColor = goldAccent)
                 .clip(CircleShape)
                 .background(Color(0xFF1C2740).copy(alpha = 0.8f))
                 .drawBehind {
                     drawCircle(
                         brush = Brush.linearGradient(
-                            listOf(colorScheme.tertiary, colorScheme.outline)
+                            listOf(goldAccent, colorScheme.outline)
                         ),
                         style = Stroke(width = 2f)
                     )
@@ -1432,7 +1523,7 @@ private fun GlassEmptyState(
             Icon(
                 imageVector = if (isShelfFiltered) Icons.Default.FilterList else Icons.Default.FolderOpen,
                 contentDescription = null,
-                tint = colorScheme.tertiary,
+                tint = goldAccent,
                 modifier = Modifier.size(42.dp)
             )
         }
@@ -1475,7 +1566,7 @@ private fun GlassEmptyState(
             modifier = Modifier
                 .height(50.dp)
                 .width(220.dp)
-                .shadow(8.dp, RoundedCornerShape(14.dp), spotColor = colorScheme.tertiary)
+                .shadow(8.dp, RoundedCornerShape(14.dp), spotColor = goldAccent)
         ) {
             Icon(
                 imageVector = if (isShelfFiltered) Icons.Default.DoneAll else Icons.Default.Refresh,
@@ -1579,7 +1670,10 @@ internal fun GlassBookRowItem(
     val colorScheme = MaterialTheme.colorScheme
     val coverUri = rememberVerifiedCoverUri(book.coverPath)
 
-    val progress = com.nightread.app.data.BookReadingStatus.progressFraction(book)
+    val goldAccent = Color(0xFFE5C07B)
+    val progress = BookReadingStatus.progressFraction(book)
+    val isFinished = BookReadingStatus.isFinished(book)
+    val isReading = BookReadingStatus.isReading(book)
 
     Box(
         modifier = Modifier
@@ -1600,8 +1694,17 @@ internal fun GlassBookRowItem(
                 onLongClick = { onLongClicked() }
             )
             .border(
-                width = if (isSelectionMode && isSelected) 2.dp else 1.dp,
-                color = if (isSelectionMode && isSelected) colorScheme.primary else colorScheme.outline.copy(alpha = 0.3f),
+                width = when {
+                    isSelectionMode && isSelected -> 2.dp
+                    isReading -> 1.2.dp
+                    else -> 1.dp
+                },
+                color = when {
+                    isSelectionMode && isSelected -> colorScheme.primary
+                    isReading -> goldAccent.copy(alpha = 0.60f)
+                    isFinished -> goldAccent.copy(alpha = 0.35f)
+                    else -> colorScheme.outline.copy(alpha = 0.3f)
+                },
                 shape = RoundedCornerShape(14.dp)
             )
             .padding(10.dp)
@@ -1630,8 +1733,27 @@ internal fun GlassBookRowItem(
                         Icon(
                             imageVector = Icons.Default.Book,
                             contentDescription = null,
-                            tint = colorScheme.tertiary.copy(alpha = 0.6f),
+                            tint = goldAccent.copy(alpha = 0.78f),
                             modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+                if (book.isFavorite) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(3.dp)
+                            .size(15.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xBF0F172A))
+                            .border(0.7.dp, goldAccent.copy(alpha = 0.65f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = goldAccent,
+                            modifier = Modifier.size(9.dp)
                         )
                     }
                 }
@@ -1695,6 +1817,28 @@ internal fun GlassBookRowItem(
                         )
                     }
                 }
+            } else if (isFinished) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(goldAccent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        tint = Color(0xFF12141A),
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            } else if (isReading && progress > 0f) {
+                Text(
+                    text = "${(progress * 100).toInt().coerceIn(1, 99)}%",
+                    color = goldAccent.copy(alpha = 0.92f),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

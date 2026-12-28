@@ -29,13 +29,17 @@ class BookReaderActivity : FragmentActivity() {
     private var cloudCheckDone: Boolean = false
     private var readingSessionStartMs: Long = 0L
     var currentCharOffset: Int = 0
+    var currentPageIndex: Int = 0
+    var hasCurrentCharOffsetUpdate: Boolean = false
     var suppressLastBookRecord: Boolean = false
     var onNextPage: (() -> Unit)? = null
     var onPrevPage: (() -> Unit)? = null
+    var shouldInterceptVolumeKeys: (() -> Boolean)? = null
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN ||
-            event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP
+        if ((event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN ||
+                event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) &&
+            shouldInterceptVolumeKeys?.invoke() == true
         ) {
             if (event.action == android.view.KeyEvent.ACTION_DOWN) {
                 when (event.keyCode) {
@@ -572,6 +576,7 @@ class BookReaderActivity : FragmentActivity() {
     fun onAutoBrightnessSettingChanged(enabled: Boolean) {
         SettingsManager.setAutoBrightnessEnabled(this, enabled)
         if (enabled) {
+            SettingsManager.setBrightness(this, -1f)
             window.attributes = window.attributes.apply {
                 screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
             }
@@ -796,16 +801,20 @@ class BookReaderActivity : FragmentActivity() {
         if (openedBookSha1.isNotEmpty() && !hasBookLoadError) {
             val sp = getSharedPreferences("reader_prefs", android.content.Context.MODE_PRIVATE)
             val savedOffset = sp.getInt("book_char_offset_$openedBookSha1", -1)
-            val offset = if (currentCharOffset > 0) currentCharOffset else savedOffset
-            val page = sp.getInt("book_page_$openedBookSha1", 0)
+            val savedPage = sp.getInt("book_page_$openedBookSha1", 0)
+            val offset = if (hasCurrentCharOffsetUpdate) currentCharOffset else savedOffset
+            val page = if (hasCurrentCharOffsetUpdate) currentPageIndex else savedPage
             val totalPages = sp.getInt("book_total_pages_$openedBookSha1", 0)
-            if (offset > 0 || page > 0) {
+            val existingTs = sp.getLong("book_last_timestamp_$openedBookSha1", 0L)
+            val hadSavedProgress = savedOffset > 0 || savedPage > 0 || existingTs > 0L
+            if (offset > 0 || page > 0 || (hasCurrentCharOffsetUpdate && hadSavedProgress)) {
                 val safeOffset = offset.coerceAtLeast(0)
-                val existingTs = sp.getLong("book_last_timestamp_$openedBookSha1", 0L)
-                val offsetChanged = safeOffset != savedOffset.coerceAtLeast(0)
+                val safePage = page.coerceAtLeast(0)
+                val offsetChanged = safeOffset != savedOffset.coerceAtLeast(0) || safePage != savedPage.coerceAtLeast(0)
                 val ts = if (!offsetChanged && existingTs > 0L) existingTs else System.currentTimeMillis()
                 sp.edit()
                     .putInt("book_char_offset_$openedBookSha1", safeOffset)
+                    .putInt("book_page_$openedBookSha1", safePage)
                     .putLong("book_last_timestamp_$openedBookSha1", ts)
                     .apply()
 

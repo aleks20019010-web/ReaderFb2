@@ -13,7 +13,7 @@
         android:layout_height="4dp"
         android:layout_gravity="center_horizontal"
         android:layout_marginBottom="14dp"
-        android:background="@color/glass_stroke" />
+        android:background="@drawable/bg_sheet_handle" />
 
     <TextView
         android:id="@+id/tvSelectedText"
@@ -51,7 +51,7 @@
                 android:textSize="11sp"
                 android:textStyle="bold"
                 android:letterSpacing="0.06"
-                android:textColor="@color/accent" />
+                android:textColor="#E5C07B" />
 
             <TextView
                 android:id="@+id/tvLemmaBadge"
@@ -93,7 +93,7 @@
             android:paddingHorizontal="0dp"
             android:text="Обновить офлайн-словарь"
             android:textAllCaps="false"
-            android:textColor="@color/accent"
+            android:textColor="#E5C07B"
             android:textSize="13sp"
             android:visibility="gone" />
     </LinearLayout>

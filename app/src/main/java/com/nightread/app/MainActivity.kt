@@ -298,6 +298,60 @@ class MainActivity : BaseActivity() {
         navView = findViewById(R.id.nav_view)
         navView.itemIconTintList = null
 
+        fun refreshDrawerHeader() {
+            val header = navView.getHeaderView(0) ?: return
+            val tvStat = header.findViewById<TextView>(R.id.tvDrawerReadingStat)
+            val cardCurrent = header.findViewById<View>(R.id.cardDrawerCurrentBook)
+            val tvCurrentTitle = header.findViewById<TextView>(R.id.tvDrawerCurrentBook)
+            val tvCurrentProgress = header.findViewById<TextView>(R.id.tvDrawerCurrentProgress)
+
+            lifecycleScope.launch(Dispatchers.IO) {
+                val db = com.nightread.app.data.AppDatabase.getDatabase(this@MainActivity)
+                val totalBooks = runCatching { db.bookDao().getBooksCount() }.getOrDefault(0)
+                val activeBook = runCatching {
+                    db.bookDao().getLastActiveReadingBook() ?: db.bookDao().getLastReadBook()
+                }.getOrNull()
+
+                withContext(Dispatchers.Main) {
+                    if (isDestroyed || isFinishing) return@withContext
+                    tvStat?.text = if (totalBooks > 0) {
+                        val word = when {
+                            totalBooks % 100 in 11..14 -> "книг"
+                            totalBooks % 10 == 1 -> "книга"
+                            totalBooks % 10 in 2..4 -> "книги"
+                            else -> "книг"
+                        }
+                        "В библиотеке · $totalBooks $word"
+                    } else {
+                        "Космическая библиотека"
+                    }
+
+                    if (activeBook != null && activeBook.title.isNotBlank()) {
+                        val pct = if (activeBook.totalCharacters > 0) {
+                            ((activeBook.currentProgressChar.toDouble() / activeBook.totalCharacters) * 100)
+                                .toInt().coerceIn(0, 100)
+                        } else 0
+                        tvCurrentTitle?.text = activeBook.title
+                        tvCurrentProgress?.text = if (pct > 0) "$pct%" else "Открыть"
+                        cardCurrent?.visibility = View.VISIBLE
+                        cardCurrent?.setOnClickListener {
+                            drawerLayout.closeDrawer(GravityCompat.START)
+                            val detailIntent = Intent(
+                                this@MainActivity,
+                                com.nightread.app.ui.BookDetailActivity::class.java
+                            ).apply {
+                                putExtra("BOOK_SHA1", activeBook.sha1)
+                            }
+                            startActivity(detailIntent)
+                        }
+                    } else {
+                        cardCurrent?.visibility = View.GONE
+                    }
+                }
+            }
+        }
+        refreshDrawerHeader()
+
         val starryBg = findViewById<android.view.View>(R.id.starry_bg)?.findViewById<com.nightread.app.ui.StarryNightView>(R.id.starryOverlay)
         val sunbeamBg = findViewById<android.view.View>(R.id.starry_bg)?.findViewById<com.nightread.app.ui.SunbeamParticlesView>(R.id.sunbeamOverlay)
         drawerLayout.addDrawerListener(object : DrawerLayout.DrawerListener {
@@ -314,6 +368,7 @@ class MainActivity : BaseActivity() {
                 val innerLayout = drawerView.findViewById<android.view.View>(R.id.nav_view)?.parent as? android.view.View
                 innerLayout?.alpha = 1f
                 innerLayout?.translationX = 0f
+                refreshDrawerHeader()
             }
             override fun onDrawerClosed(drawerView: android.view.View) {
                 drawerView.alpha = 0.2f

@@ -138,7 +138,7 @@ internal fun BoxScope.ReaderTopBar(
                         Icon(
                             imageVector = Icons.Filled.ArrowBack,
                             contentDescription = "Назад",
-                            tint = panelTextColor,
+                            tint = accentGold,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -477,7 +477,7 @@ internal fun BoxScope.ReaderBottomBar(
                                 onClick = onOpenJumpToPage,
                                 shape = RoundedCornerShape(8.dp),
                                 color = panelTextColor.copy(alpha = 0.08f),
-                                border = BorderStroke(0.5.dp, panelTextColor.copy(alpha = 0.14f))
+                                border = BorderStroke(0.5.dp, accentGold.copy(alpha = 0.34f))
                             ) {
                                 Text(
                                     text = if (totalWebViewPages > 1) "Стр. ${currentWebViewPage + 1} из $totalWebViewPages" else "Переход",

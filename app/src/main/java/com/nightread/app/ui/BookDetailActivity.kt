@@ -134,13 +134,7 @@ class BookDetailActivity : BaseActivity() {
             rootView.setPadding(0, 0, 0, insets.bottom)
             appBarLayout?.setPadding(0, insets.top, 0, 0)
 
-            val tv = TypedValue()
-            var actionBarHeight = 0
-            if (theme.resolveAttribute(android.R.attr.actionBarSize, tv, true)) {
-                actionBarHeight = TypedValue.complexToDimensionPixelSize(tv.data, resources.displayMetrics)
-            }
-
-            nestedScrollView?.setPadding(0, insets.top + actionBarHeight, 0, 0)
+            nestedScrollView?.setPadding(0, insets.top + dpToPx(14), 0, 0)
             windowInsets
         }
 
@@ -401,10 +395,10 @@ class BookDetailActivity : BaseActivity() {
 
     private fun updateFavoriteIcon(isFav: Boolean) {
         if (isFav) {
-            ivFavorite.setImageResource(android.R.drawable.btn_star_big_on)
-            ivFavorite.setColorFilter(Color.parseColor("#FF5C5C"))
+            ivFavorite.setImageResource(R.drawable.ic_star_filled)
+            ivFavorite.setColorFilter(Color.parseColor("#E5C07B"))
         } else {
-            ivFavorite.setImageResource(android.R.drawable.btn_star_big_off)
+            ivFavorite.setImageResource(R.drawable.ic_star_outline)
             ivFavorite.setColorFilter(Color.parseColor("#94A3B8"))
         }
     }
@@ -412,7 +406,7 @@ class BookDetailActivity : BaseActivity() {
     private fun updateWantToReadIcon(isWantToRead: Boolean) {
         if (isWantToRead) {
             ivWantToRead.setImageResource(R.drawable.ic_pin_filled)
-            ivWantToRead.setColorFilter(Color.parseColor("#FF5C5C"))
+            ivWantToRead.setColorFilter(Color.parseColor("#E5C07B"))
         } else {
             ivWantToRead.setImageResource(R.drawable.ic_pin)
             ivWantToRead.setColorFilter(Color.parseColor("#94A3B8"))
@@ -609,6 +603,14 @@ class BookDetailActivity : BaseActivity() {
                 updateFavoriteIcon(book.isFavorite)
                 updateWantToReadIcon(book.isWantToRead)
                 renderShelvesAndStatus(book)
+
+                val pct = com.nightread.app.data.BookReadingStatus.displayProgressPercent(book)
+                btnReadToolbar.text = when {
+                    com.nightread.app.data.BookReadingStatus.isFinished(book) -> "Читать заново"
+                    com.nightread.app.data.BookReadingStatus.hasStartedReading(book) && pct > 0 ->
+                        "Продолжить · $pct%"
+                    else -> "Читать"
+                }
 
                 val existingCoverFile = if (!book.coverPath.isNullOrEmpty()) File(book.coverPath) else null
                 if (existingCoverFile != null && existingCoverFile.exists()) {
@@ -985,22 +987,16 @@ class BookDetailActivity : BaseActivity() {
         if (flCoverContainer != null) {
             val coverGlow = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                val radiusPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 24f, resources.displayMetrics)
-                cornerRadius = radiusPx
                 setStroke(0, 0)
                 colors = intArrayOf(
-                    adjustAlpha(vibrantColor, 0.40f),
+                    adjustAlpha(vibrantColor, 0.36f),
                     0x00000000
                 )
                 gradientType = GradientDrawable.RADIAL_GRADIENT
-                gradientRadius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 180f, resources.displayMetrics)
+                gradientRadius = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 175f, resources.displayMetrics)
             }
             flCoverContainer.background = coverGlow
         }
-
-        tvAuthor.setTextColor(vibrantColor)
-        tvSeries.setTextColor(vibrantColor)
-        tvReadMore.setTextColor(vibrantColor)
 
         btnReadToolbar.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#E5C07B"))
         btnReadToolbar.setTextColor(Color.parseColor("#12141A"))
@@ -1081,7 +1077,7 @@ class BookDetailActivity : BaseActivity() {
         shelves: List<String>,
         onRemoveClick: (String) -> Unit
     ) {
-        val availWidthPx = (resources.displayMetrics.widthPixels - dpToPx(96)).coerceAtLeast(dpToPx(180))
+        val availWidthPx = (resources.displayMetrics.widthPixels - dpToPx(68)).coerceAtLeast(dpToPx(180))
         var currentRow: LinearLayout? = null
         var currentRowWidth = 0
 

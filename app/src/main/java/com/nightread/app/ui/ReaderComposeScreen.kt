@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -150,7 +149,6 @@ fun ReaderComposeScreen(
     }
 
     val cutoutInsets = WindowInsets.displayCutout.asPaddingValues()
-    val safeDrawingInsets = WindowInsets.safeDrawing.asPaddingValues()
 
     Scaffold(
         containerColor = bgColor,
@@ -159,7 +157,7 @@ fun ReaderComposeScreen(
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
-                if (event.type == KeyEventType.KeyDown) {
+                if (event.type == KeyEventType.KeyDown && state.canTurnPageWithVolumeKey()) {
                     when (event.nativeKeyEvent.keyCode) {
                         KeyEvent.KEYCODE_VOLUME_DOWN -> {
                             state.webViewRef?.evaluateJavascript("window.nextPage();", null)
@@ -239,15 +237,12 @@ fun ReaderComposeScreen(
                             val heightDp = (maxHeightPx / densityVal).toInt().coerceAtLeast(1)
 
                             // Динамически учитываем вырез камеры (cutout) и безопасные отступы сверху, снизу и по бокам
+                            // Не меняем отступы при показе/скрытии оверлейных панелей, чтобы текст не перевёрстывался при тапе по центру
                             val cutoutTopDp = cutoutInsets.calculateTopPadding().value.toInt()
-                            val safeTopDp = safeDrawingInsets.calculateTopPadding().value.toInt()
-                            val effectiveTopInset = maxOf(cutoutTopDp, if (!state.isFullScreenCleanMode) safeTopDp else 0)
-                            val topPaddingDpVal = if (effectiveTopInset > 0) effectiveTopInset + 8 else 24
+                            val topPaddingDpVal = if (cutoutTopDp > 0) cutoutTopDp + 8 else 24
 
                             val cutoutBottomDp = cutoutInsets.calculateBottomPadding().value.toInt()
-                            val safeBottomDp = safeDrawingInsets.calculateBottomPadding().value.toInt()
-                            val effectiveBottomInset = maxOf(cutoutBottomDp, if (!state.isFullScreenCleanMode) safeBottomDp else 0)
-                            val bottomPaddingDpVal = effectiveBottomInset + (if (state.isStatusBarEnabled) 26 else 10)
+                            val bottomPaddingDpVal = cutoutBottomDp + (if (state.isStatusBarEnabled) 26 else 10)
 
                             val cutoutLeftDp = cutoutInsets.calculateLeftPadding(layoutDirection).value.toInt()
                             val cutoutRightDp = cutoutInsets.calculateRightPadding(layoutDirection).value.toInt()
@@ -369,12 +364,21 @@ fun ReaderComposeScreen(
                                     },
                                     onPositionChanged = { offset, page, total ->
                                         if (!hasLoadError) {
-                                            if (page >= 0) state.currentWebViewPage = page
+                                            if (page >= 0) {
+                                                state.currentWebViewPage = page
+                                                (context as? BookReaderActivity)?.currentPageIndex = page
+                                            }
                                             if (total > 0) state.totalWebViewPages = total
                                             if (offset >= 0) {
                                                 state.savedTextOffset = offset
-                                                (context as? BookReaderActivity)?.currentCharOffset = offset
+                                                (context as? BookReaderActivity)?.let { act ->
+                                                    act.currentCharOffset = offset
+                                                    act.hasCurrentCharOffsetUpdate = true
+                                                }
                                                 state.isRestoringProgress = false
+                                            }
+                                            if (offset > 0 || page > 0) {
+                                                state.hasProgressToPersist = true
                                             }
                                         }
                                     },
@@ -463,7 +467,7 @@ fun ReaderComposeScreen(
 
             ReaderStatusBarOverlay(
                 visible = state.isStatusBarEnabled && !state.isSearchMode && state.isHideBars,
-                readingThemeStr = state.readingThemeStr,
+                isNightNow = state.themeType == ThemeType.NIGHT,
                 isStatusBarShowTimeLeft = state.isStatusBarShowTimeLeft,
                 remainingTimeLabel = remainingTimeLabel,
                 currentWebViewPage = state.currentWebViewPage,
