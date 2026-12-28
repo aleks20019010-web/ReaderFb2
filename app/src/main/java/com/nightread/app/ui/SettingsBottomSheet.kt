@@ -7,6 +7,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -1094,94 +1095,94 @@ class SettingsBottomSheet : DialogFragment() {
         // Apply initial colors based on current theme
         applyThemeColors(currentTheme, view)
 
-        // Wire exclusive collapsible accordion cards
+        // Wire iOS-style main menu -> sub-screen navigation
         setupAccordionSections(view)
         refreshAccordionSummaries()
     }
 
     private fun setupAccordionSections(rootView: View) {
         val scrollSettings = rootView.findViewById<ScrollView>(R.id.scrollSettings)
-        val accordionContainer = rootView.findViewById<LinearLayout>(R.id.layoutAccordionContainer) ?: return
+        val container = rootView.findViewById<LinearLayout>(R.id.layoutAccordionContainer) ?: return
+        val mainMenu = rootView.findViewById<View>(R.id.layoutSettingsMainMenu)
+        val btnBack = rootView.findViewById<ImageButton>(R.id.btnSettingsBack)
+        val tvTitle = rootView.findViewById<TextView>(R.id.tvSettingsTitle)
+        val cardQuick = rootView.findViewById<View>(R.id.cardQuickControls)
+        val contentColumn = rootView.findViewById<ViewGroup>(R.id.settingsContentColumn)
+        val defaultTitle = getString(R.string.drawer_settings)
 
         data class SectionViews(
+            val title: String,
             val card: CardView?,
             val header: View?,
-            val content: View?,
-            val chevron: ImageView?
+            val content: View?
         )
 
         val sections = listOf(
             SectionViews(
+                "Вид и свет",
                 rootView.findViewById(R.id.cardSectionLight),
                 rootView.findViewById(R.id.headerSectionLight),
-                rootView.findViewById(R.id.contentSectionLight),
-                rootView.findViewById(R.id.chevronSectionLight)
+                rootView.findViewById(R.id.contentSectionLight)
             ),
             SectionViews(
+                "Текст и вёрстка",
                 rootView.findViewById(R.id.cardSectionText),
                 rootView.findViewById(R.id.headerSectionText),
-                rootView.findViewById(R.id.contentSectionText),
-                rootView.findViewById(R.id.chevronSectionText)
+                rootView.findViewById(R.id.contentSectionText)
             ),
             SectionViews(
+                "Управление и экран",
                 rootView.findViewById(R.id.cardSectionControls),
                 rootView.findViewById(R.id.headerSectionControls),
-                rootView.findViewById(R.id.contentSectionControls),
-                rootView.findViewById(R.id.chevronSectionControls)
+                rootView.findViewById(R.id.contentSectionControls)
             ),
             SectionViews(
+                "Озвучка и сон",
                 rootView.findViewById(R.id.cardSectionAudio),
                 rootView.findViewById(R.id.headerSectionAudio),
-                rootView.findViewById(R.id.contentSectionAudio),
-                rootView.findViewById(R.id.chevronSectionAudio)
+                rootView.findViewById(R.id.contentSectionAudio)
             )
         )
 
-        fun updateSectionAppearance(animate: Boolean) {
-            val density = resources.displayMetrics.density
-            val strokePx = (1f * density).toInt().coerceAtLeast(1)
-            val expandedStroke = Color.parseColor("#8CE5C07B")
-            val collapsedStroke = Color.parseColor("#3DE5C07B")
-            val expandedFill = Color.parseColor("#F51E2840")
-            val collapsedFill = Color.parseColor("#EB182135")
-
-            sections.forEachIndexed { idx, s ->
-                val isExpanded = idx == expandedSectionIndex
-                s.content?.visibility = if (isExpanded) View.VISIBLE else View.GONE
-                s.card?.setCardBackgroundColor(if (isExpanded) expandedFill else collapsedFill)
-                s.card?.foreground = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 14f * density
-                    setColor(Color.TRANSPARENT)
-                    setStroke(strokePx, if (isExpanded) expandedStroke else collapsedStroke)
-                }
-                val targetRotation = if (isExpanded) 180f else 0f
-                if (animate) {
-                    s.chevron?.animate()?.rotation(targetRotation)?.setDuration(180L)?.start()
-                } else {
-                    s.chevron?.rotation = targetRotation
-                }
+        // Consistent dark glass + muted gold border on the 4 main menu tiles
+        val density = resources.displayMetrics.density
+        val strokePx = (1f * density).toInt().coerceAtLeast(1)
+        val tileStroke = Color.parseColor("#45E5C07B")
+        val tileFill = Color.parseColor("#EB182135")
+        sections.forEach { s ->
+            s.card?.setCardBackgroundColor(tileFill)
+            s.card?.foreground = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 14f * density
+                setColor(Color.TRANSPARENT)
+                setStroke(strokePx, tileStroke)
             }
         }
+        btnBack?.imageTintList = ColorStateList.valueOf(Color.parseColor("#E5C07B"))
 
-        fun fitScrollHeight(scrollToIdx: Int = -1) {
+        fun fitScrollHeight() {
             val sv = scrollSettings ?: return
             sv.post {
                 if (!isAdded || this@SettingsBottomSheet.view == null) return@post
                 val metrics = resources.displayMetrics
-                val density = metrics.density
-                // Reserve space for top offset (60dp), header + quick strip (~135dp), and bottom breathing room (28dp)
-                val maxScrollHeight = (metrics.heightPixels - (225 * density).toInt())
-                    .coerceAtLeast((220 * density).toInt())
-                    .coerceAtMost((metrics.heightPixels * 0.64f).toInt())
+                val d = metrics.density
+                val headerPlusQuickHeight = if (contentColumn != null && contentColumn.height > 0 && sv.height > 0) {
+                    (contentColumn.height - sv.height).coerceAtLeast((84 * d).toInt())
+                } else {
+                    if (expandedSectionIndex == -1) (145 * d).toInt() else (84 * d).toInt()
+                }
+                val topOffsetPx = (60 * d).toInt()
+                val bottomMarginPx = (28 * d).toInt()
+                val maxScrollHeight = (metrics.heightPixels - topOffsetPx - bottomMarginPx - headerPlusQuickHeight)
+                    .coerceAtLeast((220 * d).toInt())
 
-                val width = sv.width.takeIf { it > 0 } ?: accordionContainer.width
+                val width = sv.width.takeIf { it > 0 } ?: container.width
                 if (width <= 0) return@post
-                accordionContainer.measure(
+                container.measure(
                     View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
                 )
-                val contentHeight = accordionContainer.measuredHeight
+                val contentHeight = container.measuredHeight
                 val lp = sv.layoutParams
                 val targetHeight = if (contentHeight > maxScrollHeight) {
                     maxScrollHeight
@@ -1192,39 +1193,63 @@ class SettingsBottomSheet : DialogFragment() {
                     lp.height = targetHeight
                     sv.layoutParams = lp
                 }
-                if (scrollToIdx in sections.indices) {
-                    val targetCard = sections[scrollToIdx].card ?: return@post
-                    sv.post {
-                        sv.smoothScrollTo(0, (targetCard.top - (4 * density).toInt()).coerceAtLeast(0))
-                    }
-                } else if (expandedSectionIndex == -1) {
-                    sv.scrollTo(0, 0)
-                }
             }
         }
 
-        // Start collapsed for a compact floating card that leaves the page visible
-        expandedSectionIndex = -1
-        updateSectionAppearance(animate = false)
-        fitScrollHeight()
+        fun showScreen(index: Int, animate: Boolean) {
+            if (animate) {
+                val targetRoot = contentColumn ?: container
+                TransitionManager.beginDelayedTransition(
+                    targetRoot,
+                    AutoTransition().apply { duration = 170L }
+                )
+            }
+            expandedSectionIndex = index
+            val isMain = index !in sections.indices
+            btnBack?.visibility = if (isMain) View.GONE else View.VISIBLE
+            tvTitle?.text = if (isMain) defaultTitle else sections[index].title
+            cardQuick?.visibility = if (isMain) View.VISIBLE else View.GONE
+            mainMenu?.visibility = if (isMain) View.VISIBLE else View.GONE
+            sections.forEachIndexed { idx, s ->
+                s.content?.visibility = if (idx == index) View.VISIBLE else View.GONE
+            }
+            scrollSettings?.scrollTo(0, 0)
+            if (isMain) {
+                refreshAccordionSummaries()
+            }
+            fitScrollHeight()
+        }
+
+        // Start on the compact iOS-style Main Menu
+        showScreen(index = -1, animate = false)
 
         sections.forEachIndexed { idx, s ->
             s.header?.setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                refreshAccordionSummaries()
-                val nextIndex = if (expandedSectionIndex == idx) -1 else idx
-                TransitionManager.beginDelayedTransition(
-                    accordionContainer,
-                    AutoTransition().apply { duration = 180L }
-                )
-                expandedSectionIndex = nextIndex
-                updateSectionAppearance(animate = true)
-                fitScrollHeight(scrollToIdx = nextIndex)
+                showScreen(index = idx, animate = true)
+            }
+        }
+
+        btnBack?.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            showScreen(index = -1, animate = true)
+        }
+
+        // Pressing system Back inside a sub-screen returns to Main Menu instead of closing the dialog
+        dialog?.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK &&
+                event.action == KeyEvent.ACTION_UP &&
+                expandedSectionIndex != -1
+            ) {
+                showScreen(index = -1, animate = true)
+                true
+            } else {
+                false
             }
         }
 
         // Re-fit scroll height whenever internal controls expand/collapse (e.g. Warm Filter / Extra Dim / Sleep Timer)
-        accordionContainer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        container.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             fitScrollHeight()
         }
     }
@@ -1334,16 +1359,34 @@ class SettingsBottomSheet : DialogFragment() {
             setColor(Color.TRANSPARENT)
             setStroke(strokePx, strokeColor)
         }
+        val contentColumn = rootView.findViewById<View>(R.id.settingsContentColumn)
         if (cardRoot != null && cardRoot.findViewWithTag<View>("liquid_wave_bg") == null) {
             val waveBg = LiquidWaveBackgroundView(context).apply {
                 tag = "liquid_wave_bg"
                 alpha = 0.14f
+                // Start with height 0 so a MATCH_PARENT custom View never forces CardView(wrap_content) to full screen height
                 layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
+                    0
                 )
             }
             cardRoot.addView(waveBg, 0)
+            if (contentColumn != null) {
+                val syncWaveHeight = Runnable {
+                    if (!isAdded || this@SettingsBottomSheet.view == null) return@Runnable
+                    val targetH = contentColumn.height
+                    val lp = waveBg.layoutParams
+                    if (targetH > 0 && lp.height != targetH) {
+                        lp.height = targetH
+                        waveBg.layoutParams = lp
+                    }
+                }
+                contentColumn.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                    contentColumn.removeCallbacks(syncWaveHeight)
+                    contentColumn.post(syncWaveHeight)
+                }
+                contentColumn.post(syncWaveHeight)
+            }
         }
 
         // Quick-access & category cards dense frosted glass morphing
