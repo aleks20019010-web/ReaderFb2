@@ -1160,52 +1160,90 @@ class SettingsBottomSheet : DialogFragment() {
         }
         btnBack?.imageTintList = ColorStateList.valueOf(Color.parseColor("#E5C07B"))
 
-        fun fitScrollHeight() {
-            val sv = scrollSettings ?: return
-            sv.post {
-                if (!isAdded || this@SettingsBottomSheet.view == null) return@post
-                val metrics = resources.displayMetrics
-                val d = metrics.density
-                val headerPlusQuickHeight = if (contentColumn != null && contentColumn.height > 0 && sv.height > 0) {
-                    (contentColumn.height - sv.height).coerceAtLeast((84 * d).toInt())
-                } else {
-                    if (expandedSectionIndex == -1) (145 * d).toInt() else (84 * d).toInt()
-                }
-                val topOffsetPx = (60 * d).toInt()
-                val bottomMarginPx = (28 * d).toInt()
-                val maxScrollHeight = (metrics.heightPixels - topOffsetPx - bottomMarginPx - headerPlusQuickHeight)
-                    .coerceAtLeast((220 * d).toInt())
+        fun computeDialogWidth(): Int {
+            val metrics = resources.displayMetrics
+            val d = metrics.density
+            val maxAllowed = (metrics.widthPixels - (24 * d).toInt()).coerceAtLeast(260)
+            return (metrics.widthPixels * 0.72)
+                .toInt()
+                .coerceIn((280 * d).toInt().coerceAtMost(maxAllowed), (360 * d).toInt())
+                .coerceAtMost(maxAllowed)
+        }
 
-                val width = sv.width.takeIf { it > 0 } ?: container.width
-                if (width <= 0) return@post
-                container.measure(
-                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                )
-                val contentHeight = container.measuredHeight
-                val lp = sv.layoutParams
-                val targetHeight = if (contentHeight > maxScrollHeight) {
-                    maxScrollHeight
-                } else {
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                }
-                if (lp.height != targetHeight) {
-                    lp.height = targetHeight
-                    sv.layoutParams = lp
+        fun applyExactHeight() {
+            val sv = scrollSettings ?: return
+            val col = contentColumn ?: return
+            val cardRoot = rootView.findViewById<CardView>(R.id.settingsCardRoot) ?: return
+            val waveBg = cardRoot.findViewWithTag<View>("liquid_wave_bg")
+            if (!isAdded || this@SettingsBottomSheet.view == null) return
+
+            val metrics = resources.displayMetrics
+            val d = metrics.density
+            val dialogWidth = computeDialogWidth()
+            val topOffsetPx = (60 * d).toInt()
+            val bottomMarginPx = (28 * d).toInt()
+            val maxTotalHeight = (metrics.heightPixels - topOffsetPx - bottomMarginPx)
+                .coerceAtLeast((300 * d).toInt())
+
+            // Measure fixed top chrome (header + divider + optional quick strip + vertical paddings)
+            val innerWidth = (dialogWidth - col.paddingLeft - col.paddingRight).coerceAtLeast(1)
+            val widthExact = View.MeasureSpec.makeMeasureSpec(innerWidth, View.MeasureSpec.EXACTLY)
+            val unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+
+            var fixedHeight = col.paddingTop + col.paddingBottom
+            for (i in 0 until col.childCount) {
+                val child = col.getChildAt(i)
+                if (child === sv || child.visibility == View.GONE) continue
+                val mlp = child.layoutParams as? ViewGroup.MarginLayoutParams
+                val topM = mlp?.topMargin ?: 0
+                val botM = mlp?.bottomMargin ?: 0
+                child.measure(widthExact, unspecified)
+                fixedHeight += child.measuredHeight + topM + botM
+            }
+
+            // Measure active ScrollView content directly (never trust stale post-transition heights)
+            container.measure(widthExact, unspecified)
+            val contentHeight = container.measuredHeight
+            val maxScrollHeight = (maxTotalHeight - fixedHeight).coerceAtLeast((180 * d).toInt())
+            val scrollHeight = contentHeight.coerceAtMost(maxScrollHeight)
+
+            val svLp = sv.layoutParams
+            val targetSvLpHeight = if (contentHeight > maxScrollHeight) maxScrollHeight else ViewGroup.LayoutParams.WRAP_CONTENT
+            if (svLp.height != targetSvLpHeight) {
+                svLp.height = targetSvLpHeight
+                sv.layoutParams = svLp
+            }
+
+            val exactTotalHeight = (fixedHeight + scrollHeight).coerceAtMost(maxTotalHeight)
+
+            // Sync waveBg, cardRoot, and floating Dialog window immediately (both grow AND shrink)
+            waveBg?.let { bg ->
+                val bgLp = bg.layoutParams
+                if (bgLp.height != exactTotalHeight) {
+                    bgLp.height = exactTotalHeight
+                    bg.layoutParams = bgLp
                 }
             }
+            val rootLp = cardRoot.layoutParams
+            if (rootLp != null && rootLp.height != exactTotalHeight) {
+                rootLp.height = exactTotalHeight
+                cardRoot.layoutParams = rootLp
+            }
+            dialog?.window?.setLayout(dialogWidth, exactTotalHeight)
+        }
+
+        val pendingResize = Runnable { applyExactHeight() }
+        fun fitScrollHeight() {
+            val sv = scrollSettings ?: return
+            sv.removeCallbacks(pendingResize)
+            sv.post(pendingResize)
         }
 
         fun showScreen(index: Int, animate: Boolean) {
-            if (animate) {
-                val targetRoot = contentColumn ?: container
-                TransitionManager.beginDelayedTransition(
-                    targetRoot,
-                    AutoTransition().apply { duration = 170L }
-                )
-            }
+            val wasMain = expandedSectionIndex !in sections.indices
             expandedSectionIndex = index
             val isMain = index !in sections.indices
+
             btnBack?.visibility = if (isMain) View.GONE else View.VISIBLE
             tvTitle?.text = if (isMain) defaultTitle else sections[index].title
             cardQuick?.visibility = if (isMain) View.VISIBLE else View.GONE
@@ -1217,11 +1255,28 @@ class SettingsBottomSheet : DialogFragment() {
             if (isMain) {
                 refreshAccordionSummaries()
             }
-            fitScrollHeight()
+
+            // Resize background, card, and floating window synchronously so shrinking never leaves a dark tail
+            applyExactHeight()
+
+            if (animate) {
+                val incoming = if (isMain) mainMenu else sections[index].content
+                val shiftPx = (if (isMain && !wasMain) -18f else 18f) * density
+                incoming?.animate()?.cancel()
+                incoming?.alpha = 0f
+                incoming?.translationX = shiftPx
+                incoming?.animate()
+                    ?.alpha(1f)
+                    ?.translationX(0f)
+                    ?.setDuration(180L)
+                    ?.start()
+            }
         }
 
         // Start on the compact iOS-style Main Menu
         showScreen(index = -1, animate = false)
+        // Re-measure once dialog window has attached so exact pixel dimensions are locked in
+        scrollSettings?.post { applyExactHeight() }
 
         sections.forEachIndexed { idx, s ->
             s.header?.setOnClickListener {
@@ -1248,9 +1303,11 @@ class SettingsBottomSheet : DialogFragment() {
             }
         }
 
-        // Re-fit scroll height whenever internal controls expand/collapse (e.g. Warm Filter / Extra Dim / Sleep Timer)
-        container.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            fitScrollHeight()
+        // Re-fit exact height whenever internal controls expand/collapse (e.g. Warm Filter / Extra Dim / Sleep Timer)
+        container.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if ((bottom - top) != (oldBottom - oldTop)) {
+                fitScrollHeight()
+            }
         }
     }
 
@@ -1359,34 +1416,17 @@ class SettingsBottomSheet : DialogFragment() {
             setColor(Color.TRANSPARENT)
             setStroke(strokePx, strokeColor)
         }
-        val contentColumn = rootView.findViewById<View>(R.id.settingsContentColumn)
         if (cardRoot != null && cardRoot.findViewWithTag<View>("liquid_wave_bg") == null) {
             val waveBg = LiquidWaveBackgroundView(context).apply {
                 tag = "liquid_wave_bg"
                 alpha = 0.14f
-                // Start with height 0 so a MATCH_PARENT custom View never forces CardView(wrap_content) to full screen height
+                // Height is driven strictly by applyExactHeight() so waveBg never stretches or lags when collapsing
                 layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     0
                 )
             }
             cardRoot.addView(waveBg, 0)
-            if (contentColumn != null) {
-                val syncWaveHeight = Runnable {
-                    if (!isAdded || this@SettingsBottomSheet.view == null) return@Runnable
-                    val targetH = contentColumn.height
-                    val lp = waveBg.layoutParams
-                    if (targetH > 0 && lp.height != targetH) {
-                        lp.height = targetH
-                        waveBg.layoutParams = lp
-                    }
-                }
-                contentColumn.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-                    contentColumn.removeCallbacks(syncWaveHeight)
-                    contentColumn.post(syncWaveHeight)
-                }
-                contentColumn.post(syncWaveHeight)
-            }
         }
 
         // Quick-access & category cards dense frosted glass morphing
